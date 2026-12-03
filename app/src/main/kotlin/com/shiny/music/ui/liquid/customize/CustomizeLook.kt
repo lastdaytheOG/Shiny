@@ -67,6 +67,7 @@ enum class HomeStyle(val title: String, val blurb: String) {
 enum class SongListStyle(val title: String, val blurb: String) {
     List("List", "Rows of songs with a small cover"),
     Stack("Stack", "Posters stacked like records, scroll to flip through them"),
+    Spiral("Spiral", "Floating song pills in a 3D ribbon; pinch to fan and scatter"),
 }
 
 enum class LyricsStyle(val title: String, val blurb: String, val glow: Boolean, val rise: Boolean, val words: Boolean, val cascade: Boolean) {
