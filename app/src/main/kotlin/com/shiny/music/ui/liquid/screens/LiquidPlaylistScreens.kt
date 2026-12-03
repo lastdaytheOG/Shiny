@@ -596,7 +596,7 @@ fun LiquidAutoPlaylistScreen(
     LaunchedEffect(viewModel.playlist) {
         if (viewModel.playlist == "liked") viewModel.syncLikedSongs()
     }
-    if (com.shiny.music.ui.liquid.customize.CustomizeLook.songListStyle == com.shiny.music.ui.liquid.customize.SongListStyle.Stack) {
+    if (com.shiny.music.ui.liquid.customize.CustomizeLook.songListStyle != com.shiny.music.ui.liquid.customize.SongListStyle.List) {
         val actions = rememberLiquidActions(navController) ?: return
         val smartShuffle = rememberSmartShuffle(
             items = songs,
