@@ -41,8 +41,8 @@ internal object QueueMetrics {
 }
 
 internal object PlayerType {
-    val stageTitle = LiquidTypography.title2.copy(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold)
-    val stageArtist = LiquidTypography.title3.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Normal)
+    val stageTitle = LiquidTypography.title2.copy(fontSize = 21.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold)
+    val stageArtist = LiquidTypography.title3.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal)
     val section = LiquidTypography.title2
     val rowTitle = LiquidTypography.callout.copy(fontWeight = FontWeight.SemiBold)
     val rowMeta = LiquidTypography.subheadline
