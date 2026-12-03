@@ -15,6 +15,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -105,6 +108,7 @@ fun SpotifyLoginPage(
     var showCookie by remember { mutableStateOf(false) }
     var cookie by remember { mutableStateOf("") }
     var captured by remember { mutableStateOf(false) }
+    var disposed by remember { mutableStateOf(false) }
 
     fun capture(url: String?): Boolean {
         if (captured) return true
@@ -131,6 +135,7 @@ fun SpotifyLoginPage(
 
     DisposableEffect(Unit) {
         onDispose {
+            disposed = true
             webView?.apply {
                 stopLoading()
                 loadUrl("about:blank")
@@ -196,12 +201,24 @@ fun SpotifyLoginPage(
                         )
                     }
                 }
-                Text(
-                    text = stringResource(R.string.spotify_login_tip),
-                    style = LiquidTypography.footnote,
-                    color = colors.secondaryLabel,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                )
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    Text(
+                        text = stringResource(R.string.spotify_login_tip),
+                        style = LiquidTypography.footnote,
+                        color = colors.secondaryLabel,
+                    )
+                    Text(
+                        text = stringResource(R.string.spotify_blocked_cookie),
+                        style = LiquidTypography.footnote.copy(fontWeight = FontWeight.SemiBold),
+                        color = SpotifyGreen,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .clickable(remember { MutableInteractionSource() }, indication = null) {
+                                blocked = null
+                                showCookie = true
+                            },
+                    )
+                }
                 AndroidView(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -276,9 +293,14 @@ fun SpotifyLoginPage(
                             val cookies = CookieManager.getInstance()
                             cookies.setAcceptCookie(true)
                             cookies.setAcceptThirdPartyCookies(this, true)
-                            cookies.removeAllCookies(null)
-                            cookies.flush()
-                            loadUrl(SpotifyAuth.LOGIN_URL)
+                            // Expire only stale Spotify session cookies and wait for CookieManager
+                            // before loading the login page so initial CSRF cookies are never wiped
+                            // mid-handshake and other domains (e.g. YouTube Music) stay signed in.
+                            clearSpotifyCookies(cookies) {
+                                post {
+                                    if (!disposed) loadUrl(SpotifyAuth.LOGIN_URL)
+                                }
+                            }
                         }
                         webView = main
                         container.addView(
@@ -395,10 +417,8 @@ fun SpotifyLoginPage(
     }
 }
 
-/** Spotify renders its full login (email, phone, code) for a desktop browser. */
-private const val SpotifyUserAgent =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-
+// Keep Android WebView's genuine User-Agent so HTTP headers, Client Hints (Sec-CH-UA-Platform),
+// and JS navigator fields stay consistent during Spotify's login & reCAPTCHA verification.
 @SuppressLint("SetJavaScriptEnabled")
 private fun WebView.configureForSpotify() {
     settings.apply {
@@ -410,7 +430,38 @@ private fun WebView.configureForSpotify() {
         builtInZoomControls = true
         displayZoomControls = false
         mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        userAgentString = SpotifyUserAgent
+    }
+}
+
+private fun clearSpotifyCookies(cookieManager: CookieManager, onCleared: () -> Unit) {
+    val origins = listOf("https://accounts.spotify.com", "https://open.spotify.com", "https://spotify.com")
+    val expirations = buildList {
+        origins.forEach { origin ->
+            cookieManager.getCookie(origin)
+                ?.split(';')
+                ?.map(String::trim)
+                ?.mapNotNull { part -> part.substringBefore('=', "").trim().takeIf { it.isNotBlank() } }
+                ?.distinct()
+                ?.forEach { name ->
+                    add(origin to "$name=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/; Secure")
+                    if (!name.startsWith("__Host-")) {
+                        add(origin to "$name=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Domain=.spotify.com; Path=/; Secure")
+                    }
+                }
+        }
+    }
+    if (expirations.isEmpty()) {
+        onCleared()
+        return
+    }
+    val remaining = java.util.concurrent.atomic.AtomicInteger(expirations.size)
+    expirations.forEach { (origin, value) ->
+        cookieManager.setCookie(origin, value) {
+            if (remaining.decrementAndGet() == 0) {
+                cookieManager.flush()
+                onCleared()
+            }
+        }
     }
 }
 
