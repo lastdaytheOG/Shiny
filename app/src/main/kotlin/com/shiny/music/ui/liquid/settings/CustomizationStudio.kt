@@ -209,8 +209,8 @@ private enum class CustomiseSection(val title: String, val words: String) {
     Rounding("Cover rounding", "cover rounding corner radius square rounded art"),
     Playlist("Playlist styles", "playlist styles flow classic minimal header"),
     Player("Player styles", "player styles shiny soft turntable poster timeline lyrics video bedside clock editor customize"),
-    Home("Home styles", "home styles showcase quick play shortcuts custom home screen sections shelves show hide liked songs downloads on this device recently added recently played most played frequently listened recommendations community jump back in history live shows artists playlists forget music videos youtube hits"),
-    SongList("Song lists", "song lists songs recently added liked history downloaded stack carousel posters cards records list rows"),
+    Home("Home styles", "home styles showcase quick play shortcuts custom home screen sections shelves show hide liked songs downloads on this device recently added recently played most played frequently listened recommendations because you like more like because you listen to new from your artists try something new community jump back in history listening history live shows artists playlists forget music videos youtube hits"),
+    SongList("Song lists", "song lists songs recently added liked history downloaded stack carousel posters cards records spiral ribbon pills 3d pinch fan list rows"),
     Blur("Blur", "blur glass frosted progressive flat quality low high strength px"),
     ElementBlur("Element blur", "element blur lyrics lines cover zoom titles menus page swipes"),
     Animation("Animation", "animation speed motion transitions off faster slower"),
@@ -956,9 +956,12 @@ private fun HomeScreenSection(style: HomeStyle, inUse: Boolean) {
         }
         LabCard {
             HomePart.entries.forEach { part ->
+                val enabled = part.parent?.shownWith(changed, style) ?: true
                 HomePartRow(
                     title = part.label(style),
                     shown = part.shownWith(changed, style),
+                    enabled = enabled,
+                    indented = part.parent != null,
                     onShownChange = { _ -> write { if (part.name in it) it - part.name else it + part.name } },
                 )
             }
@@ -967,23 +970,44 @@ private fun HomeScreenSection(style: HomeStyle, inUse: Boolean) {
 }
 
 @Composable
-private fun HomePartRow(title: String, shown: Boolean, onShownChange: (Boolean) -> Unit) {
-    val fade by animateFloatAsState(if (shown) 1f else 0.42f, tween(220), label = "homePart")
+private fun HomePartRow(
+    title: String,
+    shown: Boolean,
+    enabled: Boolean = true,
+    indented: Boolean = false,
+    onShownChange: (Boolean) -> Unit,
+) {
+    val fade by animateFloatAsState(
+        targetValue = when {
+            !enabled -> 0.28f
+            shown -> 1f
+            else -> 0.42f
+        },
+        tween(220),
+        label = "homePart",
+    )
     val interaction = remember { MutableInteractionSource() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(interaction, indication = null) { onShownChange(!shown) }
-            .padding(vertical = 9.dp),
+            .clickable(interaction, indication = null, enabled = enabled) { onShownChange(!shown) }
+            .padding(start = if (indented) 16.dp else 0.dp, top = 9.dp, bottom = 9.dp),
     ) {
         Text(
             text = title,
-            style = SwipeSubtitleStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+            style = SwipeSubtitleStyle.copy(
+                fontSize = if (indented) 15.sp else 16.sp,
+                fontWeight = if (indented) FontWeight.Medium else FontWeight.SemiBold,
+            ),
             color = Color.White,
             modifier = Modifier.weight(1f).graphicsLayer { alpha = fade },
         )
-        SettingsSwitch(checked = shown, onCheckedChange = onShownChange)
+        SettingsSwitch(
+            checked = shown,
+            onCheckedChange = if (enabled) onShownChange else null,
+            enabled = enabled,
+        )
     }
 }
 
@@ -1507,6 +1531,47 @@ private fun SongListStylePreview(style: SongListStyle, coverRadius: Dp) {
                 StackPreviewCard(Color(0xFF6E2F2C), 0.94f, 0.dp, 36.dp)
             }
             StackPreviewCard(Color(0xFF6A5E1C), 1f, 56.dp, 74.dp, focused = true)
+        }
+        SongListStyle.Spiral -> Box(Modifier.fillMaxSize().padding(top = 14.dp), contentAlignment = Alignment.TopCenter) {
+            val pills = listOf(
+                Triple(Color(0xFFB5A465), 1.00f, 0.dp to (-5f)),
+                Triple(Color(0xFF9C82BA), 0.90f, 18.dp to 2f),
+                Triple(Color(0xFFC68A6E), 0.81f, 34.dp to 6f),
+                Triple(Color(0xFF839B73), 0.72f, 48.dp to 4f),
+                Triple(Color(0xFF4764C8), 0.63f, 61.dp to (-4f)),
+                Triple(Color(0xFF4E8377), 0.54f, 73.dp to (-7f)),
+                Triple(Color(0xFF6B4C7C), 0.45f, 84.dp to (-3f)),
+                Triple(Color(0xFF3E4452), 0.36f, 94.dp to 3f),
+            )
+            pills.asReversed().forEachIndexed { revIdx, (fill, scale, pos) ->
+                val (topDp, rot) = pos
+                val idx = pills.lastIndex - revIdx
+                val xOff = kotlin.math.sin(idx * 0.62 - 0.3).toFloat() * 10f
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .padding(top = topDp)
+                        .graphicsLayer {
+                            translationX = xOff * density
+                            scaleX = scale
+                            scaleY = scale
+                            rotationZ = rot
+                            alpha = (1f - idx * 0.08f).coerceIn(0.3f, 1f)
+                        }
+                        .width(82.dp)
+                        .height(20.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(fill)
+                        .padding(horizontal = 3.dp),
+                ) {
+                    Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.dp)).background(ArtLight))
+                    Spacer(Modifier.width(4.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Bar(32.dp, 3.dp)
+                        Bar(20.dp, 2.dp, Color.White.copy(alpha = 0.55f))
+                    }
+                }
+            }
         }
     }
 }
