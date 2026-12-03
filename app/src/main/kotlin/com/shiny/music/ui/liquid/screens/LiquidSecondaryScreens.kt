@@ -153,7 +153,8 @@ fun LiquidHistoryScreen(
     )
     val allSongs = events.values.flatten().map { it.song }
 
-    if (com.shiny.music.ui.liquid.customize.CustomizeLook.songListStyle == com.shiny.music.ui.liquid.customize.SongListStyle.Stack) {
+    val songListStyle = com.shiny.music.ui.liquid.customize.CustomizeLook.songListStyle
+    if (songListStyle != com.shiny.music.ui.liquid.customize.SongListStyle.List) {
         val flat = remember(events) {
             events.flatMap { (date, list) ->
                 val label = when (date) {
@@ -166,21 +167,39 @@ fun LiquidHistoryScreen(
                 list.map { label to it }
             }
         }
-        com.shiny.music.ui.liquid.library.PosterStackPage(
-            title = stringResource(R.string.history),
-            items = flat,
-            keyOf = { "h_${it.second.event.id}" },
-            titleOf = { it.second.song.title },
-            artistOf = { pair -> pair.second.song.artists.joinToString { it.name } },
-            artworkOf = { it.second.song.thumbnailUrl },
-            matches = { pair, q -> com.shiny.music.ui.liquid.library.songMatches(pair.second.song, q) },
-            placeholder = stringResource(R.string.search),
-            onOpen = { list, index -> actions.open(list[index].second.song) },
-            onMenu = { actions.menu(it.second.song) },
-            onBack = { navController.navigateUp() },
-            actions = com.shiny.music.ui.liquid.library.playShuffleActions(actions, null, allSongs),
-            captionOf = { it.first },
-        )
+        if (songListStyle == com.shiny.music.ui.liquid.customize.SongListStyle.Spiral) {
+            com.shiny.music.ui.liquid.library.SpiralStackPage(
+                title = stringResource(R.string.history),
+                items = flat,
+                keyOf = { "h_${it.second.event.id}" },
+                titleOf = { it.second.song.title },
+                artistOf = { pair -> pair.second.song.artists.joinToString { it.name } },
+                artworkOf = { it.second.song.thumbnailUrl },
+                matches = { pair, q -> com.shiny.music.ui.liquid.library.songMatches(pair.second.song, q) },
+                placeholder = stringResource(R.string.search),
+                onOpen = { list, index -> actions.open(list[index].second.song) },
+                onMenu = { actions.menu(it.second.song) },
+                onBack = { navController.navigateUp() },
+                actions = com.shiny.music.ui.liquid.library.playShuffleActions(actions, null, allSongs),
+                captionOf = { it.first },
+            )
+        } else {
+            com.shiny.music.ui.liquid.library.PosterStackPage(
+                title = stringResource(R.string.history),
+                items = flat,
+                keyOf = { "h_${it.second.event.id}" },
+                titleOf = { it.second.song.title },
+                artistOf = { pair -> pair.second.song.artists.joinToString { it.name } },
+                artworkOf = { it.second.song.thumbnailUrl },
+                matches = { pair, q -> com.shiny.music.ui.liquid.library.songMatches(pair.second.song, q) },
+                placeholder = stringResource(R.string.search),
+                onOpen = { list, index -> actions.open(list[index].second.song) },
+                onMenu = { actions.menu(it.second.song) },
+                onBack = { navController.navigateUp() },
+                actions = com.shiny.music.ui.liquid.library.playShuffleActions(actions, null, allSongs),
+                captionOf = { it.first },
+            )
+        }
         return
     }
 
