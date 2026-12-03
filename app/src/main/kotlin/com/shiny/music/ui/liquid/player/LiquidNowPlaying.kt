@@ -117,6 +117,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -720,13 +721,22 @@ private fun NowPlaying(
             ) {
                 if (!poster) {
                     stageHead()
-                    Spacer(Modifier.weight(0.4f))
-                    Box(
+                    Spacer(Modifier.height(8.dp))
+                    BoxWithConstraints(
                         Modifier
-                            .size(stageSize)
-                            .onGloballyPositioned { c -> stageRect = c.rectIn(containerCoords[0]) }
-                    )
-                    Spacer(Modifier.height(30.dp))
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 28.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val artSide = minOf(maxWidth, maxHeight, stageSize)
+                        Box(
+                            Modifier
+                                .size(artSide)
+                                .onGloballyPositioned { c -> stageRect = c.rectIn(containerCoords[0]) }
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
                     StageTitleRow(
                         title = metadata?.title.orEmpty(),
                         artist = metadata?.artists?.joinToString { it.name }.orEmpty(),
@@ -758,7 +768,7 @@ private fun NowPlaying(
                                 translationY = -24.dp.toPx() * p
                             },
                     )
-                    Spacer(Modifier.weight(0.6f))
+                    Spacer(Modifier.height(6.dp))
                     // The controls block reserves its space here; the real one is drawn on top
                     // so it can also sit over the lyrics and queue.
                     val reserved = if (controlsTop > 0f) (height - with(density) { controlsTop.toDp() }) else controlsBlockHeight + bottomInset + 14.dp
@@ -1159,6 +1169,7 @@ private fun StageTitleRow(
 ) {
     val soft = LocalShinyAppearance.current.softPlayer
     var moreOpen by remember { mutableStateOf(false) }
+    val measurer = rememberTextMeasurer()
     Column(modifier.fillMaxWidth()) {
         Crossfade(
             targetState = title to artist,
@@ -1167,19 +1178,51 @@ private fun StageTitleRow(
             label = "stageTitle",
         ) { (shownTitle, shownArtist) ->
             Column {
-                Text(
-                    text = shownTitle,
-                    style = if (soft) SoftTitleStyle else PlayerType.stageTitle,
-                    color = if (soft) SoftInk.title else NowPlayingInk.primary,
-                    maxLines = if (soft) 1 else 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (soft) {
+                    Text(
+                        text = shownTitle,
+                        style = SoftTitleStyle,
+                        color = SoftInk.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val widthPx = constraints.maxWidth
+                        val baseStyle = PlayerType.stageTitle
+                        val titleStyle = remember(shownTitle, widthPx, baseStyle) {
+                            if (widthPx <= 0) {
+                                baseStyle
+                            } else {
+                                val fitOneLine = listOf(21f, 20f, 19f, 18f).firstNotNullOfOrNull { size ->
+                                    val candidate = baseStyle.copy(fontSize = size.sp, lineHeight = (size + 4f).sp)
+                                    val result = measurer.measure(
+                                        text = shownTitle,
+                                        style = candidate,
+                                        maxLines = 1,
+                                        constraints = Constraints(maxWidth = widthPx),
+                                    )
+                                    if (!result.hasVisualOverflow) candidate else null
+                                }
+                                fitOneLine ?: baseStyle.copy(fontSize = 19.sp, lineHeight = 23.sp)
+                            }
+                        }
+                        Text(
+                            text = shownTitle,
+                            style = titleStyle,
+                            color = NowPlayingInk.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
                 val interaction = remember { MutableInteractionSource() }
                 Text(
                     text = shownArtist,
                     style = if (soft) SoftArtistStyle else PlayerType.stageArtist,
                     color = if (soft) SoftInk.artist else NowPlayingInk.secondary,
-                    maxLines = if (soft) 1 else 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.combinedClickable(interactionSource = interaction, indication = null, onClick = onArtist),
                 )
@@ -1188,7 +1231,7 @@ private fun StageTitleRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = PlayerSpace.s),
+                .padding(top = PlayerSpace.xs),
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
