@@ -173,29 +173,30 @@ private fun LyricsPreview(
                         val timeline = remember(raw) {
                             buildTimeline(LyricsUtils.parseLyrics(raw).filter { it.text.isNotBlank() }.sortedBy { it.time })
                         }
-                        if (timeline.size == 0) return@key
-                        // derived from the shared clock: recomposes only when the leading line changes
-                        val anchorState = remember(timeline, songOffsetMs) {
-                            derivedStateOf { previewAnchor(timeline, positionProvider() + songOffsetMs) }
-                        }
-                        val anchor = anchorState.value
-                        AnimatedContent(
-                            targetState = anchor.index,
-                            transitionSpec = {
-                                val forward = targetState > initialState
-                                (
-                                    slideInVertically(LineMove) { if (forward) it / 2 else -it / 2 } + fadeIn(tween(320, delayMillis = 60))
-                                    ) togetherWith (
-                                    slideOutVertically(LineMove) { if (forward) -it / 2 else it / 2 } + fadeOut(tween(200))
-                                    ) using SizeTransform(clip = false)
-                            },
-                            label = "previewLine",
-                        ) { index ->
-                            PreviewLines(
-                                first = timeline.lines[index].text,
-                                second = timeline.lines.getOrNull(index + 1)?.text,
-                                firstSung = anchor.sung && anchor.index == index,
-                            )
+                        if (timeline.size > 0) {
+                            // derived from the shared clock: recomposes only when the leading line changes
+                            val anchorState = remember(timeline, songOffsetMs) {
+                                derivedStateOf { previewAnchor(timeline, positionProvider() + songOffsetMs) }
+                            }
+                            val anchor = anchorState.value
+                            AnimatedContent(
+                                targetState = anchor.index,
+                                transitionSpec = {
+                                    val forward = targetState > initialState
+                                    (
+                                        slideInVertically(LineMove) { if (forward) it / 2 else -it / 2 } + fadeIn(tween(320, delayMillis = 60))
+                                        ) togetherWith (
+                                        slideOutVertically(LineMove) { if (forward) -it / 2 else it / 2 } + fadeOut(tween(200))
+                                        ) using SizeTransform(clip = false)
+                                },
+                                label = "previewLine",
+                            ) { index ->
+                                PreviewLines(
+                                    first = timeline.lines[index].text,
+                                    second = timeline.lines.getOrNull(index + 1)?.text,
+                                    firstSung = anchor.sung && anchor.index == index,
+                                )
+                            }
                         }
                     }
                 }
