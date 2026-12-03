@@ -139,6 +139,7 @@ import com.shiny.music.ui.utils.resize
 import com.shiny.music.utils.PerfTrace
 import com.shiny.music.ui.liquid.customize.HomeLayoutPrefs
 import com.shiny.music.ui.liquid.customize.HomePart
+import com.shiny.music.ui.liquid.customize.homePart
 import com.shiny.music.utils.rememberPreference
 import com.shiny.music.viewmodels.HomeViewModel
 import kotlinx.coroutines.delay
@@ -321,10 +322,9 @@ fun LiquidHomeScreen(
             }
 
             // the picks are dealt out between home's own rows
-            val cats = live.categories
+            val cats = if (shows(HomePart.Picks)) live.categories.filter { shows(it.kind.homePart()) } else emptyList()
             var next = 0
-            val showPicks = shows(HomePart.Picks)
-            fun picks(count: Int = 1) = repeat(if (showPicks) count else 0) {
+            fun picks(count: Int = 1) = repeat(count) {
                 val row = cats.getOrNull(next) ?: return@repeat
                 next++
                 item(key = row.key, contentType = "rec") {
