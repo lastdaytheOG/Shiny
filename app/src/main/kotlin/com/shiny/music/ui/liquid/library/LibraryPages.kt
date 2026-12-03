@@ -414,7 +414,7 @@ fun LibrarySongsPage(
     navController: NavController,
     viewModel: LibrarySongsViewModel = hiltViewModel(),
 ) {
-    if (com.shiny.music.ui.liquid.customize.CustomizeLook.songListStyle == com.shiny.music.ui.liquid.customize.SongListStyle.Stack) {
+    if (com.shiny.music.ui.liquid.customize.CustomizeLook.songListStyle != com.shiny.music.ui.liquid.customize.SongListStyle.List) {
         LibrarySongsStack(navController, viewModel)
         return
     }
@@ -568,7 +568,7 @@ fun LibraryAddedPage(
     navController: NavController,
     viewModel: LibraryHomeViewModel = hiltViewModel(),
 ) {
-    if (com.shiny.music.ui.liquid.customize.CustomizeLook.songListStyle == com.shiny.music.ui.liquid.customize.SongListStyle.Stack) {
+    if (com.shiny.music.ui.liquid.customize.CustomizeLook.songListStyle != com.shiny.music.ui.liquid.customize.SongListStyle.List) {
         LibraryAddedStack(navController, viewModel)
         return
     }
@@ -735,25 +735,45 @@ fun SongPosterStack(
     onOpen: ((List<Song>, Int) -> Unit)? = null,
 ) {
     val nowPlaying = actions.playerConnection.mediaMetadata.collectAsState()
-    PosterStackPage(
-        title = title,
-        subtitle = subtitle,
-        items = songs,
-        keyOf = { it.id },
-        titleOf = { it.title },
-        artistOf = { song -> song.artists.joinToString { it.name } },
-        artworkOf = { it.thumbnailUrl },
-        matches = ::songMatches,
-        placeholder = placeholder,
-        onOpen = onOpen ?: { list, index ->
-            val song = list[index]
-            if (nowPlaying.value?.id == song.id) actions.togglePlayPause() else actions.playSongs(title, list, startIndex = index)
-        },
-        onMenu = { actions.menu(it) },
-        onBack = onBack,
-        actions = stackActions,
-        rail = rail,
-    )
+    val openSong = onOpen ?: { list: List<Song>, index: Int ->
+        val song = list[index]
+        if (nowPlaying.value?.id == song.id) actions.togglePlayPause() else actions.playSongs(title, list, startIndex = index)
+    }
+    if (com.shiny.music.ui.liquid.customize.CustomizeLook.songListStyle == com.shiny.music.ui.liquid.customize.SongListStyle.Spiral) {
+        SpiralStackPage(
+            title = title,
+            subtitle = subtitle,
+            items = songs,
+            keyOf = { it.id },
+            titleOf = { it.title },
+            artistOf = { song -> song.artists.joinToString { it.name } },
+            artworkOf = { it.thumbnailUrl },
+            matches = ::songMatches,
+            placeholder = placeholder,
+            onOpen = openSong,
+            onMenu = { actions.menu(it) },
+            onBack = onBack,
+            actions = stackActions,
+            rail = rail,
+        )
+    } else {
+        PosterStackPage(
+            title = title,
+            subtitle = subtitle,
+            items = songs,
+            keyOf = { it.id },
+            titleOf = { it.title },
+            artistOf = { song -> song.artists.joinToString { it.name } },
+            artworkOf = { it.thumbnailUrl },
+            matches = ::songMatches,
+            placeholder = placeholder,
+            onOpen = openSong,
+            onMenu = { actions.menu(it) },
+            onBack = onBack,
+            actions = stackActions,
+            rail = rail,
+        )
+    }
 }
 
 @Composable
