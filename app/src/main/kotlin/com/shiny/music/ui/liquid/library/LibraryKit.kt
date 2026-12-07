@@ -726,8 +726,26 @@ fun LibraryEmptyLine(text: String, modifier: Modifier = Modifier) {
 // three dots breathing one after another while results are on their way
 @Composable
 fun LoadingDots(modifier: Modifier = Modifier) {
-    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "loadingDots")
     val ink = Liquid.colors.label
+    if (com.shiny.music.ui.liquid.LocalPageCovered.current.value) {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            repeat(3) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .graphicsLayer {
+                            alpha = 0.3f
+                            scaleX = 0.75f
+                            scaleY = 0.75f
+                        }
+                        .clip(CircleShape)
+                        .background(ink),
+                )
+            }
+        }
+        return
+    }
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "loadingDots")
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(3) { index ->
             val phase by transition.animateFloat(
