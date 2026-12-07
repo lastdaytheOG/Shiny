@@ -1022,6 +1022,10 @@ fun ActivityIndicator(
     color: Color = Liquid.colors.secondaryLabel,
     size: Dp = 26.dp,
 ) {
+    if (LocalPageCovered.current.value) {
+        Box(modifier.size(size))
+        return
+    }
     val transition = rememberInfiniteTransition(label = "spinner")
     val phase = transition.animateFloat(
         initialValue = 0f,
@@ -1147,6 +1151,16 @@ fun EmptyState(
 /** A grey block that stands in for content while it loads. */
 @Composable
 fun SkeletonBlock(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(8.dp)) {
+    val color = Liquid.colors.gray5
+    if (LocalPageCovered.current.value) {
+        Box(
+            modifier
+                .graphicsLayer { alpha = 0.55f }
+                .clip(shape)
+                .background(color)
+        )
+        return
+    }
     val transition = rememberInfiniteTransition(label = "skeleton")
     val alpha = transition.animateFloat(
         initialValue = 0.55f,
@@ -1154,7 +1168,6 @@ fun SkeletonBlock(modifier: Modifier = Modifier, shape: Shape = RoundedCornerSha
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
         label = "skeletonAlpha",
     )
-    val color = Liquid.colors.gray5
     Box(
         modifier
             .graphicsLayer { this.alpha = alpha.value }
