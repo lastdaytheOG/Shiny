@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -27,7 +28,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.media3.common.Player
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -49,8 +52,10 @@ import com.shiny.music.ui.liquid.player.formatTime
 import com.shiny.music.ui.liquid.rememberGlassPress
 import com.shiny.music.ui.liquid.glassPressScale
 import com.shiny.music.ui.utils.resize
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 internal val StyleInk = Color.White
 internal val StyleInkSoft = Color.White.copy(alpha = 0.64f)
@@ -89,12 +94,34 @@ internal fun rememberStyleClock(expanded: Boolean, isPlaying: Boolean, metadata:
     val playerConnection = LocalPlayerConnection.current
     val position = remember { mutableLongStateOf(0L) }
     val duration = remember { mutableLongStateOf(0L) }
-    LaunchedEffect(expanded, isPlaying, metadata?.id, fast) {
-        val player = playerConnection?.player ?: return@LaunchedEffect
-        while (isActive) {
+    DisposableEffect(playerConnection, metadata?.id) {
+        val player = playerConnection?.player ?: return@DisposableEffect onDispose {}
+        fun syncOnce() {
             position.longValue = player.currentPosition
             duration.longValue = player.duration.takeIf { it > 0 } ?: ((metadata?.duration ?: 0) * 1000L)
-            delay(if (!expanded) 500L else if (fast) 80L else 200L)
+        }
+        syncOnce()
+        val listener = object : Player.Listener {
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                syncOnce()
+            }
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                syncOnce()
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    LaunchedEffect(expanded, isPlaying, metadata?.id, fast) {
+        val player = playerConnection?.player ?: return@LaunchedEffect
+        position.longValue = player.currentPosition
+        duration.longValue = player.duration.takeIf { it > 0 } ?: ((metadata?.duration ?: 0) * 1000L)
+        if (!expanded || !isPlaying) return@LaunchedEffect
+        val step = if (fast) 80L else 200L
+        while (isActive) {
+            delay(step)
+            position.longValue = player.currentPosition
+            duration.longValue = player.duration.takeIf { it > 0 } ?: ((metadata?.duration ?: 0) * 1000L)
         }
     }
     return remember { StyleClock(position, duration) }
@@ -110,13 +137,25 @@ internal fun rememberSyncedLines(metadata: MediaMetadata?): List<LyricsEntry> {
     val entity by playerConnection.currentLyrics.collectAsState(initial = null)
     RequestLyricsIfMissing(metadata, entity)
     val raw = entity?.lyrics?.trim()
-    return remember(raw) {
+    val quick = remember(raw) {
         if (raw == null || raw == LyricsEntity.LYRICS_NOT_FOUND || !raw.startsWith("[")) {
             emptyList()
+        } else if (raw.length <= 512) {
+            LyricsUtils.parseLyrics(raw).filter { it.text.isNotBlank() }.sortedBy { it.time }
         } else {
+            null
+        }
+    }
+    val parsed by produceState(initialValue = quick ?: emptyList(), key1 = raw) {
+        if (quick != null || raw == null) {
+            value = quick ?: emptyList()
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
             LyricsUtils.parseLyrics(raw).filter { it.text.isNotBlank() }.sortedBy { it.time }
         }
     }
+    return parsed
 }
 
 @Composable
