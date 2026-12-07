@@ -310,23 +310,23 @@ internal fun JumpBackInShelf(items: List<YTItem>, activeId: String?, actions: Li
     HomeRow(items = items, key = { it.id }) { YTCard(it, actions, activeId) }
 }
 
-private val PlaylistPastels = listOf(
-    Color(0xFFDCEAF2) to Color(0xFF6FA3C7),
-    Color(0xFFF4D6D6) to Color(0xFFE0474C),
-    Color(0xFFE6E0F5) to Color(0xFF8E7CC3),
-    Color(0xFFDDF0E2) to Color(0xFF5FAF7A),
-    Color(0xFFF7E8CF) to Color(0xFFE09A3E),
+private val PlaylistPastelBrushes = listOf(
+    Brush.linearGradient(listOf(Color(0xFFDCEAF2), Color(0xFF6FA3C7))),
+    Brush.linearGradient(listOf(Color(0xFFF4D6D6), Color(0xFFE0474C))),
+    Brush.linearGradient(listOf(Color(0xFFE6E0F5), Color(0xFF8E7CC3))),
+    Brush.linearGradient(listOf(Color(0xFFDDF0E2), Color(0xFF5FAF7A))),
+    Brush.linearGradient(listOf(Color(0xFFF7E8CF), Color(0xFFE09A3E))),
 )
 
 // a playlist with nothing in it yet: a soft gradient with its name written on it
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.EmptyPlaylistCover(name: String) {
-    val (light, deep) = PlaylistPastels[(name.hashCode() and 0x7FFFFFFF) % PlaylistPastels.size]
+    val brush = PlaylistPastelBrushes[(name.hashCode() and 0x7FFFFFFF) % PlaylistPastelBrushes.size]
     Box(
         Modifier
             .matchParentSize()
             .clip(RoundedCornerShape(HomeCardRadius))
-            .background(Brush.linearGradient(listOf(light, deep))),
+            .background(brush),
     ) {
         Text(
             name,
