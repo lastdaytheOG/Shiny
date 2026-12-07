@@ -64,7 +64,6 @@ import com.shiny.music.R
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 internal val RingFont = FontFamily(Font(R.font.inter_variable))
@@ -102,7 +101,7 @@ internal fun splitsIntoLetters(text: String, start: Int, end: Int): Boolean {
 }
 
 object BlurEffectCache {
-    private val cache = ConcurrentHashMap<Int, RenderEffect>()
+    private val cache = android.util.LruCache<Int, RenderEffect>(48)
 
     fun get(radius: Float, tileMode: Shader.TileMode = Shader.TileMode.CLAMP): RenderEffect? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || radius <= 0.5f) return null
@@ -115,9 +114,12 @@ object BlurEffectCache {
         }
         val step = (effective / quant).roundToInt().coerceAtLeast(1)
         val key = step * 100 + (quant * 10).toInt() + tileMode.ordinal
-        return cache.getOrPut(key) {
-            val r = step * quant
-            android.graphics.RenderEffect.createBlurEffect(r, r, tileMode).asComposeRenderEffect()
+        return synchronized(cache) {
+            cache.get(key) ?: run {
+                val r = step * quant
+                android.graphics.RenderEffect.createBlurEffect(r, r, tileMode).asComposeRenderEffect()
+                    .also { cache.put(key, it) }
+            }
         }
     }
 
