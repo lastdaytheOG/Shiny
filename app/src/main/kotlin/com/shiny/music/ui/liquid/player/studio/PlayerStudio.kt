@@ -493,7 +493,18 @@ fun PlayerSelectorOverlay(
                             }
                             .background(Color.Black),
                     ) {
-                        StylePreviewCard(style, previewSong)
+                        val cardShowing = remember(studio, index, column, row, w, h, gapPx) {
+                            {
+                                val g = CardGeometry(studio.selector.value, w, h, gapPx)
+                                val position = studio.page.value
+                                val rowPosition = studio.rows(column).value
+                                val live = index == studio.livePage
+                                val leaving = rowLeaving(row, rowPosition) * variantFade(column, row, studio, g.e)
+                                g.visible(column, position) && g.visibleY(row, rowPosition) && leaving > 0f &&
+                                    (!live || studio.handoff.value > 0.001f)
+                            }
+                        }
+                        StylePreviewCard(style, previewSong, showing = cardShowing)
                         Box(
                             Modifier
                                 .matchParentSize()
@@ -691,7 +702,7 @@ private fun rememberPreviewSong(): StyleSong {
 }
 
 @Composable
-private fun StylePreviewCard(style: PlayerStyle, song: StyleSong) {
+private fun StylePreviewCard(style: PlayerStyle, song: StyleSong, showing: () -> Boolean) {
     val tones = song.tones
     when (style) {
         PlayerStyle.Shiny, PlayerStyle.Soft -> {
@@ -704,17 +715,20 @@ private fun StylePreviewCard(style: PlayerStyle, song: StyleSong) {
         else -> Box(
             Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(tones.light, tones.dark))),
+                .drawWithCache {
+                    val bg = Brush.verticalGradient(listOf(tones.light, tones.dark))
+                    onDrawBehind { drawRect(bg) }
+                },
         ) {
             val posterLike = style == PlayerStyle.Poster || style == PlayerStyle.PosterRing
             CompositionLocalProvider(LocalStyleBottomReserve provides if (posterLike) 0.dp else StyleRowHeight) {
                 when (style) {
-                    PlayerStyle.Turntable -> TurntablePlayer(song)
+                    PlayerStyle.Turntable -> TurntablePlayer(song, showing = showing)
                     PlayerStyle.Poster -> PosterPlayer(song)
                     PlayerStyle.PosterRing -> {
                         val lines = rememberSyncedLines(song.metadata)
                         val sung = remember(lines) { lines.filter { !it.isBackground } }
-                        RingPosterPlayer(metadata = song.metadata, lines = sung, showing = { true })
+                        RingPosterPlayer(metadata = song.metadata, lines = sung, showing = showing)
                     }
                     PlayerStyle.Dial -> DialPlayer(song)
                     PlayerStyle.Bedside -> BedsidePlayer(song, expanded = false)
