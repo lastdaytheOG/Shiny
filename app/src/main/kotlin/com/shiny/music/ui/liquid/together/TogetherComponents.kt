@@ -79,8 +79,10 @@ private val PersonColors = listOf(
 
 fun personColor(name: String): Color = PersonColors[name.hashCode().absoluteValue % PersonColors.size]
 
+private val WhitespaceRegex = Regex("\\s+")
+
 private fun initials(name: String): String {
-    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val parts = name.trim().split(WhitespaceRegex).filter { it.isNotEmpty() }
     return when {
         parts.isEmpty() -> "?"
         parts.size == 1 -> parts[0].take(1).uppercase()
@@ -98,22 +100,24 @@ fun Monogram(
     ring: Color? = null,
 ) {
     val color = personColor(name)
+    val gradient = remember(color) {
+        androidx.compose.ui.graphics.Brush.linearGradient(
+            listOf(color, androidx.compose.ui.graphics.lerp(color, Color.Black, 0.28f))
+        )
+    }
+    val labelText = remember(name) { initials(name) }
     Box(
         modifier
             .size(size)
             .then(if (ring != null) Modifier.border(2.dp, ring, CircleShape) else Modifier)
             .padding(if (ring != null) 2.dp else 0.dp)
             .clip(CircleShape)
-            .background(
-                androidx.compose.ui.graphics.Brush.linearGradient(
-                    listOf(color, androidx.compose.ui.graphics.lerp(color, Color.Black, 0.28f))
-                )
-            )
+            .background(gradient)
             .graphicsLayer { alpha = if (away) 0.45f else 1f },
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = initials(name),
+            text = labelText,
             color = Color.White,
             style = LiquidTypography.headline.copy(
                 fontSize = (size.value * 0.38f).sp,
