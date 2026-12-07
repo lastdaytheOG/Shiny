@@ -397,11 +397,37 @@ private fun NowPlaying(
     // the last line and sent the lyrics page to the very bottom of a song that had not
     // started yet. From there nothing brought it back, because a position before the
     // first line produced no line change to scroll to.
+    DisposableEffect(playerConnection, metadata?.id) {
+        val player = playerConnection.player
+        fun syncOnce() {
+            position.longValue = player.currentPosition
+            duration.longValue = player.duration.takeIf { it > 0 } ?: ((metadata?.duration ?: 0) * 1000L)
+        }
+        syncOnce()
+        val listener = object : androidx.media3.common.Player.Listener {
+            override fun onPositionDiscontinuity(
+                oldPosition: androidx.media3.common.Player.PositionInfo,
+                newPosition: androidx.media3.common.Player.PositionInfo,
+                reason: Int,
+            ) {
+                syncOnce()
+            }
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                syncOnce()
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
     LaunchedEffect(sheet.isExpanded, isPlaying, mode, metadata?.id) {
+        position.longValue = playerConnection.player.currentPosition
+        duration.longValue = playerConnection.player.duration.takeIf { it > 0 } ?: ((metadata?.duration ?: 0) * 1000L)
+        if (!sheet.isExpanded || !isPlaying) return@LaunchedEffect
+        val step = if (mode == NowPlayingMode.Lyrics) 80L else 200L
         while (isActive) {
+            delay(step)
             position.longValue = playerConnection.player.currentPosition
             duration.longValue = playerConnection.player.duration.takeIf { it > 0 } ?: ((metadata?.duration ?: 0) * 1000L)
-            delay(if (!sheet.isExpanded) 500L else if (mode == NowPlayingMode.Lyrics) 80L else 200L)
         }
     }
     val positionProvider = remember { { position.longValue } }
@@ -1858,13 +1884,14 @@ internal fun NowPlayingBackground(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
+                .drawWithCache {
+                    val overlay = Brush.verticalGradient(
                         0f to Color.Black.copy(alpha = scrim * 0.7f),
                         0.5f to Color.Black.copy(alpha = scrim),
                         1f to Color.Black.copy(alpha = scrim + 0.14f),
                     )
-                )
+                    onDrawBehind { drawRect(overlay) }
+                }
         )
     }
 }
