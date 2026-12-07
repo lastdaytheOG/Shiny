@@ -50,4 +50,8 @@ internal class ShapeProvider(val shapeBlock: () -> Shape) {
             return _outline!!
         }
     }
+
+    override fun equals(other: Any?): Boolean = other is ShapeProvider && shapeBlock == other.shapeBlock
+
+    override fun hashCode(): Int = shapeBlock.hashCode()
 }
