@@ -86,6 +86,7 @@ import com.shiny.music.ui.liquid.rememberGlassPress
 import com.shiny.music.ui.player.ArtworkAnchor
 import com.shiny.music.ui.player.playerArtworkAnchor
 import com.shiny.music.ui.theme.pressScale
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -540,7 +541,7 @@ fun MiniPlayerAccessory(
                     onDragCancel = { scope.launch { drag.animateTo(0f, spring()) } },
                 ) { change, amount ->
                     change.consume()
-                    scope.launch { drag.snapTo(drag.value + amount * 0.9f) }
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { drag.snapTo(drag.value + amount * 0.9f) }
                 }
             }
             .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick),
