@@ -31,13 +31,16 @@ object LyricsUtils {
     private val OFFSET_TAG_REGEX =
         "^\\s*\\[offset:\\s*([+-]?\\d+)\\s*]\\s*$".toRegex(RegexOption.IGNORE_CASE)
 
-    
     private val RICH_SYNC_LINE_REGEX = "\\[(\\d{1,2}):(\\d{2})\\.(\\d{2,3})\\](.+)".toRegex()
     private val RICH_SYNC_WORD_REGEX = "<(\\d{1,2}):(\\d{2})\\.(\\d{2,3})>\\s*([^<]+)".toRegex()
-    
-    
+    private val RICH_SYNC_TAG_STRIP_REGEX = "<\\d{1,2}:\\d{2}\\.\\d{2,3}>\\s*".toRegex()
+
     private val AGENT_REGEX = "\\{agent:([^}]+)\\}".toRegex()
     private val BACKGROUND_REGEX = "^\\{bg\\}".toRegex()
+    private val CHINESE_ASCII_PUNCT_REGEX = "\\s+([,.!?;:])".toRegex()
+    private val CHINESE_CJK_PUNCT_REGEX = "\\s+([，。！？；：、（）《》〈〉【】『』「」])".toRegex()
+    private val CYRILLIC_SPLIT_REGEX = "((?<=\\s|[.,!?;])|(?=\\s|[.,!?;]))".toRegex()
+    private val CYRILLIC_PUNCT_REGEX = "[.,!?;]".toRegex()
 
     private val KANA_ROMAJI_MAP: Map<String, String> = mapOf(
         
@@ -464,7 +467,7 @@ object LyricsUtils {
                 val wordTimings = parseRichSyncWords(content, index, lines)
                 
                 
-                val plainText = content.replace(Regex("<\\d{1,2}:\\d{2}\\.\\d{2,3}>\\s*"), "").trim()
+                val plainText = content.replace(RICH_SYNC_TAG_STRIP_REGEX, "").trim()
                 
                 if (plainText.isNotBlank()) {
                     result.add(LyricsEntry(lineTimeMs, plainText, wordTimings, agent = agent, isBackground = isBackground))
@@ -823,8 +826,8 @@ object LyricsUtils {
         }
         
         builder.toString()
-            .replace(Regex("\\s+([,.!?;:])"), "$1")
-            .replace(Regex("\\s+([，。！？；：、（）《》〈〉【】『』「」])"), "$1")
+            .replace(CHINESE_ASCII_PUNCT_REGEX, "$1")
+            .replace(CHINESE_CJK_PUNCT_REGEX, "$1")
             .trim()
     }
 
@@ -852,11 +855,11 @@ object LyricsUtils {
 
     private fun romanizeRussianInternal(text: String): String {
         val romajiBuilder = StringBuilder(text.length)
-        val words = text.split("((?<=\\s|[.,!?;])|(?=\\s|[.,!?;]))".toRegex())
+        val words = text.split(CYRILLIC_SPLIT_REGEX)
             .filter { it.isNotEmpty() }
 
         words.forEachIndexed { _, word ->
-            if (word.matches("[.,!?;]".toRegex()) || word.isBlank()) {
+            if (CYRILLIC_PUNCT_REGEX.matches(word) || word.isBlank()) {
                 romajiBuilder.append(word)
             } else {
                 var charIndex = 0
@@ -892,11 +895,11 @@ object LyricsUtils {
 
     private fun romanizeUkrainianInternal(text: String): String {
         val romajiBuilder = StringBuilder(text.length)
-        val words = text.split("((?<=\\s|[.,!?;])|(?=\\s|[.,!?;]))".toRegex())
+        val words = text.split(CYRILLIC_SPLIT_REGEX)
             .filter { it.isNotEmpty() }
 
         words.forEachIndexed { _, word ->
-            if (word.matches("[.,!?;]".toRegex()) || word.isBlank()) {
+            if (CYRILLIC_PUNCT_REGEX.matches(word) || word.isBlank()) {
                 romajiBuilder.append(word)
             } else {
                 var charIndex = 0
@@ -933,11 +936,11 @@ object LyricsUtils {
 
     private fun romanizeSerbianInternal(text: String): String {
         val romajiBuilder = StringBuilder(text.length)
-        val words = text.split("((?<=\\s|[.,!?;])|(?=\\s|[.,!?;]))".toRegex())
+        val words = text.split(CYRILLIC_SPLIT_REGEX)
             .filter { it.isNotEmpty() }
 
         words.forEachIndexed { _, word ->
-            if (word.matches("[.,!?;]".toRegex()) || word.isBlank()) {
+            if (CYRILLIC_PUNCT_REGEX.matches(word) || word.isBlank()) {
                 romajiBuilder.append(word)
             } else {
                 var charIndex = 0
@@ -954,11 +957,11 @@ object LyricsUtils {
 
     private fun romanizeBulgarianInternal(text: String): String {
         val romajiBuilder = StringBuilder(text.length)
-        val words = text.split("((?<=\\s|[.,!?;])|(?=\\s|[.,!?;]))".toRegex())
+        val words = text.split(CYRILLIC_SPLIT_REGEX)
             .filter { it.isNotEmpty() }
 
         words.forEachIndexed { _, word ->
-            if (word.matches("[.,!?;]".toRegex()) || word.isBlank()) {
+            if (CYRILLIC_PUNCT_REGEX.matches(word) || word.isBlank()) {
                 romajiBuilder.append(word)
             } else {
                 var charIndex = 0
@@ -975,11 +978,11 @@ object LyricsUtils {
 
     private fun romanizeBelarusianInternal(text: String): String {
         val romajiBuilder = StringBuilder(text.length)
-        val words = text.split("((?<=\\s|[.,!?;])|(?=\\s|[.,!?;]))".toRegex())
+        val words = text.split(CYRILLIC_SPLIT_REGEX)
             .filter { it.isNotEmpty() }
 
         words.forEach { word ->
-            if (word.matches("[.,!?;]".toRegex()) || word.isBlank()) {
+            if (CYRILLIC_PUNCT_REGEX.matches(word) || word.isBlank()) {
                 romajiBuilder.append(word)
             } else {
                 var charIndex = 0
@@ -1003,11 +1006,11 @@ object LyricsUtils {
 
     private fun romanizeKyrgyzInternal(text: String): String {
         val romajiBuilder = StringBuilder(text.length)
-        val words = text.split("((?<=\\s|[.,!?;])|(?=\\s|[.,!?;]))".toRegex())
+        val words = text.split(CYRILLIC_SPLIT_REGEX)
             .filter { it.isNotEmpty() }
 
         words.forEachIndexed { _, word ->
-            if (word.matches("[.,!?;]".toRegex()) || word.isBlank()) {
+            if (CYRILLIC_PUNCT_REGEX.matches(word) || word.isBlank()) {
                 romajiBuilder.append(word)
             } else {
                 var charIndex = 0
@@ -1024,11 +1027,11 @@ object LyricsUtils {
 
     private fun romanizeMacedonianInternal(text: String): String {
         val romajiBuilder = StringBuilder(text.length)
-        val words = text.split("((?<=\\s|[.,!?;])|(?=\\s|[.,!?;]))".toRegex())
+        val words = text.split(CYRILLIC_SPLIT_REGEX)
             .filter { it.isNotEmpty() }
 
         words.forEachIndexed { _, word ->
-            if (word.matches("[.,!?;]".toRegex()) || word.isBlank()) {
+            if (CYRILLIC_PUNCT_REGEX.matches(word) || word.isBlank()) {
                 romajiBuilder.append(word)
             } else {
                 var charIndex = 0
@@ -1050,56 +1053,80 @@ object LyricsUtils {
         return text.any { char ->
             RUSSIAN_CYRILLIC_LETTERS.contains(char.toString())
         } && text.all { char ->
-            val charStr = char.toString()
-            RUSSIAN_CYRILLIC_LETTERS.contains(charStr) || !charStr.matches("[\\u0400-\\u04FF]".toRegex())
+            char !in '\u0400'..'\u04FF' || RUSSIAN_CYRILLIC_LETTERS.contains(char.toString())
         }
     }
 
     fun isUkrainian(text: String): Boolean {
         return text.any { char ->
-            UKRAINIAN_CYRILLIC_LETTERS.contains(char.toString()) || UKRAINIAN_SPECIFIC_CYRILLIC_LETTERS.contains(char.toString())
+            val charStr = char.toString()
+            UKRAINIAN_CYRILLIC_LETTERS.contains(charStr) || UKRAINIAN_SPECIFIC_CYRILLIC_LETTERS.contains(charStr)
         } && text.all { char ->
-            UKRAINIAN_CYRILLIC_LETTERS.contains(char.toString()) || UKRAINIAN_SPECIFIC_CYRILLIC_LETTERS.contains(char.toString()) || !char.toString().matches("[\\u0400-\\u04FF]".toRegex())
+            if (char !in '\u0400'..'\u04FF') true
+            else {
+                val charStr = char.toString()
+                UKRAINIAN_CYRILLIC_LETTERS.contains(charStr) || UKRAINIAN_SPECIFIC_CYRILLIC_LETTERS.contains(charStr)
+            }
         }
     }
 
     fun isSerbian(text: String): Boolean {
         return text.any { char ->
-            SERBIAN_CYRILLIC_LETTERS.contains(char.toString()) || SERBIAN_SPECIFIC_CYRILLIC_LETTERS.contains(char.toString())
+            val charStr = char.toString()
+            SERBIAN_CYRILLIC_LETTERS.contains(charStr) || SERBIAN_SPECIFIC_CYRILLIC_LETTERS.contains(charStr)
         } && text.all { char ->
-            SERBIAN_CYRILLIC_LETTERS.contains(char.toString()) || SERBIAN_SPECIFIC_CYRILLIC_LETTERS.contains(char.toString()) || !char.toString().matches("[\\u0400-\\u04FF]".toRegex())
+            if (char !in '\u0400'..'\u04FF') true
+            else {
+                val charStr = char.toString()
+                SERBIAN_CYRILLIC_LETTERS.contains(charStr) || SERBIAN_SPECIFIC_CYRILLIC_LETTERS.contains(charStr)
+            }
         }
     }
 
     fun isBulgarian(text: String): Boolean {
         return text.any { char ->
-            BULGARIAN_CYRILLIC_LETTERS.contains(char.toString()) 
+            BULGARIAN_CYRILLIC_LETTERS.contains(char.toString())
         } && text.all { char ->
-            BULGARIAN_CYRILLIC_LETTERS.contains(char.toString()) || !char.toString().matches("[\\u0400-\\u04FF]".toRegex())
+            char !in '\u0400'..'\u04FF' || BULGARIAN_CYRILLIC_LETTERS.contains(char.toString())
         }
     }
 
     fun isBelarusian(text: String): Boolean {
         return text.any { char ->
-            BELARUSIAN_CYRILLIC_LETTERS.contains(char.toString()) || BELARUSIAN_SPECIFIC_CYRILLIC_LETTERS.contains(char.toString())
+            val charStr = char.toString()
+            BELARUSIAN_CYRILLIC_LETTERS.contains(charStr) || BELARUSIAN_SPECIFIC_CYRILLIC_LETTERS.contains(charStr)
         } && text.all { char ->
-            BELARUSIAN_CYRILLIC_LETTERS.contains(char.toString()) || BELARUSIAN_SPECIFIC_CYRILLIC_LETTERS.contains(char.toString()) || !char.toString().matches("[\\u0400-\\u04FF]".toRegex())
+            if (char !in '\u0400'..'\u04FF') true
+            else {
+                val charStr = char.toString()
+                BELARUSIAN_CYRILLIC_LETTERS.contains(charStr) || BELARUSIAN_SPECIFIC_CYRILLIC_LETTERS.contains(charStr)
+            }
         }
     }
 
     fun isKyrgyz(text: String): Boolean {
         return text.any { char ->
-            KYRGYZ_CYRILLIC_LETTERS.contains(char.toString()) || KYRGYZ_SPECIFIC_CYRILLIC_LETTERS.contains(char.toString())
+            val charStr = char.toString()
+            KYRGYZ_CYRILLIC_LETTERS.contains(charStr) || KYRGYZ_SPECIFIC_CYRILLIC_LETTERS.contains(charStr)
         } && text.all { char ->
-            KYRGYZ_CYRILLIC_LETTERS.contains(char.toString()) || KYRGYZ_SPECIFIC_CYRILLIC_LETTERS.contains(char.toString()) || !char.toString().matches("[\\u0400-\\u04FF]".toRegex())
+            if (char !in '\u0400'..'\u04FF') true
+            else {
+                val charStr = char.toString()
+                KYRGYZ_CYRILLIC_LETTERS.contains(charStr) || KYRGYZ_SPECIFIC_CYRILLIC_LETTERS.contains(charStr)
+            }
         }
     }
 
     fun isMacedonian(text: String): Boolean {
         return text.any { char ->
-            MACEDONIAN_CYRILLIC_LETTERS.contains(char.toString()) || MACEDONIAN_SPECIFIC_CYRILLIC_LETTERS.contains(char.toString())
+            val charStr = char.toString()
+            MACEDONIAN_CYRILLIC_LETTERS.contains(charStr) || MACEDONIAN_SPECIFIC_CYRILLIC_LETTERS.contains(charStr)
         } && text.all { char ->
-            MACEDONIAN_CYRILLIC_LETTERS.contains(char.toString()) || MACEDONIAN_SPECIFIC_CYRILLIC_LETTERS.contains(char.toString()) || !char.toString().matches("[\\u0400-\\u04FF]".toRegex())
+            if (char !in '\u0400'..'\u04FF') true
+            else {
+                val charStr = char.toString()
+                MACEDONIAN_CYRILLIC_LETTERS.contains(charStr) || MACEDONIAN_SPECIFIC_CYRILLIC_LETTERS.contains(charStr)
+            }
         }
     }
 
