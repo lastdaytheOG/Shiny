@@ -414,10 +414,13 @@ internal fun ArtistPhoto(name: String, photo: String?, sizePx: Int, modifier: Mo
         return
     }
     val initial = remember(name) { name.trim().firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "" }
+    val placeholderBrush = remember(colors.gray4, colors.gray5) {
+        Brush.linearGradient(listOf(colors.gray4, colors.gray5))
+    }
     Box(
         modifier
             .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(colors.gray4, colors.gray5))),
+            .background(placeholderBrush),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -538,6 +541,12 @@ internal fun AlbumTile(
     }
 }
 
+private val VideoCardScrim = Brush.verticalGradient(
+    0.30f to Color.Transparent,
+    0.66f to Color.Black.copy(alpha = 0.46f),
+    1f to Color.Black.copy(alpha = 0.86f),
+)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun VideoCard(
@@ -570,13 +579,7 @@ internal fun VideoCard(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.30f to Color.Transparent,
-                        0.66f to Color.Black.copy(alpha = 0.46f),
-                        1f to Color.Black.copy(alpha = 0.86f),
-                    )
-                )
+                .background(VideoCardScrim)
         )
         Column(
             Modifier
