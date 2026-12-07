@@ -104,7 +104,7 @@ fun YouTubeSongMenu(
     val coroutineScope = rememberCoroutineScope()
     val syncUtils = LocalSyncUtils.current
     val isPinned by database.speedDialDao.isPinned(song.id).collectAsState(initial = false)
-    val artists = remember {
+    val artists = remember(song.id) {
         song.artists.mapNotNull {
             it.id?.let { artistId ->
                 MediaMetadata.Artist(id = artistId, name = it.name)
@@ -133,6 +133,40 @@ fun YouTubeSongMenu(
         },  
         onDismiss = { showChoosePlaylistDialog = false }  
     )  
+
+    var showChooseVersionSheet by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    ChooseVersionSheet(
+        isVisible = showChooseVersionSheet,
+        currentId = song.id,
+        title = song.title,
+        artist = song.artists.joinToString(", ") { it.name },
+        albumId = song.album?.id,
+        albumName = song.album?.name,
+        thumbnailUrl = song.thumbnail,
+        durationSec = song.duration ?: -1,
+        explicit = song.explicit,
+        inLibrary = librarySong?.song?.inLibrary != null,
+        currentAsSongItem = song,
+        onSelect = { picked ->
+            showChooseVersionSheet = false
+            coroutineScope.launch {
+                applyChosenSongVersion(
+                    context = context,
+                    database = database,
+                    playerConnection = playerConnection,
+                    oldSongId = song.id,
+                    isLocal = false,
+                    picked = picked,
+                    forcePlay = true,
+                )
+                onDismiss()
+            }
+        },
+        onDismiss = { showChooseVersionSheet = false },
+    )
 
     var showSelectArtistDialog by rememberSaveable {  
         mutableStateOf(false)  
@@ -436,6 +470,18 @@ fun YouTubeSongMenu(
                                     }
                                 }
                             }
+                        )
+                    )
+                    add(
+                        Material3MenuItemData(
+                            title = { Text(text = stringResource(R.string.choose_different_version)) },
+                            icon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.tune),
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = { showChooseVersionSheet = true },
                         )
                     )
                 }
