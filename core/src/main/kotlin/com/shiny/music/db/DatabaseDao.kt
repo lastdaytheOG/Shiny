@@ -619,6 +619,9 @@ interface DatabaseDao {
     @Query("SELECT * FROM song")
     fun allSongs(): Flow<List<Song>>
 
+    @Query("SELECT id FROM song WHERE inLibrary IS NOT NULL")
+    fun librarySongIds(): Flow<List<String>>
+
     @Transaction
     @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
     @Query(
@@ -1386,6 +1389,12 @@ interface DatabaseDao {
     @Query("SELECT * FROM artist WHERE name = :name")
     fun artistByName(name: String): ArtistEntity?
 
+    @Query("SELECT * FROM artist WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+    fun artistByNameIgnoreCase(name: String): ArtistEntity?
+
+    @Query("SELECT * FROM album WHERE id = :id LIMIT 1")
+    fun getAlbumByIdBlocking(id: String): AlbumEntity?
+
     @Query("SELECT * FROM artist WHERE id = :id LIMIT 1")
     fun getArtistById(id: String): ArtistEntity?
 
@@ -1799,6 +1808,162 @@ interface DatabaseDao {
 
     @Query("UPDATE song SET totalPlayTime = totalPlayTime + IFNULL((SELECT totalPlayTime FROM song WHERE id = :fromId), 0) WHERE id = :toId")
     fun addTotalPlayTimeFrom(fromId: String, toId: String)
+
+    @Query("SELECT * FROM playlist_song_map WHERE playlistId = :playlistId AND songId = :songId LIMIT 1")
+    fun playlistSongMapEntry(playlistId: String, songId: String): PlaylistSongMap?
+
+    @Transaction
+    fun replaceSongVersion(
+        oldSongId: String,
+        mediaMetadata: MediaMetadata,
+    ) {
+        val cleanAlbumId = mediaMetadata.album?.id?.takeIf { it.isNotBlank() }
+        val cleanAlbumTitle = if (cleanAlbumId != null) mediaMetadata.album.title else null
+        if (oldSongId == mediaMetadata.id) {
+            getSongByIdBlocking(oldSongId)?.let { existing ->
+                val resolvedDuration = if (mediaMetadata.duration > 0) mediaMetadata.duration else existing.song.duration
+                val resolvedAlbumId = cleanAlbumId ?: existing.song.albumId
+                val resolvedAlbumName = cleanAlbumTitle ?: existing.song.albumName
+                update(
+                    existing.song.copy(
+                        title = mediaMetadata.title,
+                        duration = resolvedDuration,
+                        thumbnailUrl = mediaMetadata.thumbnailUrl ?: existing.song.thumbnailUrl,
+                        albumId = resolvedAlbumId,
+                        albumName = resolvedAlbumName,
+                        explicit = mediaMetadata.explicit,
+                        libraryAddToken = mediaMetadata.libraryAddToken ?: existing.song.libraryAddToken,
+                        libraryRemoveToken = mediaMetadata.libraryRemoveToken ?: existing.song.libraryRemoveToken,
+                        isVideo = mediaMetadata.isVideoSong,
+                    )
+                )
+                songArtistMap(oldSongId).forEach(::delete)
+                mediaMetadata.artists.forEachIndexed { index, artist ->
+                    val artistId = artist.id ?: artistByNameIgnoreCase(artist.name)?.id ?: ArtistEntity.generateArtistId()
+                    insert(
+                        ArtistEntity(
+                            id = artistId,
+                            name = artist.name,
+                            channelId = artist.id,
+                        )
+                    )
+                    insert(
+                        SongArtistMap(
+                            songId = oldSongId,
+                            artistId = artistId,
+                            position = index,
+                        )
+                    )
+                }
+                if (cleanAlbumId != null && getAlbumByIdBlocking(cleanAlbumId) != null) {
+                    upsert(
+                        SongAlbumMap(
+                            songId = oldSongId,
+                            albumId = cleanAlbumId,
+                            index = 0,
+                        )
+                    )
+                }
+            }
+            return
+        }
+
+        val oldSong = getSongByIdBlocking(oldSongId)
+        val inLibrary = oldSong?.song?.inLibrary
+        val liked = oldSong?.song?.liked == true
+        val likedDate = oldSong?.song?.likedDate
+        val existingNew = getSongByIdBlocking(mediaMetadata.id)
+
+        if (existingNew == null) {
+            insert(
+                mediaMetadata.copy(
+                    album = cleanAlbumId?.let { MediaMetadata.Album(it, cleanAlbumTitle.orEmpty()) },
+                )
+            ) { songEntity ->
+                songEntity.copy(
+                    inLibrary = inLibrary ?: songEntity.inLibrary,
+                    liked = liked || songEntity.liked,
+                    likedDate = likedDate ?: songEntity.likedDate,
+                )
+            }
+        } else {
+            val resolvedDuration = if (mediaMetadata.duration > 0) mediaMetadata.duration else existingNew.song.duration
+            val resolvedAlbumId = cleanAlbumId ?: existingNew.song.albumId
+            val resolvedAlbumName = cleanAlbumTitle ?: existingNew.song.albumName
+            update(
+                existingNew.song.copy(
+                    title = mediaMetadata.title,
+                    duration = resolvedDuration,
+                    thumbnailUrl = mediaMetadata.thumbnailUrl ?: existingNew.song.thumbnailUrl,
+                    albumId = resolvedAlbumId,
+                    albumName = resolvedAlbumName,
+                    explicit = mediaMetadata.explicit,
+                    inLibrary = inLibrary ?: existingNew.song.inLibrary,
+                    liked = liked || existingNew.song.liked,
+                    likedDate = likedDate ?: existingNew.song.likedDate,
+                    libraryAddToken = mediaMetadata.libraryAddToken ?: existingNew.song.libraryAddToken,
+                    libraryRemoveToken = mediaMetadata.libraryRemoveToken ?: existingNew.song.libraryRemoveToken,
+                    isVideo = mediaMetadata.isVideoSong,
+                )
+            )
+            songArtistMap(mediaMetadata.id).forEach(::delete)
+            mediaMetadata.artists.forEachIndexed { index, artist ->
+                val artistId = artist.id ?: artistByNameIgnoreCase(artist.name)?.id ?: ArtistEntity.generateArtistId()
+                insert(
+                    ArtistEntity(
+                        id = artistId,
+                        name = artist.name,
+                        channelId = artist.id,
+                    )
+                )
+                insert(
+                    SongArtistMap(
+                        songId = mediaMetadata.id,
+                        artistId = artistId,
+                        position = index,
+                    )
+                )
+            }
+        }
+
+        if (cleanAlbumId != null && getAlbumByIdBlocking(cleanAlbumId) != null) {
+            upsert(
+                SongAlbumMap(
+                    songId = mediaMetadata.id,
+                    albumId = cleanAlbumId,
+                    index = 0,
+                )
+            )
+        }
+
+        val maps = playlistSongMaps(oldSongId).sortedByDescending { it.position }
+        val playlistsWithTarget = HashSet<String>()
+        maps.forEach { map ->
+            val alreadyHasTarget = map.playlistId in playlistsWithTarget ||
+                playlistSongMapEntry(map.playlistId, mediaMetadata.id) != null
+            if (!alreadyHasTarget) {
+                update(map.copy(songId = mediaMetadata.id, setVideoId = null))
+                playlistsWithTarget.add(map.playlistId)
+            } else {
+                move(map.playlistId, map.position, Int.MAX_VALUE)
+                delete(map.copy(position = Int.MAX_VALUE))
+            }
+        }
+
+        if (oldSong != null && !oldSong.song.isLocal) {
+            moveEvents(oldSongId, mediaMetadata.id)
+            movePlayCounts(oldSongId, mediaMetadata.id)
+            addTotalPlayTimeFrom(oldSongId, mediaMetadata.id)
+            update(
+                oldSong.song.copy(
+                    inLibrary = null,
+                    liked = false,
+                    likedDate = null,
+                    totalPlayTime = 0,
+                )
+            )
+        }
+    }
 
     @Query("DELETE FROM song WHERE id IN (:songIds)")
     fun deleteSongsByIds(songIds: List<String>)
