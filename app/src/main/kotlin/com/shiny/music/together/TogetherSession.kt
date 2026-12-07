@@ -8,6 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import com.shiny.music.R
+import com.shiny.music.constants.AccountNameKey
 import com.shiny.music.constants.ListenTogetherUsernameKey
 import com.shiny.music.constants.TogetherDeviceIdKey
 import com.shiny.music.constants.TogetherLatencyKey
@@ -125,8 +126,17 @@ class TogetherSession @Inject constructor(
     val clock = TogetherClock()
     private val socket = TogetherSocket(http, scope, clock)
 
-    private val _state = MutableStateFlow(State(mode = savedMode()))
+    private val _state = MutableStateFlow(State(mode = MODE_PHONE))
     val state: StateFlow<State> = _state.asStateFlow()
+
+    @Volatile private var prefsLoaded = false
+    @Volatile private var cachedLatencyMs: Long = 0L
+    @Volatile private var cachedMode: String = MODE_PHONE
+    @Volatile private var cachedUsername: String = ""
+    @Volatile private var cachedDeviceId: String = ""
+    @Volatile private var cachedAccountName: String = ""
+    @Volatile private var cachedResume: String = ""
+    @Volatile private var cachedDeviceFallbackName: String? = null
 
     private val _reactions = MutableSharedFlow<TogetherReaction>(extraBufferCapacity = 64)
     val reactions: SharedFlow<TogetherReaction> = _reactions
@@ -169,12 +179,31 @@ class TogetherSession @Inject constructor(
 
     init {
         scope.launch { socket.events.collect(::onSocketEvent) }
+        scope.launch {
+            context.dataStore.data.collect { prefs ->
+                val mode = prefs[TogetherModeKey]?.takeIf { it == MODE_REMOTE } ?: MODE_PHONE
+                cachedLatencyMs = (prefs[TogetherLatencyKey] ?: 0).toLong()
+                cachedMode = mode
+                cachedUsername = prefs[ListenTogetherUsernameKey].orEmpty()
+                cachedDeviceId = prefs[TogetherDeviceIdKey].orEmpty()
+                cachedAccountName = prefs[AccountNameKey].orEmpty()
+                cachedResume = prefs[TogetherResumeKey].orEmpty()
+                if (!prefsLoaded) {
+                    prefsLoaded = true
+                    if (_state.value.phase == Phase.Idle && _state.value.mode != mode) {
+                        _state.update { if (it.phase == Phase.Idle) it.copy(mode = mode) else it }
+                    }
+                }
+            }
+        }
     }
 
     val serverConfigured: Boolean get() = TogetherServer.base(context) != null
 
     val displayName: String
-        get() = context.dataStore.get(ListenTogetherUsernameKey, "").trim().ifEmpty { defaultName() }
+        get() = (if (prefsLoaded) cachedUsername else context.dataStore.get(ListenTogetherUsernameKey, ""))
+            .trim()
+            .ifEmpty { defaultName() }
 
     /** Invites live on Shiny's site (shinymusic.in/j/CODE), whichever server runs the session. */
     fun inviteUrl(code: String): String = com.shiny.music.social.ShinyLinks.room(code)
@@ -248,6 +277,7 @@ class TogetherSession @Inject constructor(
 
     fun setMode(mode: String) {
         if (mode != MODE_PHONE && mode != MODE_REMOTE) return
+        cachedMode = mode
         scope.launch(Dispatchers.IO) { context.dataStore.edit { it[TogetherModeKey] = mode } }
         val was = _state.value
         _state.update { it.copy(mode = mode, locallyPaused = false) }
@@ -259,6 +289,7 @@ class TogetherSession @Inject constructor(
 
     fun rename(name: String) {
         val clean = name.trim().take(24)
+        cachedUsername = clean
         scope.launch(Dispatchers.IO) { context.dataStore.edit { it[ListenTogetherUsernameKey] = clean } }
         if (_state.value.isLive && clean.isNotEmpty()) send("rename") { put("name", clean) }
     }
@@ -1174,11 +1205,12 @@ class TogetherSession @Inject constructor(
     }
 
     private fun clearResume() {
+        cachedResume = ""
         scope.launch(Dispatchers.IO) { context.dataStore.edit { it.remove(TogetherResumeKey) } }
     }
 
     private fun resumeIfRecent() {
-        val saved = context.dataStore.get(TogetherResumeKey, "")
+        val saved = if (prefsLoaded) cachedResume else context.dataStore.get(TogetherResumeKey, "")
         val parts = saved.split("|")
         if (parts.size < 4) return
         val at = parts[2].toLongOrNull() ?: return
@@ -1204,28 +1236,37 @@ class TogetherSession @Inject constructor(
         _notices.tryEmit(text)
     }
 
-    private fun latencyMs(): Long = context.dataStore.get(TogetherLatencyKey, 0).toLong()
+    private fun latencyMs(): Long =
+        if (prefsLoaded) cachedLatencyMs else context.dataStore.get(TogetherLatencyKey, 0).toLong()
 
-    private fun savedMode(): String = context.dataStore.get(TogetherModeKey, MODE_PHONE).takeIf { it == MODE_REMOTE } ?: MODE_PHONE
+    private fun savedMode(): String =
+        if (prefsLoaded) cachedMode else context.dataStore.get(TogetherModeKey, MODE_PHONE).takeIf { it == MODE_REMOTE } ?: MODE_PHONE
 
     private fun deviceId(): String {
-        val existing = context.dataStore.get(TogetherDeviceIdKey, "")
+        val existing = if (prefsLoaded) cachedDeviceId else context.dataStore.get(TogetherDeviceIdKey, "")
         if (existing.isNotEmpty()) return existing
         val fresh = UUID.randomUUID().toString()
+        cachedDeviceId = fresh
         scope.launch(Dispatchers.IO) { context.dataStore.edit { it[TogetherDeviceIdKey] = fresh } }
         return fresh
     }
 
     /** Your YouTube Music first name, else the phone's own name ("Ana's Pixel"), else the model. */
     private fun defaultName(): String {
-        val account = context.dataStore.get(com.shiny.music.constants.AccountNameKey, "").trim()
-            .split(" ").firstOrNull().orEmpty()
+        val account = (if (prefsLoaded) cachedAccountName else context.dataStore.get(AccountNameKey, ""))
+            .trim()
+            .split(" ")
+            .firstOrNull()
+            .orEmpty()
         if (account.isNotEmpty() && account != "Guest") return account.take(24)
+        cachedDeviceFallbackName?.let { return it }
         val deviceName = runCatching {
             android.provider.Settings.Global.getString(context.contentResolver, "device_name")
         }.getOrNull()?.trim().orEmpty()
-        if (deviceName.isNotEmpty()) return deviceName.take(24)
-        return android.os.Build.MODEL?.trim().orEmpty().ifEmpty { "Guest" }.take(24)
+        val resolved = if (deviceName.isNotEmpty()) deviceName.take(24)
+        else android.os.Build.MODEL?.trim().orEmpty().ifEmpty { "Guest" }.take(24)
+        cachedDeviceFallbackName = resolved
+        return resolved
     }
 
     private fun TogetherTrack.toJson(): JsonObject = TogetherJson.encodeToJsonElement(TogetherTrack.serializer(), this).jsonObject
@@ -1244,14 +1285,16 @@ class TogetherSession @Inject constructor(
         private const val ResumeWindowMs = 3 * 60_000L
 
         private val CodeAlphabet = Regex("[A-HJ-NP-Z2-9]{6}")
+        private val InviteLinkRegex = Regex("""(?:/j/|[?&](?:code|room)=)([A-Za-z0-9]{6})""")
+        private val ShareableIdRegex = Regex("[A-Za-z0-9_-]{11}")
 
         /** "abc-123", " ABC 123 " and a pasted invite link all come out as ABC123. */
         fun normalizeCode(raw: String): String? {
-            val fromLink = Regex("""(?:/j/|[?&](?:code|room)=)([A-Za-z0-9]{6})""").find(raw)?.groupValues?.get(1)
+            val fromLink = InviteLinkRegex.find(raw)?.groupValues?.get(1)
             val code = (fromLink ?: raw.filter { it.isLetterOrDigit() }).uppercase()
             return code.takeIf { CodeAlphabet.matches(it) }
         }
 
-        fun isShareable(id: String) = Regex("[A-Za-z0-9_-]{11}").matches(id)
+        fun isShareable(id: String) = ShareableIdRegex.matches(id)
     }
 }
