@@ -1,16 +1,19 @@
 package com.shiny.music.stats
 
+import androidx.compose.runtime.Immutable
 import com.shiny.music.db.MusicDatabase
 import com.shiny.music.db.entities.EventWithSong
 import com.shiny.music.db.entities.Song
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.transformLatest
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.TemporalAdjusters
@@ -19,20 +22,25 @@ import java.util.Locale
 
 enum class StatsPeriod { Today, Week, Year, All }
 
+@Immutable
 class PeriodTotal(val period: StatsPeriod, val ms: Long, val songs: Int) {
     val minutes get() = ms / 60_000
 }
 
+@Immutable
 class HistoryPlay(val eventId: Long, val song: Song, val at: LocalDateTime)
 
+@Immutable
 class HistoryDay(val date: LocalDate, val ms: Long, val plays: List<HistoryPlay>) {
     val minutes get() = ms / 60_000
 }
 
+@Immutable
 class ListeningSummary(val totals: List<PeriodTotal>, val days: List<HistoryDay>) {
     val isEmpty get() = days.isEmpty()
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 object StatsReport {
     private const val REFRESH_MS = 5_000L
 
@@ -40,12 +48,25 @@ object StatsReport {
         combine(database.events().conflate(), clock()) { events, (today, live) -> summarise(events, today, live) }
             .flowOn(Dispatchers.Default)
 
-    private fun clock(): Flow<Pair<LocalDate, Map<Long, Long>>> = flow {
-        while (true) {
-            emit(LocalDate.now() to LiveListens.heard())
-            delay(REFRESH_MS)
-        }
-    }.distinctUntilChanged()
+    private fun clock(): Flow<Pair<LocalDate, Map<Long, Long>>> =
+        LiveListens.changes().transformLatest {
+            if (LiveListens.hasActive()) {
+                while (true) {
+                    emit(LocalDate.now() to LiveListens.heard())
+                    delay(REFRESH_MS)
+                }
+            } else {
+                while (true) {
+                    val now = LocalDateTime.now()
+                    val today = now.toLocalDate()
+                    emit(today to emptyMap())
+                    val untilMidnight = Duration.between(now, today.plusDays(1).atStartOfDay())
+                        .toMillis()
+                        .coerceAtLeast(1_000L)
+                    delay(untilMidnight)
+                }
+            }
+        }.distinctUntilChanged()
 
     fun summarise(events: List<EventWithSong>, today: LocalDate, live: Map<Long, Long> = emptyMap()): ListeningSummary {
         val weekStart = today.with(TemporalAdjusters.previousOrSame(WeekFields.of(Locale.getDefault()).firstDayOfWeek))
