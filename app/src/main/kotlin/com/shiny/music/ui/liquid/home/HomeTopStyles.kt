@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -67,14 +67,13 @@ private fun CompactTop(glowFrom: String?, content: @Composable () -> Unit) {
         Box(
             Modifier
                 .matchParentSize()
-                .drawBehind {
-                    drawRect(
-                        Brush.verticalGradient(
-                            0f to vivid.copy(alpha = vivid.alpha * 0.42f),
-                            0.55f to vivid.copy(alpha = vivid.alpha * 0.16f),
-                            1f to Color.Transparent,
-                        )
+                .drawWithCache {
+                    val wash = Brush.verticalGradient(
+                        0f to vivid.copy(alpha = vivid.alpha * 0.42f),
+                        0.55f to vivid.copy(alpha = vivid.alpha * 0.16f),
+                        1f to Color.Transparent,
                     )
+                    onDrawBehind { drawRect(wash) }
                 },
         )
         Column(Modifier.fillMaxWidth()) {
