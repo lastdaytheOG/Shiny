@@ -23,6 +23,7 @@ import com.shiny.music.ui.liquid.EmptyState
 import com.shiny.music.ui.liquid.LargeTitlePage
 import com.shiny.music.ui.liquid.LiquidBackButton
 import com.shiny.music.ui.liquid.PageMargin
+import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
 import java.time.LocalDate
 
 private fun rowDelay(order: Int) = 180 + 40 * order.coerceAtMost(9)
@@ -40,9 +41,13 @@ fun StatsPage(
     val today = remember(summary) { LocalDate.now() }
     val state = rememberLazyListState()
     val clock = rememberStatsClock()
+    val reducedMotion = rememberReducedMotion()
     val totals = summary?.totals ?: NoTotals
 
-    CompositionLocalProvider(LocalStatsClock provides clock) {
+    CompositionLocalProvider(
+        LocalStatsClock provides clock,
+        LocalStatsReducedMotion provides reducedMotion,
+    ) {
         LargeTitlePage(
             title = stringResource(R.string.stats_title),
             state = state,
