@@ -30,10 +30,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -52,6 +55,8 @@ import com.shiny.music.ui.liquid.customize.PlayerStylePrefs
 import com.shiny.music.ui.liquid.player.LiquidScrubber
 import com.shiny.music.ui.utils.resize
 import com.shiny.music.utils.rememberPreference
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -63,7 +68,7 @@ private const val OuterGroove = 0.9f
 private const val InnerGroove = 0.47f
 
 @Composable
-internal fun TurntablePlayer(song: StyleSong) {
+internal fun TurntablePlayer(song: StyleSong, showing: () -> Boolean = { true }) {
     val spinPref by rememberPreference(PlayerStylePrefs.TurntableSpin, true)
     val armSeeks by rememberPreference(PlayerStylePrefs.TurntableArmSeeks, true)
 
@@ -81,7 +86,7 @@ internal fun TurntablePlayer(song: StyleSong) {
             contentAlignment = Alignment.Center,
         ) {
             val deck = minOf(maxWidth - 36.dp, maxHeight - 16.dp)
-            Deck(song = song, spin = spinPref, armSeeks = armSeeks, deck = deck)
+            Deck(song = song, spin = spinPref, armSeeks = armSeeks, deck = deck, showing = showing)
         }
         Column(Modifier.padding(horizontal = 28.dp)) {
             Text(
@@ -125,24 +130,34 @@ internal fun TurntablePlayer(song: StyleSong) {
 }
 
 @Composable
-private fun Deck(song: StyleSong, spin: Boolean, armSeeks: Boolean, deck: androidx.compose.ui.unit.Dp) {
+private fun Deck(song: StyleSong, spin: Boolean, armSeeks: Boolean, deck: androidx.compose.ui.unit.Dp, showing: () -> Boolean) {
     val density = LocalDensity.current
 
     val turn = remember { mutableFloatStateOf(0f) }
     val velocity = remember { Animatable(0f) }
     val animSpeed = com.shiny.music.ui.liquid.customize.CustomizeLook.effectiveSpeed
-    LaunchedEffect(song.isPlaying, spin, animSpeed) {
-        velocity.animateTo(if (song.isPlaying && spin && animSpeed > 0f) DegreesPerSecond * animSpeed else 0f, spring(dampingRatio = 1f, stiffness = 18f))
-    }
-    LaunchedEffect(Unit) {
-        var last = 0L
-        while (true) {
-            withFrameNanos { now ->
-                if (last != 0L && velocity.value != 0f) {
-                    turn.floatValue = (turn.floatValue + velocity.value * (now - last) / 1_000_000_000f) % 360f
-                }
-                last = now
+    val shouldSpin = song.isPlaying && spin && animSpeed > 0f
+    val currentShowing by rememberUpdatedState(showing)
+    LaunchedEffect(shouldSpin, animSpeed) {
+        snapshotFlow { shouldSpin && currentShowing() }.collectLatest { visibleSpin ->
+            val target = if (visibleSpin) DegreesPerSecond * animSpeed else 0f
+            val rampJob = launch {
+                velocity.animateTo(target, spring(dampingRatio = 1f, stiffness = 18f))
             }
+            if (!visibleSpin && velocity.value == 0f) {
+                rampJob.join()
+                return@collectLatest
+            }
+            var last = 0L
+            while (visibleSpin || velocity.isRunning || velocity.value != 0f) {
+                withFrameNanos { now ->
+                    if (last != 0L && velocity.value != 0f) {
+                        turn.floatValue = (turn.floatValue + velocity.value * (now - last) / 1_000_000_000f) % 360f
+                    }
+                    last = now
+                }
+            }
+            rampJob.join()
         }
     }
 
@@ -153,6 +168,9 @@ private fun Deck(song: StyleSong, spin: Boolean, armSeeks: Boolean, deck: androi
     var dragFraction by remember { mutableStateOf<Float?>(null) }
 
     val record = deck * 0.88f
+    val deckPx = with(density) { deck.toPx() }
+    val recordPx = with(density) { record.toPx() }
+    val geometry = remember(deckPx, recordPx) { ArmGeometry(deckPx, recordPx) }
     val labelPx = with(density) { (record * 0.38f).roundToPx() }
     val labelModel = remember(song.artwork, labelPx) { song.artwork?.resize(labelPx, labelPx) }
 
@@ -164,30 +182,33 @@ private fun Deck(song: StyleSong, spin: Boolean, armSeeks: Boolean, deck: androi
                 .graphicsLayer { rotationZ = turn.floatValue },
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val r = size.minDimension / 2f
-                drawCircle(Color(0xFF0D0D0F), r)
-
-                var ring = r * 0.97f
-                var i = 0
-                while (ring > r * 0.42f) {
-                    drawCircle(Color.White.copy(alpha = if (i % 5 == 0) 0.07f else 0.035f), ring, style = Stroke(width = 1f))
-                    ring -= r * 0.018f
-                    i++
-                }
-
-                drawCircle(
-                    Brush.sweepGradient(
-                        0f to Color.Transparent,
-                        0.12f to Color.White.copy(alpha = 0.10f),
-                        0.25f to Color.Transparent,
-                        0.62f to Color.Transparent,
-                        0.74f to Color.White.copy(alpha = 0.07f),
-                        0.86f to Color.Transparent,
-                    ),
-                    r,
-                )
-            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val r = size.minDimension / 2f
+                        val sweep = Brush.sweepGradient(
+                            0f to Color.Transparent,
+                            0.12f to Color.White.copy(alpha = 0.10f),
+                            0.25f to Color.Transparent,
+                            0.62f to Color.Transparent,
+                            0.74f to Color.White.copy(alpha = 0.07f),
+                            0.86f to Color.Transparent,
+                        )
+                        val grooveStroke = Stroke(width = 1f)
+                        onDrawBehind {
+                            drawCircle(Color(0xFF0D0D0F), r)
+                            var ring = r * 0.97f
+                            var i = 0
+                            while (ring > r * 0.42f) {
+                                drawCircle(Color.White.copy(alpha = if (i % 5 == 0) 0.07f else 0.035f), ring, style = grooveStroke)
+                                ring -= r * 0.018f
+                                i++
+                            }
+                            drawCircle(sweep, r)
+                        }
+                    },
+            )
             Artwork(
                 model = labelModel,
                 shape = CircleShape,
@@ -205,8 +226,7 @@ private fun Deck(song: StyleSong, spin: Boolean, armSeeks: Boolean, deck: androi
                 .fillMaxSize()
                 .then(
                     if (armSeeks) {
-                        Modifier.pointerInput(song.clock) {
-                            val geometry = ArmGeometry(size.width.toFloat(), record.toPx())
+                        Modifier.pointerInput(song.clock, geometry) {
                             var dragging = false
                             detectDragGestures(
                                 onDragStart = { start ->
@@ -236,7 +256,6 @@ private fun Deck(song: StyleSong, spin: Boolean, armSeeks: Boolean, deck: androi
                     }
                 ),
         ) {
-            val geometry = ArmGeometry(size.width, record.toPx())
             val fraction = dragFraction ?: song.clock.fraction
             val angle = if (dragFraction != null) geometry.angleFor(fraction) else geometry.angleFor(fraction) * engaged.value
             val pivot = geometry.pivot
