@@ -35,6 +35,7 @@ import com.shiny.music.ui.liquid.screens.LiquidHomeScreen
 import com.shiny.music.ui.liquid.library.LibraryHomeScreen
 import com.shiny.music.ui.liquid.screens.LiquidNewScreen
 import com.shiny.music.ui.screens.Screens
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -175,7 +176,7 @@ fun LiquidTopLevelPager(
                         if (!swipeState.isDragging) return@detectHorizontalDragGestures
                         tracker.addPosition(change.uptimeMillis, change.position)
                         change.consume()
-                        scope.launch {
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
                             swipeState.dragBy(dragAmount, size.width.toFloat())
                         }
                     },
