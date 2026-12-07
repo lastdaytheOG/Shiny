@@ -747,8 +747,6 @@ class MainActivity : ComponentActivity() {
         var availableUpdateDescription by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
 
         LaunchedEffect(Unit) {
-            val prefs = context.dataStore.data.first()
-
             if (getAutoUpdateCheckSetting(context) &&
                 com.shiny.music.shinymusic.updater.claimStartupUpdateCheck(context)
             ) {
@@ -944,17 +942,13 @@ class MainActivity : ComponentActivity() {
                         }
                     }
             ) {
-                val focusManager = LocalFocusManager.current
                 val density = LocalDensity.current
                 val configuration = LocalWindowInfo.current
-                val cutoutInsets = WindowInsets.displayCutout
                 val windowsInsets = WindowInsets.systemBars
                 val bottomInset = with(density) { windowsInsets.getBottom(density).toDp() }
-                val bottomInsetDp = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
 
                 val navController = rememberNavController()
                 val homeViewModel: HomeViewModel = hiltViewModel()
-                val accountImageUrl by homeViewModel.accountImageUrl.collectAsState()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val (previousTab, setPreviousTab) = rememberSaveable { mutableStateOf("home") }
 
@@ -966,7 +960,6 @@ class MainActivity : ComponentActivity() {
                         Screens.MainScreens
                     }
                 }
-                val (useNewMiniPlayerDesign) = rememberPreference(UseNewMiniPlayerDesignKey, defaultValue = true)
                 val defaultOpenTab = remember {
                     PreferencesSnapshot.readString(DefaultOpenTabKey)
                         .toEnum(defaultValue = NavigationTab.HOME)
@@ -977,15 +970,6 @@ class MainActivity : ComponentActivity() {
                         ACTION_LIBRARY -> NavigationTab.SEARCH
                         else -> null
                     }
-                }
-
-                val topLevelScreens = remember {
-                    listOf(
-                        Screens.Home.route,
-                        Screens.Library.route,
-                        Screens.ListenTogether.route,
-                        "settings",
-                    )
                 }
 
                 val (query, onQueryChange) = rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -1035,20 +1019,7 @@ class MainActivity : ComponentActivity() {
 
                 val showRail = isLandscape && !inSearchScreen && currentRoute != "ambient_mode"
 
-                val navPadding = if (shouldShowNavigationBar && !showRail) {
-                    NavigationBarHeight + FloatingToolbarBottomPadding
-                } else {
-                    0.dp
-                }
-
-                val navigationBarHeight by animateDpAsState(
-                    targetValue = if (shouldShowNavigationBar && !showRail) NavigationBarHeight else 0.dp,
-                    animationSpec = NavigationBarAnimationSpec,
-                    label = "navBarHeight",
-                )
-
                 val (useFloatingNavBar) = rememberPreference(UseFloatingNavBarKey, defaultValue = true)
-                val floatingNavBarScrollConnection = rememberFloatingTabBarScrollConnection()
 
                 val playerBottomSheetState = rememberBottomSheetState(
                     dismissedBound = 0.dp,
@@ -1063,29 +1034,6 @@ class MainActivity : ComponentActivity() {
                 // the only thing that moves — but it is the one place both ends of the
                 // transition can agree on where the artwork is.
                 val playerExpansionState = rememberPlayerExpansionState(playerBottomSheetState)
-
-                val onShuffleClick: (() -> Unit)? = remember(playerConnection, playerBottomSheetState) {
-                    playerConnection?.let { connection ->
-                        {
-                            if (playerBottomSheetState.isExpanded) {
-                                playerBottomSheetState.collapseSoft()
-                            }
-                            connection.player.shuffleModeEnabled = !connection.player.shuffleModeEnabled
-                        }
-                    }
-                }
-                val shuffleEnabled by playerConnection?.shuffleModeEnabled?.collectAsState() ?: remember { mutableStateOf(false) }
-
-                val onMusicRecognitionClick: (() -> Unit) = remember(navController, playerBottomSheetState) {
-                    {
-                        if (playerBottomSheetState.isExpanded) {
-                            playerBottomSheetState.collapseSoft()
-                        }
-                        navController.navigate("recognition") {
-                            launchSingleTop = true
-                        }
-                    }
-                }
 
                 val liveMediaMetadata by (playerConnection?.mediaMetadata?.collectAsState()
                     ?: remember { mutableStateOf(null) })
@@ -1117,12 +1065,6 @@ class MainActivity : ComponentActivity() {
                         .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
                         .add(WindowInsets(top = AppBarHeight, bottom = liquidBottomInset))
                 }
-                appBarScrollBehavior(
-                    canScroll = {
-                        !inSearchScreen &&
-                            (playerBottomSheetState.isCollapsed || playerBottomSheetState.isDismissed)
-                    }
-                )
 
                 val topAppBarScrollBehavior = appBarScrollBehavior(
                     canScroll = {
@@ -1199,23 +1141,6 @@ class MainActivity : ComponentActivity() {
                     onDispose {
                         player.removeListener(listener)
                     }
-                }
-
-                var shouldShowTopBar by rememberSaveable { mutableStateOf(false) }
-
-                LaunchedEffect(navBackStackEntry, listenTogetherInTopBar) {
-                    val currentRoute = navBackStackEntry?.destination?.route
-                    val isListenTogetherScreen = currentRoute == Screens.ListenTogether.route ||
-                        currentRoute == "together"
-                    // Library draws its own header. The shared bar is a collapsing one
-                    // — the NavHost feeds it a nested-scroll connection and it shrinks to
-                    // nothing on the first flick — which is right for a feed and wrong for
-                    // a screen whose category index has to stay reachable while you are
-                    // half-way down a wall of covers.
-                    shouldShowTopBar = currentRoute in topLevelScreens &&
-                        currentRoute != "settings" &&
-                        currentRoute != Screens.Library.route &&
-                        !(isListenTogetherScreen && listenTogetherInTopBar)
                 }
 
                 val coroutineScope = rememberCoroutineScope()
@@ -1336,78 +1261,6 @@ class MainActivity : ComponentActivity() {
                         newIntentListenerRegistered = false
                         removeOnNewIntentListener(listener)
                     }
-                }
-
-                val accountName by homeViewModel.accountName.collectAsState()
-
-                // Home's header greets rather than announcing the brand.
-                //
-                // "Shiny" was the one line of the opening viewport that could not tell a
-                // listener anything they did not already know — they just tapped the icon.
-                // A greeting costs the same 22sp and makes the first line contextual and
-                // personal, which is the note Home should open on. It re-reads the clock
-                // whenever the back stack changes, so returning to Home after an evening's
-                // listening does not still say "Good afternoon".
-                //
-                // The other three tabs keep their plain titles: they are utility screens
-                // and a greeting on a search results page would be noise.
-                val isHomeRoute = navBackStackEntry?.destination?.route == Screens.Home.route
-                val greeting = if (isHomeRoute) {
-                    val hour = remember(navBackStackEntry) {
-                        java.time.LocalTime.now().hour
-                    }
-                    val base = stringResource(
-                        when (hour) {
-                            in 5..11 -> R.string.greeting_morning
-                            in 12..16 -> R.string.greeting_afternoon
-                            in 17..21 -> R.string.greeting_evening
-                            else -> R.string.greeting_night
-                        }
-                    )
-                    // Only when there is a real name behind it. The signed-out default is
-                    // the literal string "Guest", and "Good evening, Guest" is worse than
-                    // no name at all.
-                    val firstName = accountName.trim().substringBefore(' ')
-                        .takeIf { it.isNotEmpty() && !it.equals("Guest", ignoreCase = true) }
-                    if (firstName != null) {
-                        stringResource(R.string.greeting_with_name, base, firstName)
-                    } else {
-                        base
-                    }
-                } else {
-                    ""
-                }
-
-                // Home's bar is flush with the feed.
-                //
-                // The filled `surfaceContainer` band drew a hard seam across the top of the
-                // page and made the greeting read as chrome bolted above the content rather
-                // than the first line of it. Nothing is lost by removing it here: the bar is
-                // only on screen at rest — the moment the feed moves it is gone and the
-                // content runs to the status bar — so there is never a row passing behind a
-                // same-coloured bar for the band to disambiguate.
-                //
-                // The utility tabs keep the band; they are not editorial pages.
-                val homeAwareAppBarColor = when {
-                    pureBlack -> Color.Black
-                    isHomeRoute -> MaterialTheme.colorScheme.surface
-                    else -> MaterialTheme.colorScheme.surfaceContainer
-                }
-
-                val currentTitle = when (navBackStackEntry?.destination?.route) {
-                    Screens.Home.route -> greeting
-                    Screens.Search.route -> stringResource(R.string.search)
-                    Screens.Library.route -> stringResource(R.string.filter_library)
-                    Screens.ListenTogether.route -> stringResource(R.string.together)
-                    else -> ""
-                }
-
-
-
-                val pauseListenHistory by rememberPreference(PauseListenHistoryKey, defaultValue = false)
-                val eventCount by database.eventCount().collectAsState(initial = 0)
-                val showHistoryButton = remember(pauseListenHistory, eventCount) {
-                    !(pauseListenHistory && eventCount == 0)
                 }
 
                 // Only the master switch reaches the Liquid glass; the old per-component and
