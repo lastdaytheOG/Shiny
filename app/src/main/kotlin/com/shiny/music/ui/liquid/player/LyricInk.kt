@@ -426,6 +426,7 @@ private class LyricInkNode(
     ) {
         val relayout = line !== this.line || measurer !== this.measurer || style != this.style
         val reread = index != this.index || motion !== this.motion
+        val redraw = relayout || reread || glow != this.glow || rise != this.rise
         this.line = line
         this.index = index
         this.motion = motion
@@ -441,7 +442,7 @@ private class LyricInkNode(
             ink = null
             invalidateMeasurement()
         }
-        invalidateDraw()
+        if (redraw) invalidateDraw()
     }
 
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
