@@ -14,12 +14,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.platform.LocalDensity
@@ -179,13 +182,18 @@ fun Modifier.liquidGlass(
             color = Color.Black.copy(alpha = if (colors.isDark) 0.28f else 0.10f),
         )
     }
-
-    return drawBackdrop(
-        backdrop = backdrop,
-        shape = { shape },
-        effects = {
+    val shapeBlock = remember(shape) { { shape } }
+    val highlightProvider = remember(highlight, kind) {
+        if (kind == GlassKind.Thick) null else ({ highlight })
+    }
+    val shadowProvider = remember(dropShadow, shadow) {
+        if (shadow) ({ dropShadow }) else null
+    }
+    val effectsBlock = remember(colors.isDark, r, blurPx, lensHeightPx, lensAmountPx) {
+        val brightness = if (colors.isDark) -0.02f else 0.04f
+        val block: com.shiny.music.ui.component.backdrop.BackdropEffectScope.() -> Unit = {
             colorControls(
-                brightness = if (colors.isDark) -0.02f else 0.04f,
+                brightness = brightness,
                 saturation = r.saturation,
             )
             if (blurPx > 0f) blur(blurPx)
@@ -197,16 +205,31 @@ fun Modifier.liquidGlass(
                     chromaticAberration = r.dispersion,
                 )
             }
-        },
-        highlight = if (kind == GlassKind.Thick) null else ({ highlight }),
-        shadow = if (shadow) ({ dropShadow }) else null,
-        onDrawSurface = {
+        }
+        block
+    }
+    val currentPress = rememberUpdatedState(pressProgress)
+    val hasPress = pressProgress != null
+    val drawSurfaceBlock = remember(surfaceTint, hasPress) {
+        val block: DrawScope.() -> Unit = {
             drawRect(surfaceTint)
-            val p = pressProgress?.invoke() ?: 0f
-            if (p > 0f) {
-                drawRect(Color.White.copy(alpha = 0.14f * p), blendMode = BlendMode.Plus)
+            if (hasPress) {
+                val p = currentPress.value?.invoke() ?: 0f
+                if (p > 0f) {
+                    drawRect(Color.White.copy(alpha = 0.14f * p), blendMode = BlendMode.Plus)
+                }
             }
-        },
+        }
+        block
+    }
+
+    return drawBackdrop(
+        backdrop = backdrop,
+        shape = shapeBlock,
+        effects = effectsBlock,
+        highlight = highlightProvider,
+        shadow = shadowProvider,
+        onDrawSurface = drawSurfaceBlock,
         backdropScale = scale,
         // Drawn into the parent with a native rounded clip, not an offscreen layer of its own:
         // the backdrop under it is opaque and nothing here masks, so the pixels are the same.
@@ -277,6 +300,16 @@ fun rememberLiquidBackdrop(background: Color): LayerBackdrop =
  *
  * [alpha] lets a page reveal the effect only once content has actually scrolled under it.
  */
+private val EdgeRectShapeBlock: () -> Shape = { RectangleShape }
+private val EdgeMaskBrush = Brush.verticalGradient(
+    0f to Color.Black,
+    0.55f to Color.Black,
+    1f to Color.Transparent,
+)
+private val DrawEdgeMaskFront: DrawScope.() -> Unit = {
+    drawRect(EdgeMaskBrush, blendMode = BlendMode.DstIn)
+}
+
 @Composable
 fun ScrollEdgeEffect(
     backdrop: LayerBackdrop,
@@ -288,55 +321,51 @@ fun ScrollEdgeEffect(
     val tuning = com.shiny.music.ui.liquid.customize.CustomizeLook.glassTuning.value
     val edgeScale = (0.33f * (if (tuning.low) 0.65f else 1f)).coerceAtLeast(0.22f)
     val blurPx = with(density) { 18.dp.toPx() } * tuning.strength * edgeScale
-    val sizeModifier = Modifier.then(modifier)
-    val progressive = remember { androidx.compose.runtime.derivedStateOf { com.shiny.music.ui.liquid.customize.CustomizeLook.progressiveBlur } }.value
+    val progressive = com.shiny.music.ui.liquid.customize.CustomizeLook.progressiveBlur
     val glassOn = com.shiny.music.ui.component.LocalGlassEffectConfig.current.glassAvailable
     if (!GlassSupported || !progressive || !glassOn) {
+        val fallbackBrush = remember(background) {
+            Brush.verticalGradient(
+                0f to background.copy(alpha = 0.96f),
+                0.6f to background.copy(alpha = 0.7f),
+                1f to background.copy(alpha = 0f),
+            )
+        }
         Box(
-            sizeModifier
+            modifier
                 .graphicsLayer { this.alpha = alpha() }
-                .background(
-                    Brush.verticalGradient(
-                        0f to background.copy(alpha = 0.96f),
-                        0.6f to background.copy(alpha = 0.7f),
-                        1f to background.copy(alpha = 0f),
-                    )
-                )
+                .background(fallbackBrush)
         )
         return
     }
+    val edgeEffects = remember(blurPx) {
+        val block: com.shiny.music.ui.component.backdrop.BackdropEffectScope.() -> Unit = {
+            colorControls(saturation = 1.3f)
+            blur(blurPx)
+        }
+        block
+    }
+    val edgeSurfaceDraw = remember(background) {
+        val brush = Brush.verticalGradient(
+            0f to background.copy(alpha = 0.86f),
+            0.55f to background.copy(alpha = 0.5f),
+            1f to background.copy(alpha = 0.0f),
+        )
+        val block: DrawScope.() -> Unit = { drawRect(brush) }
+        block
+    }
     Box(
-        sizeModifier
+        modifier
             .graphicsLayer { this.alpha = alpha() }
             .drawBackdrop(
                 backdrop = backdrop,
-                shape = { RectangleShape },
-                effects = {
-                    colorControls(saturation = 1.3f)
-                    blur(blurPx)
-                },
+                shape = EdgeRectShapeBlock,
+                effects = edgeEffects,
                 highlight = null,
                 shadow = null,
                 backdropScale = edgeScale,
-                onDrawSurface = {
-                    drawRect(
-                        Brush.verticalGradient(
-                            0f to background.copy(alpha = 0.86f),
-                            0.55f to background.copy(alpha = 0.5f),
-                            1f to background.copy(alpha = 0.0f),
-                        )
-                    )
-                },
-                onDrawFront = {
-                    drawRect(
-                        Brush.verticalGradient(
-                            0f to Color.Black,
-                            0.55f to Color.Black,
-                            1f to Color.Transparent,
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                },
+                onDrawSurface = edgeSurfaceDraw,
+                onDrawFront = DrawEdgeMaskFront,
             )
     )
 }
