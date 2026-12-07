@@ -47,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -124,6 +125,7 @@ private val PeekBelow = 70.dp
 private val CardHeight = 190.dp
 private val CardMargin = 30.dp
 private val CardRadius = 26.dp
+private val FullCardShape = RoundedCornerShape(CardRadius)
 private val Overlap = 30.dp
 private val ArtSize = 128.dp
 private val ArtShape = RoundedCornerShape(16.dp)
@@ -228,7 +230,7 @@ private fun Modifier.stackSlot(metrics: StackMetrics, appear: State<Float>?): Mo
             scaleY = s
             translationY = metrics.top(d) - y + (1f - a) * metrics.rise
             alpha = metrics.alpha(d) * a
-            shape = CutCorners(metrics.visible(d) / metrics.scale(d), metrics.radius)
+            shape = if (d >= 0f) FullCardShape else CutCorners(metrics.visible(d) / metrics.scale(d), metrics.radius)
             clip = true
         }
     }
@@ -412,18 +414,30 @@ private fun AmbientWash(artworkOf: () -> String?) {
     }
     val target = tones?.let { lerp(colors.background, posterFill(it), if (colors.isDark) 0.3f else 0.12f) } ?: colors.background
     val wash = animateColorAsState(target, tween(600), label = "stackWash")
+    var cachedWash by remember { mutableStateOf(Color.Unspecified) }
+    var cachedH by remember { mutableFloatStateOf(-1f) }
+    var cachedBrush by remember { mutableStateOf<Brush?>(null) }
     Box(
         Modifier
             .fillMaxSize()
             .drawBehind {
                 drawRect(colors.background)
-                drawRect(
+                val w = wash.value
+                val brush = cachedBrush
+                val resolved = if (brush != null && cachedWash == w && cachedH == size.height) {
+                    brush
+                } else {
                     Brush.verticalGradient(
                         0f to Color.Transparent,
-                        0.45f to wash.value,
-                        1f to wash.value.copy(alpha = 0.6f),
-                    ),
-                )
+                        0.45f to w,
+                        1f to w.copy(alpha = 0.6f),
+                    ).also {
+                        cachedWash = w
+                        cachedH = size.height
+                        cachedBrush = it
+                    }
+                }
+                drawRect(resolved)
             },
     )
 }
@@ -648,22 +662,33 @@ fun <T> PosterStackPage(
             }
         }
 
+        var cachedHeaderBg by remember { mutableStateOf(Color.Unspecified) }
+        var cachedHeaderEnd by remember { mutableFloatStateOf(-1f) }
+        var cachedHeaderBrush by remember { mutableStateOf<Brush?>(null) }
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(headerBottom + 40.dp)
                 .drawBehind {
                     val end = size.height - collapseAnim.value * travelPx
-                    val knee = ((end - 44.dp.toPx()) / end).coerceIn(0.1f, 0.95f)
-                    drawRect(
+                    val brush = cachedHeaderBrush
+                    val resolved = if (brush != null && cachedHeaderBg == colors.background && abs(cachedHeaderEnd - end) < 0.5f) {
+                        brush
+                    } else {
+                        val knee = ((end - 44.dp.toPx()) / end).coerceIn(0.1f, 0.95f)
                         Brush.verticalGradient(
                             0f to colors.background,
                             knee * 0.6f to colors.background.copy(alpha = 0.94f),
                             knee to colors.background.copy(alpha = 0.72f),
                             1f to Color.Transparent,
                             endY = end,
-                        ),
-                    )
+                        ).also {
+                            cachedHeaderBg = colors.background
+                            cachedHeaderEnd = end
+                            cachedHeaderBrush = it
+                        }
+                    }
+                    drawRect(resolved)
                 },
         )
 
