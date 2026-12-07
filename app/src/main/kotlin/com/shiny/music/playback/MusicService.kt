@@ -2344,6 +2344,73 @@ class MusicService :
         player.prepare()
     }
 
+    fun replaceQueueItem(oldId: String, newItem: MediaItem, playIfCurrent: Boolean = false): Boolean {
+        val count = player.mediaItemCount
+        if (count == 0) return false
+        val current = player.currentMediaItemIndex
+        val newId = newItem.mediaId
+        if (oldId == newId) {
+            var present = false
+            for (i in 0 until count) {
+                if (player.getMediaItemAt(i).mediaId == oldId) {
+                    present = true
+                    if (i == current && playIfCurrent && !player.playWhenReady) {
+                        if (player.playbackState == STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
+                            player.prepare()
+                        }
+                        player.play()
+                    }
+                    break
+                }
+            }
+            return present
+        }
+
+        val wasPlaying = player.playWhenReady
+        var replaced = false
+        var currentWasReplaced = false
+        for (i in 0 until count) {
+            if (player.getMediaItemAt(i).mediaId == oldId) {
+                replaced = true
+                if (i == current) {
+                    currentWasReplaced = true
+                    blendInterrupted = true
+                }
+                player.replaceMediaItem(i, newItem)
+            }
+        }
+        if (!replaced) return false
+
+        if (dataStore.get(PreventDuplicateTracksInQueueKey, false)) {
+            val activeIndex = player.currentMediaItemIndex
+            var keptOne = activeIndex in 0 until player.mediaItemCount &&
+                player.getMediaItemAt(activeIndex).mediaId == newId
+            for (i in player.mediaItemCount - 1 downTo 0) {
+                if (player.getMediaItemAt(i).mediaId == newId && i != activeIndex) {
+                    if (!keptOne) {
+                        keptOne = true
+                    } else {
+                        player.removeMediaItem(i)
+                    }
+                }
+            }
+        }
+
+        if (currentWasReplaced) {
+            val updatedCurrent = player.currentMediaItemIndex
+            if (updatedCurrent in 0 until player.mediaItemCount) {
+                player.seekTo(updatedCurrent, 0L)
+            }
+            player.prepare()
+            currentMediaMetadata.value = player.currentMetadata
+            if (playIfCurrent || wasPlaying) {
+                player.play()
+            }
+        }
+        if (cachedPersistentQueue) saveQueueToDisk()
+        return true
+    }
+
     private fun removeQueuedDuplicatesOf(items: List<MediaItem>) {
         if (!dataStore.get(PreventDuplicateTracksInQueueKey, false)) return
         val ids = items.mapTo(HashSet()) { it.mediaId }
