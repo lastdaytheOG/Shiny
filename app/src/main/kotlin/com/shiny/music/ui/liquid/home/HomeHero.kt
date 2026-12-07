@@ -88,11 +88,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import com.shiny.music.ui.liquid.LocalPageCovered
+import com.shiny.music.ui.liquid.player.styles.ring.BlurEffectCache
+import kotlinx.coroutines.CoroutineStart
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
@@ -157,6 +161,10 @@ internal class HomeHeroState(val list: LazyListState) {
     val tones = mutableStateMapOf<Int, HeroTone>()
     val pos = Animatable(0f)
 
+    private var lastAmbienceColor = Color.Unspecified
+    private var lastAmbienceHeight = -1f
+    private var lastAmbienceBrush: Brush? = null
+
     fun position(): Float = pos.value
 
     fun field(pale: Boolean): Color {
@@ -168,6 +176,18 @@ internal class HomeHeroState(val list: LazyListState) {
         } else {
             lerp(before.field, after.field, at - floor(at))
         }
+    }
+
+    fun cachedAmbienceBrush(colour: Color, height: Float): Brush {
+        val existing = lastAmbienceBrush
+        if (existing != null && colour == lastAmbienceColor && height == lastAmbienceHeight) return existing
+        lastAmbienceColor = colour
+        lastAmbienceHeight = height
+        return Brush.verticalGradient(
+            0f to colour,
+            0.42f to colour.copy(alpha = 0.62f),
+            1f to colour.copy(alpha = 0f),
+        ).also { lastAmbienceBrush = it }
     }
 }
 
@@ -196,13 +216,8 @@ internal fun BoxScope.HomeAmbience(hero: HomeHeroState, page: LazyListState, red
             }
             .drawBehind {
                 val colour = hero.field(pale)
-                drawRect(
-                    Brush.verticalGradient(
-                        0f to colour,
-                        0.42f to colour.copy(alpha = 0.62f),
-                        1f to colour.copy(alpha = 0f),
-                    ),
-                )
+                val brush = hero.cachedAmbienceBrush(colour, size.height)
+                drawRect(brush)
             },
     )
 }
@@ -230,9 +245,20 @@ internal const val RevealMs = 520
 
 // reveals that start together (a page of rows landing at once) go one after another
 internal object HomeReveal {
+    private const val MaxSeenCards = 400
     private var burstAt = 0L
     private var burst = 0
-    val seenCards = HashSet<String>()
+    val seenCards = LinkedHashSet<String>()
+
+    fun markCardSeen(key: String) {
+        if (seenCards.add(key) && seenCards.size > MaxSeenCards) {
+            val it = seenCards.iterator()
+            if (it.hasNext()) {
+                it.next()
+                it.remove()
+            }
+        }
+    }
 
     fun burstDelay(): Int {
         val now = android.os.SystemClock.uptimeMillis()
@@ -251,7 +277,7 @@ internal fun Modifier.cardReveal(key: String, index: Int): Modifier {
     if (already) return this
     val progress = remember(key) { Animatable(0f) }
     LaunchedEffect(key) {
-        HomeReveal.seenCards.add(key)
+        HomeReveal.markCardSeen(key)
         progress.animateTo(1f, tween(RevealMs, delayMillis = minOf(index, 4) * 60, easing = RevealEasing))
     }
     val rise = with(LocalDensity.current) { 20.dp.toPx() }
@@ -272,7 +298,7 @@ internal fun Modifier.heroScrollAway(progress: () -> Float): Modifier = graphics
     alpha = 1f - smoothstep(0.2f, 0.85f, p)
     // softens as it goes, from just past rest to a little over half way
     val soft = 30f * smoothstep(HeroStillFrom, 0.55f, p)
-    renderEffect = if (soft > 0.5f && com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur) BlurEffect(soft, soft, androidx.compose.ui.graphics.TileMode.Clamp) else null
+    renderEffect = if (soft > 0.5f && com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur) BlurEffectCache.get(soft) else null
 }.drawWithContent {
     drawContent()
     val p = progress()
@@ -396,9 +422,10 @@ internal fun HeroCarousel(
     val visible by remember(n) { derivedStateOf { (0 until n).filter { abs(distance(it)) < 0.999f } } }
 
     val context = LocalContext.current
+    val covered by LocalPageCovered.current
     val current by remember(n) { derivedStateOf { Math.floorMod(hero.pos.value.roundToInt(), n) } }
-    LaunchedEffect(n, reduceMotion, dragging, busy) {
-        if (reduceMotion || n < 2 || dragging) return@LaunchedEffect
+    LaunchedEffect(n, reduceMotion, dragging, busy, covered) {
+        if (reduceMotion || n < 2 || dragging || covered) return@LaunchedEffect
         while (true) {
             val onGacha = pages[current] !is HeroCard
             // the random plays slide waits twice as long, and once it has rolled it stays until a swipe
@@ -438,7 +465,9 @@ internal fun HeroCarousel(
                     },
                 ) { change, dx ->
                     change.consume()
-                    scope.launch { hero.pos.snapTo(hero.pos.value - dx / size.width.toFloat()) }
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        hero.pos.snapTo(hero.pos.value - dx / size.width.toFloat())
+                    }
                 }
             },
     ) {
@@ -474,7 +503,8 @@ internal fun HeroCarousel(
     }
 }
 
-private fun heroBlur(radius: Float) = if (radius > 0.5f && com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur) BlurEffect(radius, radius) else null
+private fun heroBlur(radius: Float) =
+    if (radius > 0.5f && com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur) BlurEffectCache.get(radius) else null
 
 internal const val HeroHeightFraction = 0.6f
 private val HeroFade = tween<Float>(1150, easing = CubicBezierEasing(0.32f, 0f, 0.15f, 1f))
@@ -487,19 +517,18 @@ private const val HeroDim = 0.36f
 @Composable
 private fun HeroArtSlide(card: HeroCard, playing: Boolean, immersive: Boolean, onPlay: () -> Unit) {
     val background = Liquid.colors.background
+    val scrim = remember(background) {
+        Brush.verticalGradient(
+            0f to Color.Black.copy(alpha = 0.08f),
+            0.42f to Color.Transparent,
+            0.68f to background.copy(alpha = 0.72f),
+            1f to background,
+        )
+    }
     Box(Modifier.fillMaxSize().background(background)) {
         if (immersive) {
             AsyncImage(model = card.art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.08f),
-                        0.42f to Color.Transparent,
-                        0.68f to background.copy(alpha = 0.72f),
-                        1f to background,
-                    ),
-                ),
-            )
+            Box(Modifier.fillMaxSize().background(scrim))
         } else {
             BoxWithConstraints(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 35.dp)) {
                 val artSize = maxWidth * 0.66f
@@ -659,23 +688,27 @@ private fun HeroGacha(
             }
         }
         val pointer = remember { MutableInteractionSource() }
-        Canvas(
+        Box(
             Modifier
                 .offset(x = 86.dp * unit, y = 198.5.dp * unit)
                 .size(68.dp * unit, 75.dp * unit)
                 .pressScale(pointer, 0.9f)
-                .combinedClickable(interactionSource = pointer, indication = null, role = Role.Button, onClick = tap),
-        ) {
-            val r = size.minDimension * 0.16f
-            val path = Path().apply {
-                moveTo(r, r)
-                lineTo(size.width - r, size.height / 2f)
-                lineTo(r, size.height - r)
-                close()
-            }
-            drawPath(path, GachaPointerColor)
-            drawPath(path, GachaPointerColor, style = Stroke(width = r * 2f, join = StrokeJoin.Round))
-        }
+                .combinedClickable(interactionSource = pointer, indication = null, role = Role.Button, onClick = tap)
+                .drawWithCache {
+                    val r = size.minDimension * 0.16f
+                    val path = Path().apply {
+                        moveTo(r, r)
+                        lineTo(size.width - r, size.height / 2f)
+                        lineTo(r, size.height - r)
+                        close()
+                    }
+                    val stroke = Stroke(width = r * 2f, join = StrokeJoin.Round)
+                    onDrawBehind {
+                        drawPath(path, GachaPointerColor)
+                        drawPath(path, GachaPointerColor, style = stroke)
+                    }
+                },
+        )
         val card = landed
         Column(Modifier.align(Alignment.BottomStart).padding(start = HomeInset, end = HomeInset, bottom = 62.dp)) {
             if (card != null) {
