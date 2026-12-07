@@ -36,6 +36,8 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import okhttp3.OkHttpClient
 import java.util.Locale
 
+private val sharedArtistVideoClient by lazy { OkHttpClient.Builder().build() }
+
 @Composable
 fun ArtistVideo(
     videoUrl: String,
@@ -45,13 +47,12 @@ fun ArtistVideo(
     val context = LocalContext.current
     var isVideoReady by remember(videoUrl) { mutableStateOf(false) }
 
-    val okHttpClient = remember { OkHttpClient.Builder().build() }
     val mediaSourceFactory =
-        remember(okHttpClient) {
+        remember {
             DefaultMediaSourceFactory(
                 DefaultDataSource.Factory(
-                    context,
-                    OkHttpDataSource.Factory(okHttpClient),
+                    context.applicationContext,
+                    OkHttpDataSource.Factory(sharedArtistVideoClient),
                 ),
             )
         }
@@ -108,7 +109,17 @@ fun ArtistVideo(
     }
 
     DisposableEffect(exoPlayer) {
+        val lifecycle = (context as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> exoPlayer.pause()
+                androidx.lifecycle.Lifecycle.Event.ON_START -> exoPlayer.playWhenReady = true
+                else -> Unit
+            }
+        }
+        lifecycle?.addObserver(observer)
         onDispose {
+            lifecycle?.removeObserver(observer)
             exoPlayer.release()
         }
     }
