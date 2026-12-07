@@ -46,7 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -747,18 +747,18 @@ private fun ServiceBlock(tint: Color, content: @Composable () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .drawBehind {
+            .drawWithCache {
                 val end = 340.dp.toPx().coerceAtMost(size.height)
-                drawRect(
-                    Brush.verticalGradient(
-                        0f to tint.copy(alpha = 0f),
-                        0.18f to tint.copy(alpha = 0.15f),
-                        1f to tint.copy(alpha = 0f),
-                        startY = 0f,
-                        endY = end,
-                    ),
-                    size = Size(size.width, end),
+                val brush = Brush.verticalGradient(
+                    0f to tint.copy(alpha = 0f),
+                    0.18f to tint.copy(alpha = 0.15f),
+                    1f to tint.copy(alpha = 0f),
+                    startY = 0f,
+                    endY = end,
                 )
+                onDrawBehind {
+                    drawRect(brush, size = Size(size.width, end))
+                }
             },
     ) { content() }
 }
