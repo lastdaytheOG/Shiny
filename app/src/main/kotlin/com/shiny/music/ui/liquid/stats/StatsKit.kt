@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -37,22 +38,39 @@ internal class StatsClock(val openedAt: Long) {
 }
 
 internal val LocalStatsClock = staticCompositionLocalOf { StatsClock(0L) }
+internal val LocalStatsReducedMotion = compositionLocalOf { false }
 
 @Composable
 internal fun rememberStatsClock(): StatsClock = remember { StatsClock(System.currentTimeMillis()) }
 
-internal fun count(n: Long): String = NumberFormat.getIntegerInstance(Locale.getDefault()).format(n)
+private var cachedNumberFormatLocale: Locale? = null
+private var cachedNumberFormat: NumberFormat? = null
+
+internal fun count(n: Long): String {
+    val locale = Locale.getDefault()
+    val fmt = if (locale == cachedNumberFormatLocale && cachedNumberFormat != null) {
+        cachedNumberFormat!!
+    } else {
+        NumberFormat.getIntegerInstance(locale).also {
+            cachedNumberFormatLocale = locale
+            cachedNumberFormat = it
+        }
+    }
+    return fmt.format(n)
+}
+
+private val DarkRimBrush = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.02f)),
+)
+private val LightRimBrush = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.30f)),
+)
 
 @Composable
 internal fun Modifier.statsGlass(shape: RoundedCornerShape): Modifier {
     val dark = Liquid.colors.isDark
     val fill = if (dark) Color.White.copy(alpha = 0.075f) else Color.White.copy(alpha = 0.62f)
-    val rim = Brush.verticalGradient(
-        listOf(
-            Color.White.copy(alpha = if (dark) 0.24f else 0.95f),
-            Color.White.copy(alpha = if (dark) 0.02f else 0.30f),
-        ),
-    )
+    val rim = if (dark) DarkRimBrush else LightRimBrush
     return this
         .then(if (dark) Modifier else Modifier.shadow(20.dp, shape, ambientColor = Color(0x14000000), spotColor = Color(0x1F1D2A55)))
         .clip(shape)
@@ -62,7 +80,7 @@ internal fun Modifier.statsGlass(shape: RoundedCornerShape): Modifier {
 
 @Composable
 internal fun Rise(delayMs: Int, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val reduce = rememberReducedMotion()
+    val reduce = LocalStatsReducedMotion.current || rememberReducedMotion()
     val clock = LocalStatsClock.current
     val animate = remember { !reduce && clock.fresh }
     if (!animate) {
