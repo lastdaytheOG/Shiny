@@ -9,6 +9,8 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +25,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.shiny.music.R
+import com.shiny.music.constants.SwipeToSongKey
 import com.shiny.music.utils.PreferencesSnapshot
 import com.shiny.music.extensions.toEnum
 
@@ -107,33 +110,53 @@ val DefaultSwipeLeft = SongSwipeAction.Queue
 object CustomizeLook {
     private var systemScale by mutableFloatStateOf(1f)
 
-    val animations: Boolean get() = PreferencesSnapshot.read(CustomizePrefs.Animations, true)
-    val speed: Float get() = PreferencesSnapshot.read(CustomizePrefs.AnimationSpeed, 1f)
+    private val animationsState = derivedStateOf { PreferencesSnapshot.read(CustomizePrefs.Animations, true) }
+    private val speedState = derivedStateOf { PreferencesSnapshot.read(CustomizePrefs.AnimationSpeed, 1f) }
+    private val coverScaleState = derivedStateOf {
+        PreferencesSnapshot.read(CustomizePrefs.CoverRounding, CustomizePrefs.CoverRoundingDefault)
+            .coerceIn(0f, CustomizePrefs.CoverRoundingMax) / CustomizePrefs.CoverRoundingDefault
+    }
+    private val swipeToSongState = derivedStateOf { PreferencesSnapshot.read(SwipeToSongKey, true) }
+    private val swipeRightState = derivedStateOf { PreferencesSnapshot.readString(CustomizePrefs.SwipeRight).toEnum(DefaultSwipeRight) }
+    private val swipeLeftState = derivedStateOf { PreferencesSnapshot.readString(CustomizePrefs.SwipeLeft).toEnum(DefaultSwipeLeft) }
+    private val playlistStyleState = derivedStateOf { PreferencesSnapshot.readString(CustomizePrefs.PlaylistStyle).toEnum(PlaylistStyle.Classic) }
+    private val homeStyleState = derivedStateOf { PreferencesSnapshot.readString(CustomizePrefs.HomeStyle).toEnum(HomeStyle.Hero) }
+    private val songListStyleState = derivedStateOf { PreferencesSnapshot.readString(CustomizePrefs.SongListStyle).toEnum(SongListStyle.List) }
+    private val lyricsStyleState = derivedStateOf { PreferencesSnapshot.readString(CustomizePrefs.LyricsStyle).toEnum(LyricsStyle.Shiny) }
+    private val progressiveBlurState = derivedStateOf { PreferencesSnapshot.read(CustomizePrefs.ProgressiveBlur, true) }
+    private val blurQualityState = derivedStateOf { PreferencesSnapshot.readString(CustomizePrefs.BlurQuality).toEnum(BlurQuality.High) }
+    private val blurScaleState = derivedStateOf {
+        PreferencesSnapshot.read(CustomizePrefs.BlurStrength, CustomizePrefs.BlurStrengthDefault)
+            .coerceIn(CustomizePrefs.BlurStrengthMin, CustomizePrefs.BlurStrengthMax) / CustomizePrefs.BlurStrengthDefault
+    }
+    private val elementBlurState = derivedStateOf { PreferencesSnapshot.read(CustomizePrefs.ElementBlur, true) }
+
+    val animations: Boolean get() = animationsState.value
+    val speed: Float get() = speedState.value
 
     val coverScale: Float
-        get() = PreferencesSnapshot.read(CustomizePrefs.CoverRounding, CustomizePrefs.CoverRoundingDefault)
-            .coerceIn(0f, CustomizePrefs.CoverRoundingMax) / CustomizePrefs.CoverRoundingDefault
+        get() = coverScaleState.value
 
-    val swipeRight: SongSwipeAction get() = PreferencesSnapshot.readString(CustomizePrefs.SwipeRight).toEnum(DefaultSwipeRight)
-    val swipeLeft: SongSwipeAction get() = PreferencesSnapshot.readString(CustomizePrefs.SwipeLeft).toEnum(DefaultSwipeLeft)
+    val swipeToSong: Boolean get() = swipeToSongState.value
+    val swipeRight: SongSwipeAction get() = swipeRightState.value
+    val swipeLeft: SongSwipeAction get() = swipeLeftState.value
 
-    val playlistStyle: PlaylistStyle get() = PreferencesSnapshot.readString(CustomizePrefs.PlaylistStyle).toEnum(PlaylistStyle.Classic)
-    val homeStyle: HomeStyle get() = PreferencesSnapshot.readString(CustomizePrefs.HomeStyle).toEnum(HomeStyle.Hero)
-    val songListStyle: SongListStyle get() = PreferencesSnapshot.readString(CustomizePrefs.SongListStyle).toEnum(SongListStyle.List)
-    val lyricsStyle: LyricsStyle get() = PreferencesSnapshot.readString(CustomizePrefs.LyricsStyle).toEnum(LyricsStyle.Shiny)
+    val playlistStyle: PlaylistStyle get() = playlistStyleState.value
+    val homeStyle: HomeStyle get() = homeStyleState.value
+    val songListStyle: SongListStyle get() = songListStyleState.value
+    val lyricsStyle: LyricsStyle get() = lyricsStyleState.value
 
-    val progressiveBlur: Boolean get() = PreferencesSnapshot.read(CustomizePrefs.ProgressiveBlur, true)
-    val blurQuality: BlurQuality get() = PreferencesSnapshot.readString(CustomizePrefs.BlurQuality).toEnum(BlurQuality.High)
+    val progressiveBlur: Boolean get() = progressiveBlurState.value
+    val blurQuality: BlurQuality get() = blurQualityState.value
 
     val blurScale: Float
-        get() = PreferencesSnapshot.read(CustomizePrefs.BlurStrength, CustomizePrefs.BlurStrengthDefault)
-            .coerceIn(CustomizePrefs.BlurStrengthMin, CustomizePrefs.BlurStrengthMax) / CustomizePrefs.BlurStrengthDefault
+        get() = blurScaleState.value
 
-    val glassTuning: androidx.compose.runtime.State<GlassTuning> = androidx.compose.runtime.derivedStateOf {
+    val glassTuning: State<GlassTuning> = derivedStateOf {
         GlassTuning(blurScale, blurQuality == BlurQuality.Low)
     }
 
-    val elementBlur: Boolean get() = PreferencesSnapshot.read(CustomizePrefs.ElementBlur, true)
+    val elementBlur: Boolean get() = elementBlurState.value
 
     val durationScale: MotionDurationScale = object : MotionDurationScale {
         override val scaleFactor: Float
