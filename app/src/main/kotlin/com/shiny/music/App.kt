@@ -134,12 +134,6 @@ class App : Application(), SingletonImageLoader.Factory {
         com.shiny.music.playback.CronetTransport.install(this)
 
         applicationScope.launch(Dispatchers.IO) {
-            cachedCoilCacheSize = dataStore.data.map {
-                it.getOrNull(MaxImageCacheSizeKey) ?: DEFAULT_IMAGE_CACHE_MB
-            }.first()
-        }
-
-        applicationScope.launch {
             initializeSettings()
             observeSettingsChanges()
         }
@@ -147,6 +141,7 @@ class App : Application(), SingletonImageLoader.Factory {
 
     private suspend fun initializeSettings() {
         val settings = dataStore.data.first()
+        cachedCoilCacheSize = settings.getOrNull(MaxImageCacheSizeKey) ?: DEFAULT_IMAGE_CACHE_MB
         val locale = Locale.getDefault()
         val languageTag = locale.language
 
@@ -215,37 +210,49 @@ class App : Application(), SingletonImageLoader.Factory {
 
     private fun observeSettingsChanges() {
         applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { it.getOrNull(VisitorDataKey) }
-                .distinctUntilChanged()
-                .collect { visitorData ->
-                    YouTube.visitorData = visitorData?.takeIf { it != "null" }
-                        ?: YouTube.visitorData().getOrNull()?.also { newVisitorData ->
-                            dataStore.edit { settings ->
-                                settings[VisitorDataKey] = newVisitorData
+            val unset = Any()
+            var lastVisitorData: Any? = unset
+            var lastDataSyncId: Any? = unset
+            var lastCookie: Any? = unset
+            var lastLocaleKey: Triple<String?, String?, String?>? = null
+            var lastIpVersion: Any? = unset
+            var visitorRefreshJob: kotlinx.coroutines.Job? = null
+
+            dataStore.data.collect { prefs ->
+                val visitorData = prefs.getOrNull(VisitorDataKey)
+                if (visitorData !== lastVisitorData && visitorData != lastVisitorData) {
+                    lastVisitorData = visitorData
+                    val valid = visitorData?.takeIf { it != "null" }
+                    if (valid != null) {
+                        YouTube.visitorData = valid
+                    } else if (visitorRefreshJob?.isActive != true) {
+                        visitorRefreshJob = launch {
+                            val fetched = YouTube.visitorData().getOrNull()
+                            if (fetched != null) {
+                                YouTube.visitorData = fetched
+                                dataStore.edit { settings ->
+                                    settings[VisitorDataKey] = fetched
+                                }
+                            } else {
+                                YouTube.visitorData = null
                             }
                         }
+                    }
                 }
-        }
 
-        applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { it.getOrNull(DataSyncIdKey) }
-                .distinctUntilChanged()
-                .collect { dataSyncId ->
+                val dataSyncId = prefs.getOrNull(DataSyncIdKey)
+                if (dataSyncId !== lastDataSyncId && dataSyncId != lastDataSyncId) {
+                    lastDataSyncId = dataSyncId
                     YouTube.dataSyncId = dataSyncId?.let {
                         it.takeIf { !it.contains("||") }
                             ?: it.takeIf { it.endsWith("||") }?.substringBefore("||")
                             ?: it.substringAfter("||")
                     }
                 }
-        }
 
-        applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { it.getOrNull(InnerTubeCookieKey) }
-                .distinctUntilChanged()
-                .collect { cookie ->
+                val cookie = prefs.getOrNull(InnerTubeCookieKey)
+                if (cookie !== lastCookie && cookie != lastCookie) {
+                    lastCookie = cookie
                     try {
                         YouTube.cookie = cookie
                     } catch (e: Exception) {
@@ -253,15 +260,15 @@ class App : Application(), SingletonImageLoader.Factory {
                         forgetAccount(this@App)
                     }
                 }
-        }
 
-
-
-        applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { Triple(it.getOrNull(ContentCountryKey), it.getOrNull(ContentLanguageKey), it.getOrNull(AppLanguageKey)) }
-                .distinctUntilChanged()
-                .collect { (contentCountry, contentLanguage, appLanguage) ->
+                val localeKey = Triple(
+                    prefs.getOrNull(ContentCountryKey),
+                    prefs.getOrNull(ContentLanguageKey),
+                    prefs.getOrNull(AppLanguageKey),
+                )
+                if (localeKey != lastLocaleKey) {
+                    lastLocaleKey = localeKey
+                    val (contentCountry, contentLanguage, appLanguage) = localeKey
                     val systemLocale = Locale.getDefault()
                     val effectiveAppLocale = appLanguage
                         ?.takeUnless { it == SYSTEM_DEFAULT }
@@ -279,15 +286,13 @@ class App : Application(), SingletonImageLoader.Factory {
                             ?: "en"
                     )
                 }
-        }
 
-        applicationScope.launch(Dispatchers.IO) {
-            dataStore.data
-                .map { it.getOrNull(IpVersionKey) }
-                .distinctUntilChanged()
-                .collect { ipVersion ->
+                val ipVersion = prefs.getOrNull(IpVersionKey)
+                if (ipVersion !== lastIpVersion && ipVersion != lastIpVersion) {
+                    lastIpVersion = ipVersion
                     YouTube.ipVersion = ipVersion?.toEnum(defaultValue = IpVersion.AUTO) ?: IpVersion.AUTO
                 }
+            }
         }
     }
 
