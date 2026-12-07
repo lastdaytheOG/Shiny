@@ -53,6 +53,9 @@ data class IndexSection(val group: Int, val rank: Int, val label: String) {
 private const val LatinGroup = 0
 private const val SymbolGroup = 1
 
+private val SymbolSection = IndexSection(SymbolGroup, 0, "#")
+private val LatinSections = Array(26) { i -> IndexSection(LatinGroup, i, ('A' + i).toString()) }
+
 private val KanaRows = listOf("あ", "か", "さ", "た", "な", "は", "ま", "や", "ら", "わ")
 private val HangulInitials = listOf("ㄱ", "ㄱ", "ㄴ", "ㄷ", "ㄷ", "ㄹ", "ㅁ", "ㅂ", "ㅂ", "ㅅ", "ㅅ", "ㅇ", "ㅈ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ")
 private val HangulRank = listOf(0, 0, 1, 2, 2, 3, 4, 5, 5, 6, 6, 7, 8, 8, 9, 10, 11, 12, 13)
@@ -76,16 +79,22 @@ private fun kanaRank(c: Char): Int {
 
 // latin titles go under their letter without the accent, kana by row, hangul by first consonant, anything else by its first letter
 fun indexSectionOf(title: String): IndexSection {
-    val trimmed = title.trim()
-    if (trimmed.isEmpty()) return IndexSection(SymbolGroup, 0, "#")
-    val first = Normalizer.normalize(String(Character.toChars(trimmed.codePointAt(0))), Normalizer.Form.NFKC)
-    if (first.isEmpty()) return IndexSection(SymbolGroup, 0, "#")
+    var start = 0
+    while (start < title.length && title[start].isWhitespace()) start++
+    if (start >= title.length) return SymbolSection
+    val fast = title[start]
+    if (fast in 'A'..'Z') return LatinSections[fast - 'A']
+    if (fast in 'a'..'z') return LatinSections[fast - 'a']
+    if (fast in '0'..'9') return SymbolSection
+
+    val first = Normalizer.normalize(String(Character.toChars(title.codePointAt(start))), Normalizer.Form.NFKC)
+    if (first.isEmpty()) return SymbolSection
     val cp = first.codePointAt(0)
-    val script = runCatching { Character.UnicodeScript.of(cp) }.getOrNull() ?: return IndexSection(SymbolGroup, 0, "#")
+    val script = runCatching { Character.UnicodeScript.of(cp) }.getOrNull() ?: return SymbolSection
     return when (script) {
         Character.UnicodeScript.LATIN -> {
             val base = Normalizer.normalize(first, Normalizer.Form.NFD).first().uppercaseChar()
-            if (base in 'A'..'Z') IndexSection(LatinGroup, base - 'A', base.toString()) else IndexSection(SymbolGroup, 0, "#")
+            if (base in 'A'..'Z') LatinSections[base - 'A'] else SymbolSection
         }
         Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> {
             val rank = kanaRank(first[0])
@@ -99,7 +108,7 @@ fun indexSectionOf(title: String): IndexSection {
         // kanji/hanzi share one section, one section per character was hundreds of tiny ones
         Character.UnicodeScript.HAN -> IndexSection(2 + script.ordinal, 0, "漢")
         Character.UnicodeScript.COMMON, Character.UnicodeScript.INHERITED, Character.UnicodeScript.UNKNOWN ->
-            IndexSection(SymbolGroup, 0, "#")
+            SymbolSection
         else -> {
             val letter = first.uppercase(Locale.ROOT).first()
             IndexSection(2 + script.ordinal, letter.code, letter.toString())
@@ -108,12 +117,21 @@ fun indexSectionOf(title: String): IndexSection {
 }
 
 fun <T> indexSections(items: List<T>, nameOf: (T) -> String): List<Pair<IndexSection, List<T>>> {
+    if (items.isEmpty()) return emptyList()
     val collator = Collator.getInstance(Locale.getDefault()).apply { strength = Collator.PRIMARY }
     return items
         .groupBy { indexSectionOf(nameOf(it)) }
         .entries
         .sortedWith(compareBy({ it.key.group }, { it.key.rank }))
-        .map { (section, entries) -> section to entries.sortedWith(compareBy(collator) { nameOf(it).trim() }) }
+        .map { (section, entries) ->
+            if (entries.size <= 1) {
+                section to entries
+            } else {
+                val keyed = entries.map { item -> item to collator.getCollationKey(nameOf(item).trim()) }
+                keyed.sortedWith { a, b -> a.second.compareTo(b.second) }
+                    .let { sorted -> section to sorted.map { it.first } }
+            }
+        }
 }
 
 private class RailSlot(val label: String, val target: String?, val tag: Boolean)
