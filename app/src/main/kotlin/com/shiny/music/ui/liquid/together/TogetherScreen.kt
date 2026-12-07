@@ -93,6 +93,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.shiny.music.ui.liquid.LocalPageCovered
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.navigation.NavController
@@ -865,7 +866,12 @@ private fun SessionStage(session: TogetherSession, state: TogetherSession.State,
 @Composable
 private fun SessionProgress(session: TogetherSession, playback: TogetherPlayback) {
     val position = remember { mutableLongStateOf(0L) }
-    LaunchedEffect(playback) {
+    val covered by LocalPageCovered.current
+    LaunchedEffect(playback, covered) {
+        if (covered) {
+            position.longValue = TogetherSyncPolicy.expectedPosition(playback, session.clock.serverNow())
+            return@LaunchedEffect
+        }
         while (isActive) {
             position.longValue = TogetherSyncPolicy.expectedPosition(playback, session.clock.serverNow())
             if (!playback.playing) break
