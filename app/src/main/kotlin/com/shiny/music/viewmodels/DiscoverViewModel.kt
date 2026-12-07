@@ -45,6 +45,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import javax.inject.Inject
 
 
@@ -270,9 +272,12 @@ class DiscoverViewModel @Inject constructor(
         val wanted = artists.filter { it.key !in artistItems.value && requestedArtists.add(it.key) }
         if (wanted.isEmpty()) return
         viewModelScope.launch {
+            val gate = Semaphore(4)
             wanted.forEach { artist ->
                 launch {
-                    if (resolver.artist(artist) is Resolution.Failed) requestedArtists.remove(artist.key)
+                    gate.withPermit {
+                        if (resolver.artist(artist) is Resolution.Failed) requestedArtists.remove(artist.key)
+                    }
                 }
             }
         }
