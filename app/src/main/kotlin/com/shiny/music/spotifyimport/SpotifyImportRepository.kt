@@ -81,6 +81,17 @@ class SpotifyImportRepository @Inject constructor(
      */
     val waitingForNetwork: StateFlow<Boolean> = _waitingForNetwork.asStateFlow()
 
+    suspend fun remapMatchedVideo(oldVideoId: String, newVideoId: String) {
+        withContext(Dispatchers.IO) {
+            matchCache.remapVideoId(oldVideoId, newVideoId)
+        }
+    }
+
+    suspend fun originForVideo(videoId: String): SpotifyTrackMeta? =
+        withContext(Dispatchers.IO) {
+            matchCache.findOriginForVideo(videoId)
+        }
+
     /**
      * The sources the last [loadSources] returned in this process, so reopening the Spotify
      * page shows them at once while the refresh runs. Dropped on [logout].
@@ -730,6 +741,12 @@ class SpotifyImportRepository @Inject constructor(
         track: SpotifyTrack,
         index: Int,
     ): MatchedTrack? {
+        matchCache.putMeta(
+            spotifyTrackId = track.id,
+            title = track.name,
+            artist = track.artists.joinToString(", ") { it.name },
+            durationMs = track.durationMs,
+        )
         matchCache.get(track.id)?.let { videoId ->
             database.getSongById(videoId)?.let { song ->
                 return MatchedTrack(index = index, metadata = song.toMediaMetadata())
