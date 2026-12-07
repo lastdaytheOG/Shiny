@@ -175,7 +175,9 @@ object AudioExporter {
         _state.value = State.Preparing(request.title)
         job = scope.launch {
             _state.value = try {
-                prepare(appContext, request)
+                prepare(appContext, request) { progress ->
+                    _state.value = State.Preparing(request.title, progress)
+                }
             } catch (e: CancellationException) {
                 State.Idle
             } catch (e: ExportException) {
@@ -267,8 +269,13 @@ object AudioExporter {
         )
     }
 
-    private suspend fun prepare(context: Context, request: Request): State =
-        if (request.songId.isLocalMediaId()) prepareLocal(context, request) else prepareStreamed(context, request)
+    private suspend fun prepare(
+        context: Context,
+        request: Request,
+        onProgress: ((Float) -> Unit)? = null,
+    ): State =
+        if (request.songId.isLocalMediaId()) prepareLocal(context, request)
+        else prepareStreamed(context, request, onProgress)
 
     /** Only the most recent export is kept, for the share sheet to read. */
     private fun freshWorkDir(context: Context): File =
@@ -365,13 +372,17 @@ object AudioExporter {
         }
     }
 
-    private suspend fun prepareStreamed(context: Context, request: Request): State = withContext(Dispatchers.IO) {
+    private suspend fun prepareStreamed(
+        context: Context,
+        request: Request,
+        onProgress: ((Float) -> Unit)?,
+    ): State = withContext(Dispatchers.IO) {
         val deps = EntryPointAccessors.fromApplication(context, Dependencies::class.java)
         val workDir = freshWorkDir(context)
         val song = runCatching { deps.database().song(request.songId).firstOrNull() }.getOrNull()
 
         val input = File(workDir, "source")
-        fetchStreamedAudio(context, deps, request, input)
+        fetchStreamedAudio(context, deps, request, input, onProgress)
         ensureActive()
 
         val coverUrl = (song?.song?.thumbnailUrl ?: request.thumbnailUrl)?.resize(1200, 1200)
@@ -398,14 +409,20 @@ object AudioExporter {
      * Writes the song's audio (as YouTube serves it: Opus or AAC) to [target], from the best
      * copy there is. A copy that fails part-way is dropped and the next one tried.
      */
-    private suspend fun fetchStreamedAudio(context: Context, deps: Dependencies, request: Request, target: File) {
+    private suspend fun fetchStreamedAudio(
+        context: Context,
+        deps: Dependencies,
+        request: Request,
+        target: File,
+        onProgress: ((Float) -> Unit)?,
+    ) {
         val id = request.songId
 
         // 1. Downloaded to the chosen folder: the encrypted .shiny file, decrypted as it is read.
         val store = deps.folderStore()
         if (store.readableDocument(id) != null) {
             val spec = DataSpec.Builder().setUri(DownloadFolderStore.playbackUri(id)).setKey(id).build()
-            if (tryCopy(OfflineFileDataSource(context, store, PlaceholderDataSource.INSTANCE), spec, target, request.title, null)) return
+            if (tryCopy(OfflineFileDataSource(context, store, PlaceholderDataSource.INSTANCE), spec, target, null, onProgress)) return
         }
 
         // 2. A complete copy in the download cache (downloads without a folder) or the player cache.
@@ -415,7 +432,7 @@ object AudioExporter {
             if (length <= 0 || !runCatching { cache.isCached(id, 0, length) }.getOrDefault(false)) continue
             val spec = DataSpec.Builder().setUri("shiny-export://$id".toUri()).setKey(id).build()
             // No upstream: read what is cached, never top it up.
-            if (tryCopy(CacheDataSource(cache, null), spec, target, request.title, length)) return
+            if (tryCopy(CacheDataSource(cache, null), spec, target, length, onProgress)) return
         }
 
         // 3. Fetched fresh, the way downloads fetch it.
@@ -433,13 +450,19 @@ object AudioExporter {
         length?.let { ensureSpace(context, it) }
         val spec = DataSpec.Builder().setUri(playback.streamUrl.toUri()).build()
         val source = RangeChunkedDataSource.Factory(OkHttpDataSource.Factory(http)).createDataSource()
-        if (!tryCopy(source, spec, target, request.title, length)) throw ExportException(NETWORK_UNAVAILABLE)
+        if (!tryCopy(source, spec, target, length, onProgress)) throw ExportException(NETWORK_UNAVAILABLE)
     }
 
     /** Copies [spec] from [source] into [target]; false (and nothing left behind) if it fails. */
-    private suspend fun tryCopy(source: DataSource, spec: DataSpec, target: File, title: String, knownLength: Long?): Boolean {
+    private suspend fun tryCopy(
+        source: DataSource,
+        spec: DataSpec,
+        target: File,
+        knownLength: Long?,
+        onProgress: ((Float) -> Unit)?,
+    ): Boolean {
         try {
-            copyDataSource(source, spec, target, title, knownLength)
+            copyDataSource(source, spec, target, knownLength, onProgress)
             return target.length() > 0
         } catch (e: CancellationException) {
             throw e
@@ -453,7 +476,13 @@ object AudioExporter {
         }
     }
 
-    private suspend fun copyDataSource(source: DataSource, spec: DataSpec, target: File, title: String, knownLength: Long?) {
+    private suspend fun copyDataSource(
+        source: DataSource,
+        spec: DataSpec,
+        target: File,
+        knownLength: Long?,
+        onProgress: ((Float) -> Unit)?,
+    ) {
         try {
             val opened = source.open(spec)
             val total = knownLength ?: opened.takeIf { it != C.LENGTH_UNSET.toLong() && it > 0 }
@@ -472,7 +501,7 @@ object AudioExporter {
                         val percent = (copied * 100 / total).toInt().coerceIn(0, 100)
                         if (percent != shown) {
                             shown = percent
-                            _state.value = State.Preparing(title, percent / 100f)
+                            onProgress?.invoke(percent / 100f)
                         }
                     }
                 }
