@@ -25,9 +25,9 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.compose.ui.unit.IntSize
 import androidx.media3.ui.AspectRatioFrameLayout
+import com.music.innertube.SharedHttp
 import com.music.innertube.YouTube
 import com.music.innertube.models.YouTubeClient
-import okhttp3.OkHttpClient
 import java.util.Locale
 import android.view.ViewGroup
 import android.view.TextureView
@@ -97,8 +97,8 @@ fun CanvasArtworkPlayer(
 
     val okHttpClient =
         remember {
-            OkHttpClient
-                .Builder()
+            SharedHttp.client
+                .newBuilder()
                 .proxy(YouTube.proxy)
                 .addInterceptor { chain ->
                     val request = chain.request()
