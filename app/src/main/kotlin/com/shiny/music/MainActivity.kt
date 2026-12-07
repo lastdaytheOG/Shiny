@@ -1097,7 +1097,7 @@ class MainActivity : ComponentActivity() {
                     currentRoute == "ambient_mode" ||
                     currentRoute == "uptime" ||
                     currentRoute == "recognition"
-                val inSettings = currentRoute == "settings" || currentRoute?.startsWith("settings/") == true
+                val inSettings = currentRoute == "settings" || currentRoute?.startsWith("settings/") == true || currentRoute == "hub"
                 val showLiquidAccessory = hasMedia && !chromeHidden && !inSettings
                 val liquidChromeState = rememberLiquidChromeState()
                 val liquidSwipeRoutes = remember {

@@ -46,13 +46,12 @@ internal fun PlayerStyleTiles(selected: PlayerStyle, modifier: Modifier = Modifi
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     StyleTiles(
-        styles = PlayerStyle.entries.filter { it != PlayerStyle.PosterRing },
+        styles = PlayerStyle.entries,
         selected = selected,
         name = { it.title },
         onSelect = { style -> scope.launch { context.dataStore.edit { it.choosePlayerStyle(style) } } },
         modifier = modifier,
         tileWidth = 148.dp,
-        stacks = mapOf(PlayerStyle.Poster to listOf(PlayerStyle.Poster, PlayerStyle.PosterRing)),
     ) { PlayerStylePreview(it) }
 }
 

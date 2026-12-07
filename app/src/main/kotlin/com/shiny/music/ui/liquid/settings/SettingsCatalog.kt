@@ -116,7 +116,7 @@ fun settingsCatalog(): List<SettingsEntry> = listOf(
     // Connections
     SettingsEntry("Account", "Account", "settings/account", "google youtube sign in"),
     SettingsEntry("ListenBrainz", "Account", "settings/account", "scrobble listenbrainz"),
-    SettingsEntry("Import from Spotify", "Backup & Restore", "settings/spotify_import", "spotify import playlists"),
+    SettingsEntry("Import from Spotify", "Integrations", "settings/spotify_import", "spotify import playlists"),
     SettingsEntry("Spotify mixes on Home", "Library & Home", "settings/library", "spotify daily mix discover weekly release radar home"),
     SettingsEntry("Backup & Restore", "Backup & Restore", "settings/backup_restore", "backup restore import m3u csv"),
     SettingsEntry("Shiny Social", "Social", "settings/social", "friends profile sharing"),

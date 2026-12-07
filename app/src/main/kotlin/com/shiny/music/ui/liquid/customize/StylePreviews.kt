@@ -24,12 +24,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
@@ -332,11 +336,14 @@ internal fun HomeStylePreview(style: HomeStyle) {
     val artist = LocalPreviewArtist.current.ifBlank { "Shiny Music" }
     when (style) {
         HomeStyle.Hero -> Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().height(78.dp)) {
-                PreviewArtwork(Modifier.fillMaxSize())
-                Box(Modifier.fillMaxWidth().height(52.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))))
-                PreviewTitle(title, artist, Modifier.align(Alignment.BottomStart).padding(start = 9.dp, bottom = 8.dp))
-            }
+            HomeShowcaseHeroPreview(Modifier.fillMaxWidth().height(78.dp), title, artist, immersive = true)
+            Spacer(Modifier.height(9.dp))
+            Text("Recently played", color = Ink, fontSize = 7.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 9.dp))
+            Spacer(Modifier.height(6.dp))
+            ArtworkShelf()
+        }
+        HomeStyle.Poster -> Column(Modifier.fillMaxSize()) {
+            HomeShowcaseHeroPreview(Modifier.fillMaxWidth().height(78.dp), title, artist, immersive = false)
             Spacer(Modifier.height(9.dp))
             Text("Recently played", color = Ink, fontSize = 7.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 9.dp))
             Spacer(Modifier.height(6.dp))
@@ -366,6 +373,49 @@ internal fun HomeStylePreview(style: HomeStyle) {
                     }
                 }
                 Spacer(Modifier.height(4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HomeShowcaseHeroPreview(modifier: Modifier = Modifier, title: String, artist: String, immersive: Boolean) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(modifier.clip(shape)) {
+        if (immersive) {
+            PreviewArtwork(Modifier.fillMaxSize(), shape)
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.05f),
+                        0.42f to Color.Transparent,
+                        0.68f to Liquid.colors.background.copy(alpha = 0.72f),
+                        1f to Liquid.colors.background,
+                    ),
+                ),
+            )
+        } else {
+            Box(Modifier.fillMaxSize().background(Liquid.colors.background))
+            BoxWithConstraints(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 5.dp)) {
+                val artSize = minOf(maxWidth * 0.54f, maxHeight * 0.55f)
+                PreviewArtwork(Modifier.align(Alignment.TopCenter).size(artSize), RoundedCornerShape(7.dp))
+            }
+        }
+        Row(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Ink, fontSize = 7.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(artist.ifBlank { "Shiny Music" }, color = Color.White.copy(alpha = 0.64f), fontSize = 5.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(
+                Modifier.size(22.dp).clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.17f), CircleShape)
+                    .border(0.75.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
             }
         }
     }

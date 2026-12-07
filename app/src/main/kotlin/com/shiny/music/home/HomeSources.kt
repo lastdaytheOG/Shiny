@@ -106,7 +106,6 @@ data class HomeLive(
     val similar: List<SimilarRow> = emptyList(),
     val artistGroups: List<ArtistGroup> = emptyList(),
     val community: List<CommunityPlaylist> = emptyList(),
-    val liveShows: List<HomeVideo> = emptyList(),
     val musicVideos: List<HomeVideo> = emptyList(),
     val categories: List<RecommendationRowSection> = emptyList(),
     val accountPlaylists: List<PlaylistItem> = emptyList(),
@@ -123,7 +122,6 @@ class HomeFeedStore(context: Context) {
 
     fun restore(into: HomeLive): HomeLive = into.copy(
         community = load("community") ?: into.community,
-        liveShows = load("live") ?: into.liveShows,
         musicVideos = load("videos") ?: into.musicVideos,
         categories = load("categories") ?: into.categories,
         shelves = load("shelves") ?: into.shelves,
@@ -131,7 +129,6 @@ class HomeFeedStore(context: Context) {
     )
 
     fun saveCommunity(v: List<CommunityPlaylist>) = save("community", v)
-    fun saveLive(v: List<HomeVideo>) = save("live", v)
     fun saveVideos(v: List<HomeVideo>) = save("videos", v)
     fun saveCategories(v: List<RecommendationRowSection>) = save("categories", v)
     fun saveShelves(v: List<HomeShelf>) = save("shelves", v)
@@ -283,27 +280,23 @@ class HomeSources(private val database: MusicDatabase) {
         }
     }
 
-    // "live shows" and "music videos": the video shelves off the pages of who you play most this
+    // "music videos": the video shelves off the pages of who you play most this
     // month, a few each, dealt out one artist at a time
-    suspend fun artistVideos(): Pair<List<HomeVideo>, List<HomeVideo>> {
+    suspend fun artistVideos(): List<HomeVideo> {
         val artists = database.mostPlayedArtists(fromTimeStamp = daysAgo(30), limit = 10).first()
             .filter { it.artist.isYouTubeArtist }
             .sortedByDescending { it.timeListened ?: 0 }
             .take(6)
-        if (artists.isEmpty()) return emptyList<HomeVideo>() to emptyList()
+        if (artists.isEmpty()) return emptyList()
         val per = coroutineScope {
             artists.map { artist ->
                 async(Dispatchers.IO) {
-                    val shelves = ArtistVideos.shelves(artistPage(artist.id)?.sections.orEmpty())
-                    fun pick(v: List<SongItem>) = v.take(6).shuffled().take(3).map { ArtistVideos.video(it, artist.artist.name) }
-                    pick(shelves.live) to pick(shelves.videos)
+                    ArtistVideos.musicVideos(artistPage(artist.id)?.sections.orEmpty())
+                        .take(6).shuffled().take(3).map { ArtistVideos.video(it, artist.artist.name) }
                 }
             }.awaitAll()
         }
-        val live = ArtistVideos.interleave(per.map { it.first }, 12).distinctBy { it.item.id }
-        val liveIds = live.mapTo(HashSet()) { it.item.id }
-        val videos = ArtistVideos.interleave(per.map { (_, v) -> v.filterNot { it.item.id in liveIds } }, 12).distinctBy { it.item.id }
-        return live to videos
+        return ArtistVideos.interleave(per, 12).distinctBy { it.item.id }
     }
 
     suspend fun hits(): List<YTItem> {
@@ -384,8 +377,6 @@ private fun Artist.asItem(): YTItem = ArtistItem(
 )
 
 object ArtistVideos {
-    class Shelves(val videos: List<SongItem>, val live: List<SongItem>)
-
     // audio-only tracks are ATV, podcasts have their own type
     private val VideoTypes = setOf("MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC", "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC")
     private val LiveTitle = Regex("\\b(live|langsung|en vivo|ao vivo|en directo|en direct|dal vivo|konser|concerts?)\\b|라이브|ライブ|现场|現場", RegexOption.IGNORE_CASE)
@@ -395,20 +386,17 @@ object ArtistVideos {
     private fun isVideo(s: SongItem) = s.musicVideoType in VideoTypes || (s.musicVideoType == null && s.album == null)
 
     // shelf titles come in the user's language, so shelves are found by what's in them: rows of
-    // videos. the live one reads "live", or else is the second, since videos always comes first
-    fun shelves(sections: List<ArtistSection>): Shelves {
+    // videos, skipping live-performance shelves so music videos stay clean
+    fun musicVideos(sections: List<ArtistSection>): List<SongItem> {
         val videoShelves = sections.filter { s ->
             val n = s.items.count { it is SongItem && isVideo(it) && it.album == null }
             n > 0 && n * 4 >= s.items.size * 3
         }
         val live = videoShelves.firstOrNull { LiveTitle.containsMatchIn(it.title) } ?: videoShelves.getOrNull(1)
         val videos = videoShelves.firstOrNull { it !== live }
-        val liveShows = live?.items.orEmpty().filterIsInstance<SongItem>().filter(::isVideo).distinctBy { it.title.lowercase() }
-        val liveIds = liveShows.mapTo(HashSet()) { it.id }
-        val musicVideos = videos?.items.orEmpty().filterIsInstance<SongItem>()
-            .filter { isVideo(it) && it.id !in liveIds && !NotAVideo.containsMatchIn(it.title) }
+        return videos?.items.orEmpty().filterIsInstance<SongItem>()
+            .filter { isVideo(it) && !NotAVideo.containsMatchIn(it.title) }
             .distinctBy { it.title.lowercase() }
-        return Shelves(musicVideos, liveShows)
     }
 
     fun video(item: SongItem, artistName: String): HomeVideo {

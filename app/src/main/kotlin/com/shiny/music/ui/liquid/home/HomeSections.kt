@@ -101,6 +101,7 @@ import com.shiny.music.home.combineDeviceTiles
 import com.shiny.music.playback.queues.PlaybackOrigin
 import com.shiny.music.spotifyimport.SpotifyImportRepository
 import com.shiny.music.ui.liquid.Artwork
+import com.shiny.music.ui.liquid.customize.withCoverRounding
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidActions
 import com.shiny.music.ui.liquid.LiquidTypography
@@ -453,7 +454,7 @@ private fun ShortcutCell(
         modifier
             .height(ShortcutHeight)
             .pressScale(interaction, 0.97f)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(8.dp).withCoverRounding())
             .background(fill)
             .combinedClickable(
                 interactionSource = interaction,

@@ -60,6 +60,7 @@ enum class PlaylistStyle(val title: String, val blurb: String) {
 
 enum class HomeStyle(val title: String, val blurb: String) {
     Hero("Showcase", "Big artwork cards to swipe through"),
+    Poster("Poster", "A focused cover with details below"),
     ListenNow("Quick Play", "A short list of songs to start with"),
     HopIn("Shortcuts", "Your playlists as tiles, one tap from playing"),
 }

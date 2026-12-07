@@ -635,23 +635,28 @@ fun PlayerMenu(
             Material3MenuGroup(
                 glyphs = MenuGlyphs.Leading,
                 items = listOf(
-                    recommendationsRow {
-                        bottomSheetPageState.show {
-                            RecommendationFeedbackSheet(
-                                target = FeedbackTarget(
-                                    songId = mediaMetadata.id,
-                                    title = mediaMetadata.title,
-                                    artistId = mediaMetadata.artists.firstOrNull()?.id,
-                                    artistName = mediaMetadata.artists.firstOrNull()?.name,
-                                    metadata = mediaMetadata,
-                                ),
-                                onDone = {
-                                    bottomSheetPageState.dismiss()
-                                    onDismiss()
-                                },
-                            )
-                        }
-                    },
+                    Material3MenuItemData(
+                        title = { Text("Set as ringtone") },
+                        description = { Text("Choose a 15-second clip") },
+                        icon = {
+                            Icon(painter = painterResource(R.drawable.music_note), contentDescription = null)
+                        },
+                        onClick = {
+                            onDismiss()
+                            bottomSheetPageState.show {
+                                SongRingtoneSheet(
+                                    request = com.shiny.music.export.AudioExporter.Request(
+                                        songId = mediaMetadata.id,
+                                        title = mediaMetadata.title,
+                                        artist = artists.joinToString(", ") { it.name },
+                                        album = mediaMetadata.album?.title,
+                                        thumbnailUrl = mediaMetadata.thumbnailUrl,
+                                    ),
+                                    onDone = { bottomSheetPageState.dismiss() },
+                                )
+                            }
+                        },
+                    ),
                     Material3MenuItemData(
                         chevron = true,
                         title = { Text(text = stringResource(R.string.details)) },

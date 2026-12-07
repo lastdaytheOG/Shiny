@@ -340,7 +340,7 @@ class HomeViewModel @Inject constructor(
         live.update { it.copy(loaded = true) }
         lastLoadAt = SystemClock.elapsedRealtime()
         live.value.let { l ->
-            android.util.Log.d("HomeFeed", "loaded: discover=${l.discover.size} similar=${l.similar.size} community=${l.community.size} live=${l.liveShows.size} videos=${l.musicVideos.size} rows=${l.categories.size} shelves=${l.shelves.size} hits=${l.hits.size} playlists=${l.accountPlaylists.size}")
+            android.util.Log.d("HomeFeed", "loaded: discover=${l.discover.size} similar=${l.similar.size} community=${l.community.size} videos=${l.musicVideos.size} rows=${l.categories.size} shelves=${l.shelves.size} hits=${l.hits.size} playlists=${l.accountPlaylists.size}")
         }
     }
 
@@ -370,12 +370,8 @@ class HomeViewModel @Inject constructor(
     }
 
     private suspend fun loadVideos() {
-        val (liveShows, videos) = sources.artistVideos()
+        val videos = sources.artistVideos()
         // nothing back keeps what's on screen
-        if (liveShows.isNotEmpty()) {
-            live.update { it.copy(liveShows = liveShows) }
-            store.saveLive(liveShows)
-        }
         if (videos.isNotEmpty()) {
             live.update { it.copy(musicVideos = videos) }
             store.saveVideos(videos)
@@ -587,7 +583,6 @@ class HomeViewModel @Inject constructor(
             live.update {
                 it.copy(
                     community = it.community.ifEmpty { restored.community },
-                    liveShows = it.liveShows.ifEmpty { restored.liveShows },
                     musicVideos = it.musicVideos.ifEmpty { restored.musicVideos },
                     categories = it.categories.ifEmpty { restored.categories },
                     shelves = it.shelves.ifEmpty { restored.shelves },

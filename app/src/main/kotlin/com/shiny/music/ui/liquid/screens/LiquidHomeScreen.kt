@@ -265,6 +265,7 @@ fun LiquidHomeScreen(
                 com.shiny.music.ui.liquid.customize.HomeStyle.ListenNow -> (mix?.songs.orEmpty() + live.mostPlayed + live.history).isNotEmpty()
                 com.shiny.music.ui.liquid.customize.HomeStyle.HopIn -> shortcuts != null
                 com.shiny.music.ui.liquid.customize.HomeStyle.Hero -> false
+                com.shiny.music.ui.liquid.customize.HomeStyle.Poster -> false
             }
             if (compactTop) {
                 item(key = "home_top_${homeStyle.name}", contentType = "home_top") {
@@ -306,6 +307,7 @@ fun LiquidHomeScreen(
                             hero = hero,
                             cards = heroCards,
                             gacha = gachaPool,
+                            immersive = homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Hero,
                             activeId = activeId,
                             isPlaying = isPlaying,
                             reduceMotion = reduceMotion,
@@ -347,8 +349,6 @@ fun LiquidHomeScreen(
             if (shows(HomePart.Community) && live.community.isNotEmpty()) block("community") { CommunityShelf(live.community, actions) }
             if (shows(HomePart.JumpBackIn) && live.jumpBackIn.isNotEmpty()) block("jump_back_in") { JumpBackInShelf(live.jumpBackIn, activeId, actions) }
             if (shows(HomePart.History) && live.history.isNotEmpty()) block("history") { HistoryRows(live.history, activeId, actions) }
-            picks()
-            if (shows(HomePart.LiveShows) && live.liveShows.isNotEmpty()) block("live_shows") { VideoShelf(stringResource(R.string.home_live_shows), live.liveShows, activeId, actions) }
             picks()
             if (shows(HomePart.Artists) && live.artistGroups.isNotEmpty()) block("artist_list") { ArtistListShelf(live.artistGroups, actions) }
             picks()

@@ -21,6 +21,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -44,6 +46,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -140,10 +143,14 @@ import com.shiny.music.ui.liquid.customize.LyricsStyle
 import com.shiny.music.ui.liquid.customize.PlayerStyle
 import com.shiny.music.ui.liquid.customize.PlaylistStyle
 import com.shiny.music.ui.liquid.customize.SongListStyle
+import com.shiny.music.ui.liquid.customize.PlayerStyleTiles
 import com.shiny.music.ui.liquid.customize.PreviewArtwork
+import com.shiny.music.ui.liquid.customize.HomeShowcaseHeroPreview
 import com.shiny.music.ui.liquid.customize.SongSwipeAction
 import com.shiny.music.ui.liquid.customize.animationSpeedLabel
 import com.shiny.music.ui.liquid.customize.rememberPlayerStyle
+import com.shiny.music.ui.liquid.appearance.LocalShinyAppearance
+import com.shiny.music.ui.liquid.appearance.PageTransitions
 import com.shiny.music.ui.liquid.glassPressScale
 import com.shiny.music.ui.liquid.liquidBottomPadding
 import com.shiny.music.ui.liquid.rememberGlassPress
@@ -209,7 +216,7 @@ private enum class CustomiseSection(val title: String, val words: String) {
     Rounding("Cover rounding", "cover rounding corner radius square rounded art"),
     Playlist("Playlist styles", "playlist styles flow classic minimal header"),
     Player("Player styles", "player styles shiny soft turntable poster timeline lyrics video bedside clock editor customize"),
-    Home("Home styles", "home styles showcase quick play shortcuts custom home screen sections shelves show hide liked songs downloads on this device recently added recently played most played frequently listened recommendations because you like more like because you listen to new from your artists try something new community jump back in history listening history live shows artists playlists forget music videos youtube hits"),
+    Home("Home styles", "home styles showcase quick play shortcuts custom home screen sections shelves show hide liked songs downloads on this device recently added recently played most played frequently listened recommendations because you like more like because you listen to new from your artists try something new community jump back in history listening history artists playlists forget music videos youtube hits"),
     SongList("Song lists", "song lists songs recently added liked history downloaded stack carousel posters cards records spiral ribbon pills 3d pinch fan list rows"),
     Blur("Blur", "blur glass frosted progressive flat quality low high strength px"),
     ElementBlur("Element blur", "element blur lyrics lines cover zoom titles menus page swipes"),
@@ -233,6 +240,9 @@ fun CustomizeStudioScreen(navController: NavController) {
     val connection = LocalPlayerConnection.current
     val metadata = connection?.mediaMetadata?.collectAsState()?.value
     val shown = CustomiseSection.entries.filter { it.matches(query) }
+    var selectedSection by remember { mutableStateOf(CustomiseSection.Rounding) }
+    val activeSection = shown.firstOrNull { it == selectedSection } ?: shown.firstOrNull()
+    val reduceMotion = LocalShinyAppearance.current.transitions == PageTransitions.Instant
 
     CompositionLocalProvider(
         LocalPreviewArtwork provides metadata?.thumbnailUrl,
@@ -258,7 +268,14 @@ fun CustomizeStudioScreen(navController: NavController) {
                 Text(text = "Customise", style = PageTitleStyle, color = Color.White)
                 Spacer(Modifier.height(16.dp))
                 CustomiseSearchBar(query = query, onQueryChange = { query = it })
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(14.dp))
+                CustomiseSectionTabs(
+                    sections = shown,
+                    selected = activeSection,
+                    reduceMotion = reduceMotion,
+                    onSelect = { selectedSection = it },
+                )
+                Spacer(Modifier.height(24.dp))
                 if (shown.isEmpty()) {
                     Text(
                         text = "Nothing here matches “$query”. Try another word.",
@@ -267,12 +284,69 @@ fun CustomizeStudioScreen(navController: NavController) {
                         color = Color.White.copy(alpha = 0.6f),
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
                     )
+                } else if (reduceMotion) {
+                    activeSection?.let { CustomiseSectionContent(it, navController) }
                 }
-                shown.forEachIndexed { index, section ->
-                    if (index > 0) SectionRule()
-                    CustomiseSectionContent(section, navController)
+                if (!reduceMotion && activeSection != null) {
+                    AnimatedContent(
+                        targetState = activeSection,
+                        transitionSpec = {
+                            (fadeIn(tween(240, delayMillis = 35)) + slideInVertically(
+                                animationSpec = tween(320, easing = FastOutSlowInEasing),
+                                initialOffsetY = { it / 28 },
+                            )) togetherWith (fadeOut(tween(140)) + slideOutVertically(
+                                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                targetOffsetY = { -it / 32 },
+                            ))
+                        },
+                        label = "customiseSection",
+                    ) { section ->
+                        CustomiseSectionContent(section, navController)
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CustomiseSectionTabs(
+    sections: List<CustomiseSection>,
+    selected: CustomiseSection?,
+    reduceMotion: Boolean,
+    onSelect: (CustomiseSection) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        sections.forEach { section ->
+            val active = section == selected
+            val fill by animateColorAsState(
+                targetValue = if (active) Liquid.colors.accent else Color.White.copy(alpha = 0.08f),
+                animationSpec = tween(if (reduceMotion) 0 else 220, easing = FastOutSlowInEasing),
+                label = "customiseTabFill",
+            )
+            val ink by animateColorAsState(
+                targetValue = if (active) Color.White else Color.White.copy(alpha = 0.68f),
+                animationSpec = tween(if (reduceMotion) 0 else 180),
+                label = "customiseTabText",
+            )
+            val interaction = remember(section) { MutableInteractionSource() }
+            Text(
+                text = section.title,
+                fontFamily = InterText,
+                fontSize = 13.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                color = ink,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(fill)
+                    .clickable(interaction, indication = null) { onSelect(section) }
+                    .padding(horizontal = 15.dp, vertical = 10.dp),
+            )
         }
     }
 }
@@ -294,11 +368,16 @@ private fun CustomiseSectionContent(section: CustomiseSection, navController: Na
             val style by rememberPlayerStyle()
             val context = androidx.compose.ui.platform.LocalContext.current
             val connection = LocalPlayerConnection.current
-            PlayerStyleCard(style) {
-                if (connection?.player?.currentMediaItem != null) {
-                    com.shiny.music.ui.liquid.player.studio.PlayerStudioRequests.request()
-                } else {
-                    android.widget.Toast.makeText(context, "Play a song first to open player customisation", android.widget.Toast.LENGTH_SHORT).show()
+            Column {
+                PlayerStyleTiles(selected = style, modifier = pagerBleed)
+                StyleCaption("Swipe to browse, tap to use", Modifier.padding(start = PageMargin))
+                Spacer(Modifier.height(18.dp))
+                PlayerStyleCard(style) {
+                    if (connection?.player?.currentMediaItem != null) {
+                        com.shiny.music.ui.liquid.player.studio.PlayerStudioRequests.request()
+                    } else {
+                        android.widget.Toast.makeText(context, "Play a song first to open player customisation", android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
@@ -387,17 +466,6 @@ private fun CustomiseSearchBar(query: String, onQueryChange: (String) -> Unit) {
             }
         }
     }
-}
-
-@Composable
-private fun SectionRule() {
-    Box(
-        Modifier
-            .padding(top = 18.dp, bottom = 20.dp)
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(Color.White.copy(alpha = 0.1f)),
-    )
 }
 
 @Composable
@@ -1444,9 +1512,22 @@ private fun HomePreview(style: HomeStyle, coverRadius: Dp) {
     val radius = RoundedCornerShape(scaledRadius(coverRadius, 0.2f))
     when (style) {
         HomeStyle.Hero -> Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().height(108.dp).background(ArtFill)) {
-                TitleBars(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 12.dp))
-            }
+            HomeShowcaseHeroPreview(
+                Modifier.fillMaxWidth().height(108.dp),
+                LocalPreviewTitle.current,
+                LocalPreviewArtist.current.ifBlank { "Shiny Music" },
+                immersive = true,
+            )
+            Spacer(Modifier.height(10.dp))
+            Shelf(radius, Modifier.padding(start = 12.dp))
+        }
+        HomeStyle.Poster -> Column(Modifier.fillMaxSize()) {
+            HomeShowcaseHeroPreview(
+                Modifier.fillMaxWidth().height(108.dp),
+                LocalPreviewTitle.current,
+                LocalPreviewArtist.current.ifBlank { "Shiny Music" },
+                immersive = false,
+            )
             Spacer(Modifier.height(10.dp))
             Shelf(radius, Modifier.padding(start = 12.dp))
         }

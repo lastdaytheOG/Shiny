@@ -114,6 +114,30 @@ object AudioExporter {
     /** Every song can be exported: files on this device and streamed songs alike. */
     fun isEligible(songId: String): Boolean = songId.isNotBlank()
 
+    suspend fun prepareRingtoneSource(context: Context, request: Request): File = withContext(Dispatchers.IO) {
+        when (val prepared = prepare(context.applicationContext, request)) {
+            is State.ReadyToSave -> prepared.file
+            is State.Failed -> throw ExportException(prepared.message)
+            else -> throw ExportException("This song couldn't be prepared for a ringtone.")
+        }
+    }
+
+    suspend fun makeRingtoneClip(source: File, startSeconds: Float): File = withContext(Dispatchers.IO) {
+        val output = File(source.parentFile, "ringtone-${System.nanoTime()}.mp3")
+        val args = arrayOf(
+            "-y", "-ss", startSeconds.coerceAtLeast(0f).toString(), "-i", source.absolutePath,
+            "-t", "15", "-vn", "-c:a", "libmp3lame", "-q:a", "2",
+            "-metadata", "title=Ringtone", output.absolutePath,
+        )
+        val session = FFmpegSession.create(args)
+        FFmpegKitConfig.ffmpegExecute(session)
+        if (!ReturnCode.isSuccess(session.returnCode) || !output.exists() || output.length() == 0L) {
+            output.delete()
+            throw ExportException("The 15-second ringtone couldn't be created.")
+        }
+        output
+    }
+
     @EntryPoint
     @InstallIn(SingletonComponent::class)
     interface Dependencies {

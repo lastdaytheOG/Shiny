@@ -72,14 +72,10 @@
     <string name="home_most_played">Most Played</string>
     <string name="home_artist_list">Artist List</string>
     <string name="home_gacha_title">Random plays</string>
-    <string name="home_gacha_kicker">Gacha here!</string>
     <string name="home_gacha_got">You got</string>
     <string name="home_now_playing">Now playing</string>
-    <string name="home_gacha_roll">roll!!</string>
-    <string name="home_gacha_rolling">rolling!!</string>
     <string name="home_kicker_on_repeat">On repeat</string>
     <string name="home_from_community">From the community</string>
-    <string name="home_live_shows">Live Shows</string>
     <string name="home_music_videos">Music Videos for You</string>
     <string name="home_your_playlists">Your playlists</string>
     <string name="home_dont_forget">Don\'t forget these songs</string>
@@ -96,7 +92,6 @@
     <string name="similar_playlists">Featured Playlist</string>
     <string name="similar_songs">Featured songs</string>
     <string name="similar_albums">New from them</string>
-    <string name="similar_start_line">START OF THE LINE</string>
     <string name="similar_empty">Nothing to show here yet</string>
     <string name="home_jump_back_in">Jump Back In</string>
     <string name="home_hero_view">View</string>

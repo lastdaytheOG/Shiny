@@ -784,6 +784,7 @@ class MusicService :
         mediaSession =
             MediaLibrarySession
                 .Builder(this, player, mediaLibrarySessionCallback)
+                .setId("shiny-${java.util.UUID.randomUUID()}")
                 .setSessionActivity(
                     PendingIntent.getActivity(
                         this,

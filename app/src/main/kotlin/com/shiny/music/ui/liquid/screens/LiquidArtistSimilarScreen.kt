@@ -54,9 +54,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -104,7 +102,6 @@ private class SimilarGroups(
 
 private val SmallLine = TextStyle(fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 28.sp, letterSpacing = (-0.06).em)
 private val BigLine = TextStyle(fontWeight = FontWeight.Bold, fontSize = 44.sp, lineHeight = 46.sp, letterSpacing = (-0.07).em)
-private val ReceiptStyle = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, fontSize = 10.sp, letterSpacing = 0.42.em)
 
 // "similar to <artist>": the artists around them, the playlists they're on, those artists' songs
 // and their newest records. opened from a box in home's artist list, it leads with that box's picks
@@ -220,7 +217,6 @@ fun LiquidArtistSimilarScreen(navController: NavController, artistId: String) {
                         }
                     }
                 }
-                item(key = "start") { StartOfTheLine() }
                 val g = groups
                 if (g == null) return@LazyColumn
                 if (g.artists.isNotEmpty()) {
@@ -306,40 +302,6 @@ fun LiquidArtistSimilarScreen(navController: NavController, artistId: String) {
             modifier = Modifier.padding(start = 16.dp, top = statusBarHeight() + 8.dp),
         )
     }
-}
-
-@Composable
-private fun StartOfTheLine() {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = HomeInset, end = HomeInset, top = 6.dp),
-    ) {
-        ReceiptRule()
-        Text(
-            stringResource(R.string.similar_start_line),
-            style = ReceiptStyle,
-            color = Color.White.copy(alpha = 0.78f),
-            maxLines = 1,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 6.dp),
-        )
-        ReceiptRule()
-    }
-}
-
-@Composable
-private fun ReceiptRule() {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .drawBehind {
-                drawLine(Color.White.copy(alpha = 0.24f), Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), strokeWidth = 0.75.dp.toPx())
-            },
-    )
 }
 
 @Composable

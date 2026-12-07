@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.foundation.layout.offset
-import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.platform.LocalConfiguration
@@ -46,6 +45,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -58,6 +58,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -120,6 +121,8 @@ import com.shiny.music.home.pickSongs
 import com.shiny.music.home.topPickCovers
 import com.shiny.music.playback.queues.PlaybackOrigin
 import com.shiny.music.ui.liquid.Artwork
+import com.shiny.music.ui.liquid.GlassIconButton
+import com.shiny.music.ui.liquid.GlassKind
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidActions
 import com.shiny.music.ui.liquid.LiquidTypography
@@ -364,6 +367,7 @@ internal fun HeroCarousel(
     hero: HomeHeroState,
     cards: List<HeroCard>,
     gacha: List<HeroCard>,
+    immersive: Boolean = true,
     activeId: String?,
     isPlaying: Boolean,
     reduceMotion: Boolean,
@@ -457,6 +461,7 @@ internal fun HeroCarousel(
                         HeroArtSlide(
                             card = page,
                             playing = playing && isPlaying,
+                            immersive = immersive,
                             onPlay = { if (playing) actions.togglePlayPause() else page.play() },
                         )
                     } else {
@@ -474,31 +479,37 @@ internal const val HeroHeightFraction = 0.6f
 private val HeroFade = tween<Float>(1150, easing = CubicBezierEasing(0.32f, 0f, 0.15f, 1f))
 internal const val HeroStillFrom = 0.08f
 private val HeroSettle = tween<Float>(600, easing = FastOutSlowInEasing)
-private val HeroPillFill = Color.White.copy(alpha = 0.64f)
-private val HeroPillInk = Color(0xFF2F2F2F)
 private val GachaPointerColor = Color(0xFFF0908D)
 private val GachaRoll = CubicBezierEasing(0.15f, 0.45f, 0.2f, 1f)
 private const val HeroDim = 0.36f
 
 @Composable
-private fun HeroArtSlide(card: HeroCard, playing: Boolean, onPlay: () -> Unit) {
+private fun HeroArtSlide(card: HeroCard, playing: Boolean, immersive: Boolean, onPlay: () -> Unit) {
     val background = Liquid.colors.background
-    val scrim = remember(background) {
-        Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = 0.45f),
-            0.22f to Color.Black.copy(alpha = 0.12f),
-            0.5f to Color.Black.copy(alpha = 0.28f),
-            0.82f to background.copy(alpha = 0.85f),
-            1f to background,
-        )
-    }
-    Box(Modifier.fillMaxSize()) {
-        AsyncImage(model = card.art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(scrim),
-        )
+    Box(Modifier.fillMaxSize().background(background)) {
+        if (immersive) {
+            AsyncImage(model = card.art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.08f),
+                        0.42f to Color.Transparent,
+                        0.68f to background.copy(alpha = 0.72f),
+                        1f to background,
+                    ),
+                ),
+            )
+        } else {
+            BoxWithConstraints(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 35.dp)) {
+                val artSize = maxWidth * 0.66f
+                AsyncImage(
+                    model = card.art,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.align(Alignment.TopCenter).size(artSize).clip(RoundedCornerShape(28.dp)),
+                )
+            }
+        }
         HeroInfo(
             kicker = if (playing) stringResource(R.string.home_now_playing) else card.label,
             labelName = if (playing) null else card.labelName,
@@ -506,8 +517,7 @@ private fun HeroArtSlide(card: HeroCard, playing: Boolean, onPlay: () -> Unit) {
             roundCover = card.roundCover,
             title = card.title,
             buttonText = stringResource(if (playing) R.string.pause else if (card.opensPage) R.string.home_hero_view else R.string.liquid_play),
-            buttonIcon = if (playing) Icons.Rounded.Pause else if (card.opensPage) null else Icons.Rounded.PlayArrow,
-            trailingArrow = card.opensPage && !playing,
+            buttonIcon = if (playing) Icons.Rounded.Pause else if (card.opensPage) Icons.AutoMirrored.Rounded.ArrowForward else Icons.Rounded.PlayArrow,
             onButton = onPlay,
             modifier = Modifier.align(Alignment.BottomStart),
         )
@@ -516,56 +526,48 @@ private fun HeroArtSlide(card: HeroCard, playing: Boolean, onPlay: () -> Unit) {
 
 @Composable
 private fun HeroInfo(
-    kicker: String,
+    kicker: String?,
     labelName: String?,
     labelCover: String?,
     roundCover: Boolean,
     title: String,
     buttonText: String,
-    buttonIcon: ImageVector?,
+    buttonIcon: ImageVector,
     onButton: () -> Unit,
     modifier: Modifier = Modifier,
-    trailingArrow: Boolean = false,
 ) {
-    val interaction = remember { MutableInteractionSource() }
     Column(modifier.padding(start = HomeInset, end = HomeInset, bottom = 62.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(kicker, style = HeroKickerStyle, color = Color.White.copy(alpha = 0.69f), maxLines = 1)
-            if (labelName != null) {
-                Spacer(Modifier.width(5.dp))
-                if (labelCover != null) {
-                    Artwork(
-                        model = labelCover.resize(60, 60),
-                        shape = if (roundCover) CircleShape else RoundedCornerShape(3.dp),
-                        hairline = false,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
+        if (kicker != null || labelName != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (kicker != null) Text(kicker, style = HeroKickerStyle, color = Color.White.copy(alpha = 0.69f), maxLines = 1)
+                if (labelName != null) {
+                    Spacer(Modifier.width(5.dp))
+                    if (labelCover != null) {
+                        Artwork(
+                            model = labelCover.resize(60, 60),
+                            shape = if (roundCover) CircleShape else RoundedCornerShape(3.dp),
+                            hairline = false,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(labelName, style = HeroKickerStyle.copy(fontWeight = FontWeight.Bold), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(labelName, style = HeroKickerStyle.copy(fontWeight = FontWeight.Bold), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Text(title, style = HomeTitleStyle, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(12.dp))
-        Row(
-            Modifier
-                .height(30.dp)
-                .pressScale(interaction, 0.94f)
-                .clip(CircleShape)
-                .background(HeroPillFill)
-                .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onButton)
-                .padding(start = if (buttonIcon != null) 10.dp else 14.dp, end = if (trailingArrow) 10.dp else 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (buttonIcon != null) {
-                Icon(buttonIcon, null, tint = HeroPillInk, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(5.dp))
-            }
-            Text(buttonText, style = HomeLabelStyle.copy(fontSize = 15.sp), color = HeroPillInk, maxLines = 1)
-            if (trailingArrow) {
-                Spacer(Modifier.width(4.dp))
-                Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = HeroPillInk, modifier = Modifier.size(16.dp))
-            }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = HomeTitleStyle, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(18.dp))
+            GlassIconButton(
+                icon = buttonIcon,
+                onClick = onButton,
+                size = 56.dp,
+                iconSize = 27.dp,
+                kind = GlassKind.Clear,
+                tint = Color.White,
+                contentDescription = buttonText,
+            )
         }
     }
 }
@@ -674,23 +676,24 @@ private fun HeroGacha(
             drawPath(path, GachaPointerColor, style = Stroke(width = r * 2f, join = StrokeJoin.Round))
         }
         val card = landed
-        HeroInfo(
-            kicker = stringResource(
-                when {
-                    card == null -> R.string.home_gacha_kicker
-                    playingIt && isPlaying -> R.string.home_now_playing
-                    else -> R.string.home_gacha_got
-                },
-            ),
-            labelName = null,
-            labelCover = null,
-            roundCover = false,
-            title = card?.title ?: stringResource(R.string.home_gacha_title),
-            buttonText = stringResource(if (rolling) R.string.home_gacha_rolling else R.string.home_gacha_roll),
-            buttonIcon = Icons.Rounded.Casino,
-            onButton = { roll() },
-            modifier = Modifier.align(Alignment.BottomStart),
-        )
+        Column(Modifier.align(Alignment.BottomStart).padding(start = HomeInset, end = HomeInset, bottom = 62.dp)) {
+            if (card != null) {
+                Text(
+                    stringResource(if (playingIt && isPlaying) R.string.home_now_playing else R.string.home_gacha_got),
+                    style = HeroKickerStyle,
+                    color = Color.White.copy(alpha = 0.69f),
+                    maxLines = 1,
+                )
+                Spacer(Modifier.height(4.dp))
+            }
+            Text(
+                card?.title ?: stringResource(R.string.home_gacha_title),
+                style = HomeTitleStyle,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

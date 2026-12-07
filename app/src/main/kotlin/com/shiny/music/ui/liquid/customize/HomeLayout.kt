@@ -24,7 +24,6 @@ enum class HomePart(
     Community("From the community"),
     JumpBackIn("Jump Back In"),
     History("Listening history"),
-    LiveShows("Live Shows"),
     Artists("Artist List"),
     Playlists("Your playlists"),
     DontForget("Don't forget these songs"),

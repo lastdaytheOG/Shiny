@@ -528,23 +528,26 @@ fun YouTubeSongMenu(
             Material3MenuGroup(
                 glyphs = com.shiny.music.ui.component.MenuGlyphs.Leading,
                 items = listOf(
-                    recommendationsRow {
-                        bottomSheetPageState.show {
-                            RecommendationFeedbackSheet(
-                                target = FeedbackTarget(
-                                    songId = song.id,
-                                    title = song.title,
-                                    artistId = song.artists.firstOrNull()?.id,
-                                    artistName = song.artists.firstOrNull()?.name,
-                                    metadata = song.toMediaMetadata(),
-                                ),
-                                onDone = {
-                                    bottomSheetPageState.dismiss()
-                                    onDismiss()
-                                },
-                            )
-                        }
-                    },
+                    Material3MenuItemData(
+                        title = { Text("Set as ringtone") },
+                        description = { Text("Choose a 15-second clip") },
+                        icon = { Icon(painterResource(R.drawable.music_note), contentDescription = null) },
+                        onClick = {
+                            onDismiss()
+                            bottomSheetPageState.show {
+                                SongRingtoneSheet(
+                                    request = com.shiny.music.export.AudioExporter.Request(
+                                        songId = song.id,
+                                        title = song.title,
+                                        artist = song.artists.joinToString(", ") { it.name },
+                                        album = song.album?.name,
+                                        thumbnailUrl = song.thumbnail,
+                                    ),
+                                    onDone = { bottomSheetPageState.dismiss() },
+                                )
+                            }
+                        },
+                    ),
                 ),
             )
         }

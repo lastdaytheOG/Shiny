@@ -32,7 +32,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
@@ -42,7 +41,6 @@ import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -250,7 +248,6 @@ fun SocialSettingsScreen(
     val token by viewModel.token.collectAsState()
     val user by viewModel.user.collectAsState()
     val busy by viewModel.busy.collectAsState()
-    val privateSession by viewModel.privateSession.collectAsState()
     var confirmSignOut by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
@@ -308,13 +305,6 @@ fun SocialSettingsScreen(
                         trailingContent = { SelectedMark(mode == ShareMode.Public) },
                         onClick = { viewModel.setShareMode(ShareMode.Public) },
                     ),
-                    Material3SettingsItem(
-                        customIcon = glyph(Icons.Rounded.VisibilityOff),
-                        title = { Text(stringResource(R.string.social_private_session)) },
-                        description = { Text(stringResource(R.string.social_private_session_desc)) },
-                        trailingContent = { LiquidSwitch(checked = privateSession, onCheckedChange = { viewModel.setPrivateSession(it) }) },
-                        onClick = { viewModel.setPrivateSession(!privateSession) },
-                    ),
                 ),
             )
         }
@@ -323,8 +313,6 @@ fun SocialSettingsScreen(
         if (me != null && username != null) {
             item(key = "profile") {
                 val profileUrl = me.profileUrl ?: ShinyLinks.profile(username)
-                val badgeUrl = me.badgeUrl ?: ShinyLinks.badge(username)
-                val badgeCopied = stringResource(R.string.social_badge_copied)
                 SettingsSection(
                     title = stringResource(R.string.social_profile),
                     items = listOf(
@@ -339,16 +327,7 @@ fun SocialSettingsScreen(
                             title = { Text(stringResource(R.string.social_share_profile)) },
                             onClick = { shareText(context, profileUrl) },
                         ),
-                        Material3SettingsItem(
-                            customIcon = glyph(Icons.Rounded.ContentCopy),
-                            title = { Text(stringResource(R.string.social_badge)) },
-                            onClick = {
-                                copyText(context, "[![Listening on Shiny]($badgeUrl)]($profileUrl)")
-                                Toast.makeText(context, badgeCopied, Toast.LENGTH_SHORT).show()
-                            },
-                        ),
                     ),
-                    footer = if (ShareMode.fromWire(me.shareMode) == ShareMode.Public) null else stringResource(R.string.social_profile_private_hint),
                 )
             }
         }
@@ -361,12 +340,6 @@ fun SocialSettingsScreen(
                         title = { Text(stringResource(R.string.social_friends)) },
                         description = { Text(stringResource(R.string.social_friends_desc)) },
                         onClick = { navController.navigate("friends") },
-                    ),
-                    Material3SettingsItem(
-                        icon = painterResource(R.drawable.discord),
-                        title = { Text(stringResource(R.string.discord_settings_title)) },
-                        description = { Text(stringResource(R.string.discord_settings_desc)) },
-                        onClick = { navController.navigate("settings/discord") },
                     ),
                 ),
             )
@@ -466,7 +439,6 @@ private fun UsernameGroup(
     val colors = Liquid.colors
     var text by rememberSaveable(current) { mutableStateOf(current.orEmpty()) }
     val canSave = !busy && text != current && USERNAME.matches(text)
-    val rules = stringResource(R.string.social_username_rules)
     SettingsSection(
         title = stringResource(R.string.social_username),
         items = listOf(
@@ -509,7 +481,7 @@ private fun UsernameGroup(
                 },
             ),
         ),
-        footer = if (current == null) "${stringResource(R.string.social_username_needed)} $rules" else rules,
+        footer = if (current == null) stringResource(R.string.social_username_needed) else null,
     )
 }
 
