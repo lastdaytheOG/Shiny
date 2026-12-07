@@ -39,9 +39,11 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -85,7 +87,10 @@ import com.shiny.music.viewmodels.LibraryArtistsViewModel
 import com.shiny.music.viewmodels.LibraryHomeViewModel
 import com.shiny.music.viewmodels.LibraryPlaylistsViewModel
 import com.shiny.music.viewmodels.LibrarySongsViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val RailGutter = 14.dp
 private val RowCover = 54.dp
@@ -119,6 +124,50 @@ private fun <T> buildIndexed(items: List<T>, leading: Int, nameOf: (T) -> String
         }
     }
     return IndexedList(rows, ordered, grouped.map { it.first }, positions)
+}
+
+@Composable
+private fun rememberDebouncedQuery(query: String): String {
+    var settled by remember { mutableStateOf(query.trim()) }
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            settled = ""
+        } else if (q != settled) {
+            delay(80)
+            settled = q
+        }
+    }
+    return settled
+}
+
+@Composable
+private fun <T> rememberIndexedContent(
+    items: List<T>,
+    query: String,
+    leading: Int,
+    matches: (T, String) -> Boolean,
+    nameOf: (T) -> String,
+): IndexedList<T>? {
+    val settled = rememberDebouncedQuery(query)
+    val syncResult = remember(items, settled, leading) {
+        when {
+            items.isEmpty() -> IndexedList(emptyList(), emptyList(), emptyList(), emptyMap())
+            items.size <= 80 -> {
+                val filtered = if (settled.isBlank()) items else items.filter { matches(it, settled) }
+                buildIndexed(filtered, leading, nameOf)
+            }
+            else -> null
+        }
+    }
+    if (syncResult != null) return syncResult
+    val asyncResult by produceState<IndexedList<T>?>(initialValue = null, items, settled, leading) {
+        value = withContext(Dispatchers.Default) {
+            val filtered = if (settled.isBlank()) items else items.filter { matches(it, settled) }
+            buildIndexed(filtered, leading, nameOf)
+        }
+    }
+    return asyncResult
 }
 
 private fun <T> LazyListScope.indexedItems(
@@ -424,15 +473,13 @@ fun LibrarySongsPage(
     var query by rememberSaveable { mutableStateOf("") }
     val state = rememberLazyListState()
     val jump = rememberRailJump(state)
-    val shown = remember(songs, query) {
-        val q = query.trim()
-        if (q.isBlank()) songs else songs.filter { song ->
-            song.title.contains(q, true) ||
-                song.artists.any { it.name.contains(q, true) } ||
-                song.song.albumName.orEmpty().contains(q, true)
-        }
-    }
-    val indexed = remember(shown) { buildIndexed(shown, 1) { it.title } }
+    val indexed = rememberIndexedContent(
+        items = songs,
+        query = query,
+        leading = 1,
+        matches = ::songMatches,
+        nameOf = { it.title },
+    )
     val nowPlaying = actions.playerConnection.mediaMetadata.collectAsState()
     val title = stringResource(R.string.songs)
 
@@ -444,30 +491,35 @@ fun LibrarySongsPage(
         onQueryChange = { query = it },
         placeholder = stringResource(R.string.library_find_song),
         overlay = {
-            LibraryIndexRail(
-                sections = indexed.sections,
-                onSelect = { key -> indexed.positions[key]?.let(jump) },
-                topInset = railTop(),
-                bottomInset = liquidBottomPadding(),
-            )
+            if (indexed != null) {
+                LibraryIndexRail(
+                    sections = indexed.sections,
+                    onSelect = { key -> indexed.positions[key]?.let(jump) },
+                    topInset = railTop(),
+                    bottomInset = liquidBottomPadding(),
+                )
+            }
         },
     ) {
         topRule()
-        if (indexed.ordered.isEmpty()) emptyLine { matchingText(query) }
-        indexedItems(indexed, idOf = { it.id }) { song, position ->
-            val active = nowPlaying.value?.id == song.id
-            LibraryTrackRow(
-                swipe = androidx.compose.runtime.remember(song) { song.toMediaMetadata() },
-                title = song.title,
-                subtitle = song.artists.joinToString { it.name },
-                artwork = song.thumbnailUrl,
-                active = active,
-                modifier = Modifier.padding(end = RailGutter),
-                onClick = {
-                    if (active) actions.togglePlayPause() else actions.playSongs(title, indexed.ordered, startIndex = position)
-                },
-                onLongClick = { actions.menu(song) },
-            )
+        val ready = indexed
+        if (ready != null) {
+            if (ready.ordered.isEmpty()) emptyLine { matchingText(query) }
+            indexedItems(ready, idOf = { it.id }) { song, position ->
+                val active = nowPlaying.value?.id == song.id
+                LibraryTrackRow(
+                    swipe = androidx.compose.runtime.remember(song) { song.toMediaMetadata() },
+                    title = song.title,
+                    subtitle = song.artists.joinToString { it.name },
+                    artwork = song.thumbnailUrl,
+                    active = active,
+                    modifier = Modifier.padding(end = RailGutter),
+                    onClick = {
+                        if (active) actions.togglePlayPause() else actions.playSongs(title, ready.ordered, startIndex = position)
+                    },
+                    onLongClick = { actions.menu(song) },
+                )
+            }
         }
     }
 }
@@ -482,11 +534,13 @@ fun LibraryArtistsPage(
     var query by rememberSaveable { mutableStateOf("") }
     val state = rememberLazyListState()
     val jump = rememberRailJump(state)
-    val shown = remember(artists, query) {
-        val q = query.trim()
-        if (q.isBlank()) artists else artists.filter { it.title.contains(q, true) }
-    }
-    val indexed = remember(shown) { buildIndexed(shown, 1) { it.title } }
+    val indexed = rememberIndexedContent(
+        items = artists,
+        query = query,
+        leading = 1,
+        matches = { artist, q -> artist.title.contains(q, true) },
+        nameOf = { it.title },
+    )
 
     LibraryScaffold(
         title = stringResource(R.string.artists),
@@ -496,27 +550,32 @@ fun LibraryArtistsPage(
         onQueryChange = { query = it },
         placeholder = stringResource(R.string.library_find_artist),
         overlay = {
-            LibraryIndexRail(
-                sections = indexed.sections,
-                onSelect = { key -> indexed.positions[key]?.let(jump) },
-                topInset = railTop(),
-                bottomInset = liquidBottomPadding(),
-            )
+            if (indexed != null) {
+                LibraryIndexRail(
+                    sections = indexed.sections,
+                    onSelect = { key -> indexed.positions[key]?.let(jump) },
+                    topInset = railTop(),
+                    bottomInset = liquidBottomPadding(),
+                )
+            }
         },
     ) {
         topRule()
-        if (indexed.ordered.isEmpty()) emptyLine { matchingText(query) }
-        indexedItems(indexed, idOf = { it.id }) { artist, _ ->
-            LibraryTrackRow(
-                title = artist.title,
-                subtitle = artist.songCount.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.liquid_songs_count, it, it) },
-                artwork = artist.thumbnailUrl?.resize(240, 240),
-                round = true,
-                placeholder = Icons.Rounded.Mic,
-                modifier = Modifier.padding(end = RailGutter),
-                onClick = { navController.navigate("artist/${artist.id}") },
-                onLongClick = { actions.menu(artist) },
-            )
+        val ready = indexed
+        if (ready != null) {
+            if (ready.ordered.isEmpty()) emptyLine { matchingText(query) }
+            indexedItems(ready, idOf = { it.id }) { artist, _ ->
+                LibraryTrackRow(
+                    title = artist.title,
+                    subtitle = artist.songCount.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.liquid_songs_count, it, it) },
+                    artwork = artist.thumbnailUrl?.resize(240, 240),
+                    round = true,
+                    placeholder = Icons.Rounded.Mic,
+                    modifier = Modifier.padding(end = RailGutter),
+                    onClick = { navController.navigate("artist/${artist.id}") },
+                    onLongClick = { actions.menu(artist) },
+                )
+            }
         }
     }
 }
@@ -633,12 +692,14 @@ fun LibraryPlaylistsPage(
     var query by rememberSaveable { mutableStateOf("") }
     val state = rememberLazyListState()
     val jump = rememberRailJump(state)
-    val shown = remember(playlists, query) {
-        val q = query.trim()
-        if (q.isBlank()) playlists else playlists.filter { it.title.contains(q, true) }
-    }
     val leading = if (query.isBlank()) 4 else 1
-    val indexed = remember(shown, leading) { buildIndexed(shown, leading) { it.title } }
+    val indexed = rememberIndexedContent(
+        items = playlists,
+        query = query,
+        leading = leading,
+        matches = { playlist, q -> playlist.title.contains(q, true) },
+        nameOf = { it.title },
+    )
 
     if (showCreate) CreatePlaylistDialog(onDismiss = { showCreate = false })
 
@@ -650,12 +711,14 @@ fun LibraryPlaylistsPage(
         onQueryChange = { query = it },
         placeholder = stringResource(R.string.library_find_playlist),
         overlay = {
-            LibraryIndexRail(
-                sections = indexed.sections,
-                onSelect = { key -> indexed.positions[key]?.let(jump) },
-                topInset = railTop(),
-                bottomInset = liquidBottomPadding(),
-            )
+            if (indexed != null) {
+                LibraryIndexRail(
+                    sections = indexed.sections,
+                    onSelect = { key -> indexed.positions[key]?.let(jump) },
+                    topInset = railTop(),
+                    bottomInset = liquidBottomPadding(),
+                )
+            }
         },
     ) {
         topRule()
@@ -689,17 +752,20 @@ fun LibraryPlaylistsPage(
                 )
             }
         }
-        if (shown.isEmpty() && query.isNotBlank()) emptyLine { matchingText(query) }
-        indexedItems(indexed, idOf = { it.id }) { playlist, _ ->
-            LibraryTrackRow(
-                title = playlist.playlist.name,
-                subtitle = pluralStringResource(R.plurals.liquid_songs_count, playlist.songCount, playlist.songCount),
-                artwork = playlist.thumbnails.firstOrNull(),
-                placeholder = Icons.AutoMirrored.Rounded.QueueMusic,
-                modifier = Modifier.padding(end = RailGutter),
-                onClick = { navController.navigate("local_playlist/${playlist.id}") },
-                onLongClick = { actions.menu(playlist) },
-            )
+        val ready = indexed
+        if (ready != null) {
+            if (ready.ordered.isEmpty() && query.isNotBlank()) emptyLine { matchingText(query) }
+            indexedItems(ready, idOf = { it.id }) { playlist, _ ->
+                LibraryTrackRow(
+                    title = playlist.playlist.name,
+                    subtitle = pluralStringResource(R.plurals.liquid_songs_count, playlist.songCount, playlist.songCount),
+                    artwork = playlist.thumbnails.firstOrNull(),
+                    placeholder = Icons.AutoMirrored.Rounded.QueueMusic,
+                    modifier = Modifier.padding(end = RailGutter),
+                    onClick = { navController.navigate("local_playlist/${playlist.id}") },
+                    onLongClick = { actions.menu(playlist) },
+                )
+            }
         }
     }
 }
@@ -793,25 +859,36 @@ fun playShuffleActions(actions: LiquidActions, title: String?, songs: List<Song>
 private fun LibrarySongsStack(navController: NavController, viewModel: LibrarySongsViewModel) {
     val actions = rememberLiquidActions(navController) ?: return
     val songs by viewModel.everySong.collectAsState()
-    val grouped = remember(songs) { indexSections(songs) { it.title } }
-    val ordered = remember(grouped) { grouped.flatMap { it.second } }
-    val rail = remember(grouped) {
-        var start = 0
-        val positions = HashMap<String, Int>()
-        grouped.forEach { (section, entries) ->
-            positions[section.key] = start
-            start += entries.size
-        }
-        PosterRail(grouped.map { it.first }, positions)
+    val syncStackData = remember(songs) {
+        if (songs.size <= 80) computeStackOrder(songs) else null
     }
+    val asyncStackData by produceState<Pair<List<Song>, PosterRail>?>(initialValue = null, songs) {
+        if (songs.size > 80) {
+            value = withContext(Dispatchers.Default) { computeStackOrder(songs) }
+        }
+    }
+    val resolved = syncStackData ?: asyncStackData ?: return
     SongPosterStack(
         actions = actions,
         title = stringResource(R.string.songs),
         subtitle = stringResource(R.string.library_songs_subtitle),
-        songs = ordered,
+        songs = resolved.first,
         placeholder = stringResource(R.string.library_find_song),
-        rail = rail,
+        rail = resolved.second,
     )
+}
+
+private fun computeStackOrder(songs: List<Song>): Pair<List<Song>, PosterRail> {
+    if (songs.isEmpty()) return emptyList<Song>() to PosterRail(emptyList(), emptyMap())
+    val grouped = indexSections(songs) { it.title }
+    val ordered = grouped.flatMap { it.second }
+    var start = 0
+    val positions = HashMap<String, Int>()
+    grouped.forEach { (section, entries) ->
+        positions[section.key] = start
+        start += entries.size
+    }
+    return ordered to PosterRail(grouped.map { it.first }, positions)
 }
 
 @Composable
