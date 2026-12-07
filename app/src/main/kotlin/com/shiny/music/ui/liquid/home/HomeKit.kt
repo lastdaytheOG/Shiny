@@ -400,6 +400,22 @@ private fun ArtistListCard(group: ArtistGroup, actions: LiquidActions) {
     val c1 by animateColorAsState(tones.getOrNull(0)?.let { lerp(it, Color.Black, 0.65f) } ?: fallback[0], tween(800), label = "box1")
     val c2 by animateColorAsState(tones.getOrNull(1)?.let { lerp(it, Color.Black, 0.75f) } ?: fallback[1], tween(800), label = "box2")
     val c3 by animateColorAsState(tones.getOrNull(2)?.let { lerp(it, Color.Black, 0.85f) } ?: fallback[2], tween(800), label = "box3")
+    val brushCache = remember {
+        object {
+            var k1 = Color.Unspecified
+            var k2 = Color.Unspecified
+            var k3 = Color.Unspecified
+            var brush: Brush? = null
+            fun get(a: Color, b: Color, c: Color): Brush {
+                val existing = brush
+                if (existing != null && a == k1 && b == k2 && c == k3) return existing
+                k1 = a
+                k2 = b
+                k3 = c
+                return Brush.verticalGradient(listOf(a, b, c)).also { brush = it }
+            }
+        }
+    }
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
@@ -407,7 +423,7 @@ private fun ArtistListCard(group: ArtistGroup, actions: LiquidActions) {
             .height(344.dp)
             .pressScale(interaction, 0.97f)
             .clip(RoundedCornerShape(20.dp))
-            .drawBehind { drawRect(Brush.verticalGradient(listOf(c1, c2, c3))) }
+            .drawBehind { drawRect(brushCache.get(c1, c2, c3)) }
             .clickable(interactionSource = interaction, indication = null) {
                 group.artistId?.let { id ->
                     SimilarPicks.put(id, group)
