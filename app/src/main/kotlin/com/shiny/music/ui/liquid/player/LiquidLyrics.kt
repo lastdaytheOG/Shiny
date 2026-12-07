@@ -87,6 +87,7 @@ import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -153,26 +154,33 @@ fun LiquidLyricsPane(
             }
 
             else -> {
-                val synced = remember(raw) { raw.startsWith("[") && Regex("\\[\\d+:\\d+").containsMatchIn(raw) }
-                val lines = remember(raw) {
-                    if (synced) {
-                        LyricsUtils.parseLyrics(raw).filter { it.text.isNotBlank() }.sortedBy { it.time }
+                val synced = remember(raw) { raw.startsWith("[") && SyncedTagRegex.containsMatchIn(raw) }
+                val immediate = remember(raw, synced) {
+                    if (raw.length <= 512) parseLyricsForPane(raw, synced) else null
+                }
+                val parsed by produceState(initialValue = immediate, raw, synced) {
+                    if (immediate != null) {
+                        value = immediate
                     } else {
-                        raw.lines().filter { it.isNotBlank() }.map { LyricsEntry(0L, it) }
+                        value = withContext(Dispatchers.Default) { parseLyricsForPane(raw, synced) }
                     }
                 }
-                LyricsList(
-                    lines = lines,
-                    synced = synced,
-                    positionProvider = positionProvider,
-                    songOffsetMs = songOffsetMs,
-                    onSeek = onSeek,
-                    contentPadding = contentPadding,
-                    nestedScrollConnection = nestedScrollConnection,
-                    horizontalPadding = horizontalPadding,
-                    fadeTop = fadeTop,
-                    fadeBottom = fadeBottom,
-                )
+                val resolved = parsed
+                if (resolved != null) {
+                    LyricsList(
+                        lines = resolved.first,
+                        timeline = resolved.second,
+                        synced = synced,
+                        positionProvider = positionProvider,
+                        songOffsetMs = songOffsetMs,
+                        onSeek = onSeek,
+                        contentPadding = contentPadding,
+                        nestedScrollConnection = nestedScrollConnection,
+                        horizontalPadding = horizontalPadding,
+                        fadeTop = fadeTop,
+                        fadeBottom = fadeBottom,
+                    )
+                }
             }
         }
     }
@@ -208,9 +216,20 @@ internal fun RequestLyricsIfMissing(metadata: MediaMetadata?, lyricsEntity: Lyri
     }
 }
 
+private val SyncedTagRegex = Regex("\\[\\d+:\\d+")
+
+private fun parseLyricsForPane(raw: String, synced: Boolean): Pair<List<LyricsEntry>, LyricTimeline?> =
+    if (synced) {
+        val entries = LyricsUtils.parseLyrics(raw).filter { it.text.isNotBlank() }.sortedBy { it.time }
+        entries to buildTimeline(entries)
+    } else {
+        raw.lines().filter { it.isNotBlank() }.map { LyricsEntry(0L, it) } to null
+    }
+
 @Composable
 private fun LyricsList(
     lines: List<LyricsEntry>,
+    timeline: LyricTimeline?,
     synced: Boolean,
     positionProvider: () -> Long,
     songOffsetMs: Long,
@@ -269,7 +288,7 @@ private fun LyricsList(
         com.shiny.music.ui.liquid.customize.LyricsStyle.Shiny,
     )
     val wordPref = wordSetting && lyricsStyle.words
-    val timeline = remember(lines) { buildTimeline(lines) }
+    val resolvedTimeline = timeline ?: remember(lines) { buildTimeline(lines) }
     // Resolved on every frame rather than once: crossfade swaps the service's player for a
     // new instance, and a clock holding the old one would read a player that has stopped.
     val playerProvider: () -> Player? = remember(playerConnection) {
@@ -282,7 +301,7 @@ private fun LyricsList(
         }
     }
     val motion = rememberLyricsMotion(
-        timeline = timeline,
+        timeline = resolvedTimeline,
         words = wordPref,
         playerProvider = playerProvider,
         positionProvider = positionProvider,
@@ -303,8 +322,8 @@ private fun LyricsList(
     // Where the line begins, undoing the per-song offset, so tapping a line lands exactly on
     // its first word rather than somewhere inside it (the line lead makes it current a beat
     // before that, never after).
-    val onSeekLine: (Int) -> Unit = remember(timeline, songOffsetMs, onSeek) {
-        { index -> onSeek((timeline.lines[index].start - songOffsetMs).coerceAtLeast(0L)) }
+    val onSeekLine: (Int) -> Unit = remember(resolvedTimeline, songOffsetMs, onSeek) {
+        { index -> onSeek((resolvedTimeline.lines[index].start - songOffsetMs).coerceAtLeast(0L)) }
     }
 
     val touchSlop = LocalViewConfiguration.current.touchSlop
@@ -341,9 +360,9 @@ private fun LyricsList(
                 .fillMaxSize()
                 .nestedScroll(nestedScrollConnection),
         ) {
-            items(timeline.size, key = { it }) { index ->
+            items(resolvedTimeline.size, key = { it }) { index ->
                 SyncedLyricLine(
-                    line = timeline.lines[index],
+                    line = resolvedTimeline.lines[index],
                     index = index,
                     motion = motion,
                     measurer = measurer,
@@ -612,18 +631,21 @@ private data class RomanizationSettings(
     val cyrillic: Boolean,
 ) {
     suspend fun romanize(text: String): String? = runCatching {
-        when {
-            japanese && LyricsUtils.isJapanese(text) && !LyricsUtils.isChinese(text) -> LyricsUtils.romanizeJapanese(text)
-            korean && LyricsUtils.isKorean(text) -> LyricsUtils.romanizeKorean(text)
-            chinese && LyricsUtils.isChinese(text) -> LyricsUtils.romanizeChinese(text)
-            hindi && LyricsUtils.isHindi(text) -> LyricsUtils.romanizeHindi(text)
-            punjabi && LyricsUtils.isPunjabi(text) -> LyricsUtils.romanizePunjabi(text)
-            cyrillic && (
-                LyricsUtils.isRussian(text) || LyricsUtils.isUkrainian(text) || LyricsUtils.isSerbian(text) ||
-                    LyricsUtils.isBulgarian(text) || LyricsUtils.isBelarusian(text) || LyricsUtils.isKyrgyz(text) ||
-                    LyricsUtils.isMacedonian(text)
-                ) -> LyricsUtils.romanizeCyrillic(text)
-            else -> null
+        if (text.all { it.code < 0x80 }) return null
+        withContext(Dispatchers.Default) {
+            when {
+                japanese && LyricsUtils.isJapanese(text) && !LyricsUtils.isChinese(text) -> LyricsUtils.romanizeJapanese(text)
+                korean && LyricsUtils.isKorean(text) -> LyricsUtils.romanizeKorean(text)
+                chinese && LyricsUtils.isChinese(text) -> LyricsUtils.romanizeChinese(text)
+                hindi && LyricsUtils.isHindi(text) -> LyricsUtils.romanizeHindi(text)
+                punjabi && LyricsUtils.isPunjabi(text) -> LyricsUtils.romanizePunjabi(text)
+                cyrillic && (
+                    LyricsUtils.isRussian(text) || LyricsUtils.isUkrainian(text) || LyricsUtils.isSerbian(text) ||
+                        LyricsUtils.isBulgarian(text) || LyricsUtils.isBelarusian(text) || LyricsUtils.isKyrgyz(text) ||
+                        LyricsUtils.isMacedonian(text)
+                    ) -> LyricsUtils.romanizeCyrillic(text)
+                else -> null
+            }
         }
     }.getOrNull()
 }
