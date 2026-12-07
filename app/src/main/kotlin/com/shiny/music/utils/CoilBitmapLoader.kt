@@ -46,7 +46,13 @@ class CoilBitmapLoader(
         scope.future(Dispatchers.IO) {
             try {
                 val bitmap = BitmapFactory.decodeByteArray(data, 0, data.size)
-                bitmap?.copyIfNeeded() ?: createFallbackBitmap()
+                if (bitmap == null || bitmap.isRecycled) {
+                    createFallbackBitmap()
+                } else if (bitmap.config == Bitmap.Config.ARGB_8888 && !bitmap.isMutable) {
+                    bitmap
+                } else {
+                    bitmap.copyIfNeeded()
+                }
             } catch (e: Exception) {
                 Timber.tag("CoilBitmapLoader").w(e, "Failed to decode bitmap data")
                 createFallbackBitmap()
