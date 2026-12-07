@@ -190,58 +190,100 @@ private class SoftCanvas {
     private var lastAspect = Float.NaN
     private var lastTones: SoftTones? = null
 
+    private val cx = FloatArray(4)
+    private val cy = FloatArray(4)
+    private val spread = floatArrayOf(3.0f, 3.2f, 3.2f, 2.6f)
+    private val r = FloatArray(4)
+    private val g = FloatArray(4)
+    private val b = FloatArray(4)
+    private val xCoords = FloatArray(FieldW) { (it + 0.5f) / FieldW }
+    private val vCoords = FloatArray(FieldH) { (it + 0.5f) / FieldH }
+    private val shadeTable = FloatArray(FieldH) {
+        val v = (it + 0.5f) / FieldH
+        1f - 0.16f * smooth((v - 0.6f) / 0.4f)
+    }
+    private val wx = Array(4) { FloatArray(FieldW) }
+    private val wy = Array(4) { FloatArray(FieldH) }
+
     fun paint(tones: SoftTones, t: Float, aspect: Float) {
         if (t == lastT && aspect == lastAspect && tones === lastTones) return
         lastT = t
         lastAspect = aspect
-        lastTones = tones
+        if (tones !== lastTones) {
+            lastTones = tones
+            val top = tones.top
+            val left = tones.left
+            val right = tones.right
+            val deep = tones.deep
+            r[0] = ((top shr 16) and 0xFF).toFloat()
+            g[0] = ((top shr 8) and 0xFF).toFloat()
+            b[0] = (top and 0xFF).toFloat()
+            r[1] = ((left shr 16) and 0xFF).toFloat()
+            g[1] = ((left shr 8) and 0xFF).toFloat()
+            b[1] = (left and 0xFF).toFloat()
+            r[2] = ((right shr 16) and 0xFF).toFloat()
+            g[2] = ((right shr 8) and 0xFF).toFloat()
+            b[2] = (right and 0xFF).toFloat()
+            r[3] = ((deep shr 16) and 0xFF).toFloat()
+            g[3] = ((deep shr 8) and 0xFF).toFloat()
+            b[3] = (deep and 0xFF).toFloat()
+        }
         val a = t * 2f * Math.PI.toFloat()
         // pool centres in width units, y stretched by the screen's shape so the pools stay round
-        val cx = floatArrayOf(
-            0.50f + 0.20f * sin(a + 0.6f),
-            0.20f + 0.14f * sin(2f * a + 1.1f),
-            0.80f + 0.13f * cos(a + 1.3f),
-            0.48f + 0.22f * cos(3f * a + 2.1f),
-        )
-        val cy = floatArrayOf(
-            (0.16f + 0.05f * cos(2f * a)) * aspect,
-            (0.60f + 0.07f * cos(a + 0.3f)) * aspect,
-            (0.64f + 0.08f * sin(2f * a + 0.7f)) * aspect,
-            (0.98f + 0.05f * sin(a + 1.9f)) * aspect,
-        )
-        val spread = floatArrayOf(3.0f, 3.2f, 3.2f, 2.6f)
-        val colours = intArrayOf(tones.top, tones.left, tones.right, tones.deep)
-        val r = FloatArray(4) { ((colours[it] shr 16) and 0xFF).toFloat() }
-        val g = FloatArray(4) { ((colours[it] shr 8) and 0xFF).toFloat() }
-        val b = FloatArray(4) { (colours[it] and 0xFF).toFloat() }
-        for (j in 0 until FieldH) {
-            val v = (j + 0.5f) / FieldH
-            val y = v * aspect
-            // a touch darker toward the foot, under the controls
-            val shade = 1f - 0.16f * smooth((v - 0.6f) / 0.4f)
+        cx[0] = 0.50f + 0.20f * sin(a + 0.6f)
+        cx[1] = 0.20f + 0.14f * sin(2f * a + 1.1f)
+        cx[2] = 0.80f + 0.13f * cos(a + 1.3f)
+        cx[3] = 0.48f + 0.22f * cos(3f * a + 2.1f)
+        cy[0] = (0.16f + 0.05f * cos(2f * a)) * aspect
+        cy[1] = (0.60f + 0.07f * cos(a + 0.3f)) * aspect
+        cy[2] = (0.64f + 0.08f * sin(2f * a + 0.7f)) * aspect
+        cy[3] = (0.98f + 0.05f * sin(a + 1.9f)) * aspect
+
+        for (k in 0 until 4) {
+            val s = spread[k]
+            val ckx = cx[k]
+            val wkX = wx[k]
             for (i in 0 until FieldW) {
-                val x = (i + 0.5f) / FieldW
-                var sr = 0f
-                var sg = 0f
-                var sb = 0f
-                // the deep tone always has a little say, so far corners never go black
-                var sum = 0.002f
-                sr += r[3] * 0.002f
-                sg += g[3] * 0.002f
-                sb += b[3] * 0.002f
-                for (k in 0 until 4) {
-                    val dx = x - cx[k]
-                    val dy = y - cy[k]
-                    val wgt = exp(-(dx * dx + dy * dy) * spread[k])
-                    sr += r[k] * wgt
-                    sg += g[k] * wgt
-                    sb += b[k] * wgt
-                    sum += wgt
-                }
-                val cr = (sr / sum * shade).toInt().coerceIn(0, 255)
-                val cg = (sg / sum * shade).toInt().coerceIn(0, 255)
-                val cb = (sb / sum * shade).toInt().coerceIn(0, 255)
-                pixels[j * FieldW + i] = (0xFF shl 24) or (cr shl 16) or (cg shl 8) or cb
+                val dx = xCoords[i] - ckx
+                wkX[i] = exp(-dx * dx * s)
+            }
+            val cky = cy[k]
+            val wkY = wy[k]
+            for (j in 0 until FieldH) {
+                val dy = vCoords[j] * aspect - cky
+                wkY[j] = exp(-dy * dy * s)
+            }
+        }
+        val r0 = r[0]; val g0 = g[0]; val b0 = b[0]
+        val r1 = r[1]; val g1 = g[1]; val b1 = b[1]
+        val r2 = r[2]; val g2 = g[2]; val b2 = b[2]
+        val r3 = r[3]; val g3 = g[3]; val b3 = b[3]
+        val baseR = r3 * 0.002f
+        val baseG = g3 * 0.002f
+        val baseB = b3 * 0.002f
+        val wx0 = wx[0]; val wx1 = wx[1]; val wx2 = wx[2]; val wx3 = wx[3]
+        val wy0Arr = wy[0]; val wy1Arr = wy[1]; val wy2Arr = wy[2]; val wy3Arr = wy[3]
+        for (j in 0 until FieldH) {
+            val shade = shadeTable[j]
+            val wy0 = wy0Arr[j]
+            val wy1 = wy1Arr[j]
+            val wy2 = wy2Arr[j]
+            val wy3 = wy3Arr[j]
+            val rowOffset = j * FieldW
+            for (i in 0 until FieldW) {
+                val w0 = wx0[i] * wy0
+                val w1 = wx1[i] * wy1
+                val w2 = wx2[i] * wy2
+                val w3 = wx3[i] * wy3
+                val sum = 0.002f + w0 + w1 + w2 + w3
+                val sr = baseR + r0 * w0 + r1 * w1 + r2 * w2 + r3 * w3
+                val sg = baseG + g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3
+                val sb = baseB + b0 * w0 + b1 * w1 + b2 * w2 + b3 * w3
+                val invSumShade = shade / sum
+                val cr = (sr * invSumShade).toInt().coerceIn(0, 255)
+                val cg = (sg * invSumShade).toInt().coerceIn(0, 255)
+                val cb = (sb * invSumShade).toInt().coerceIn(0, 255)
+                pixels[rowOffset + i] = (0xFF shl 24) or (cr shl 16) or (cg shl 8) or cb
             }
         }
         bitmap.setPixels(pixels, 0, FieldW, 0, 0, FieldW, FieldH)
