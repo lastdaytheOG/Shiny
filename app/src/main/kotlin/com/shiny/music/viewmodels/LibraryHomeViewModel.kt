@@ -194,8 +194,17 @@ class LibraryHomeViewModel @Inject constructor(
 
     // the player cache has no change events, so this looks again every few seconds, but only while the cached tab is open
     val cachedSongs: StateFlow<List<Song>?> = flow {
+        var lastSignature: Any? = null
         while (currentCoroutineContext().isActive) {
-            emit(loadCached())
+            val hideExplicit = context.dataStore.get(HideExplicitKey, false)
+            val hideVideos = context.dataStore.get(HideVideoSongsKey, false)
+            val downloaded = downloadCache.keys.toSet() + downloadFolderStore.entries.value.keys
+            val ids = playerCache.keys.toSet().subtract(downloaded)
+            val sig = Triple(ids, hideExplicit, hideVideos)
+            if (sig != lastSignature) {
+                lastSignature = sig
+                emit(loadCached(ids, hideExplicit, hideVideos))
+            }
             delay(5_000)
         }
     }.distinctUntilChanged()
@@ -230,11 +239,7 @@ class LibraryHomeViewModel @Inject constructor(
     }
 
     // same rules as the cache page: a song counts once its whole stream is on disk, downloads don't
-    private suspend fun loadCached(): List<Song> {
-        val hideExplicit = context.dataStore.get(HideExplicitKey, false)
-        val hideVideos = context.dataStore.get(HideVideoSongsKey, false)
-        val downloaded = downloadCache.keys.toSet() + downloadFolderStore.entries.value.keys
-        val ids = playerCache.keys.toSet().subtract(downloaded)
+    private suspend fun loadCached(ids: Set<String>, hideExplicit: Boolean, hideVideos: Boolean): List<Song> {
         if (ids.isEmpty()) return emptyList()
         val complete = database.getSongsByIds(ids.toList()).filter {
             val length = it.format?.contentLength
