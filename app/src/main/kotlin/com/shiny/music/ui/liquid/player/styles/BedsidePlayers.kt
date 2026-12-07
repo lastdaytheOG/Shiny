@@ -61,30 +61,51 @@ private val TileFill = Color(0xFF141416)
 
 private data class BedsideTime(val time: String, val date: String, val night: Boolean)
 
+private class BedsideFormatters(val locale: Locale) {
+    val time24 = DateTimeFormatter.ofPattern("HH:mm", locale)
+    val time24Sec = DateTimeFormatter.ofPattern("HH:mm:ss", locale)
+    val time12 = DateTimeFormatter.ofPattern("h:mm", locale)
+    val time12Sec = DateTimeFormatter.ofPattern("h:mm:ss", locale)
+    val date = DateTimeFormatter.ofPattern("EEEE d MMMM", locale)
+}
+
+@Volatile
+private var cachedBedsideFormatters: BedsideFormatters? = null
+
+private fun bedsideFormatters(): BedsideFormatters {
+    val locale = Locale.getDefault()
+    val current = cachedBedsideFormatters
+    if (current != null && current.locale == locale) return current
+    return BedsideFormatters(locale).also { cachedBedsideFormatters = it }
+}
+
 @Composable
-private fun rememberBedsideTime(): BedsideTime {
+private fun rememberBedsideTime(tick: Boolean): BedsideTime {
     val h24 by rememberPreference(PlayerStylePrefs.Bedside24h, false)
     val seconds by rememberPreference(PlayerStylePrefs.BedsideSeconds, false)
     fun read(): BedsideTime {
         val now = LocalDateTime.now()
-        val pattern = when {
-            h24 && seconds -> "HH:mm:ss"
-            h24 -> "HH:mm"
-            seconds -> "h:mm:ss"
-            else -> "h:mm"
+        val fmt = bedsideFormatters()
+        val timeFmt = when {
+            h24 && seconds -> fmt.time24Sec
+            h24 -> fmt.time24
+            seconds -> fmt.time12Sec
+            else -> fmt.time12
         }
         return BedsideTime(
-            time = now.format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault())),
-            date = now.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())),
+            time = now.format(timeFmt),
+            date = now.format(fmt.date),
             night = now.hour >= 22 || now.hour < 6,
         )
     }
     var time by remember(h24, seconds) { mutableStateOf(read()) }
-    LaunchedEffect(h24, seconds) {
+    LaunchedEffect(h24, seconds, tick) {
+        time = read()
+        if (!tick) return@LaunchedEffect
+        val stepMs = if (seconds) 1_000L else 60_000L
         while (true) {
+            delay(stepMs - System.currentTimeMillis() % stepMs)
             time = read()
-
-            delay(1_000L - System.currentTimeMillis() % 1_000L)
         }
     }
     return time
@@ -111,7 +132,7 @@ private fun KeepAwake(expanded: Boolean) {
 @Composable
 internal fun BedsidePlayer(song: StyleSong, expanded: Boolean) {
     KeepAwake(expanded)
-    val time = rememberBedsideTime()
+    val time = rememberBedsideTime(tick = expanded)
     val ink = bedsideInk(time)
     val pager = rememberPagerState { 2 }
 
@@ -189,7 +210,7 @@ internal fun BedsideTilesPlayer(song: StyleSong, expanded: Boolean) {
             MusicTile(song, ink = DayInk, modifier = first.clip(RoundedCornerShape(28.dp)).background(TileFill))
             Box(second.clip(RoundedCornerShape(28.dp)).background(TileFill)) {
                 if (clockTile) {
-                    ClockTile(Modifier.fillMaxSize())
+                    ClockTile(tick = expanded, modifier = Modifier.fillMaxSize())
                 } else {
                     StageWords(song, Modifier.fillMaxSize().padding(22.dp), size = 30f)
                 }
@@ -210,8 +231,8 @@ internal fun BedsideTilesPlayer(song: StyleSong, expanded: Boolean) {
 }
 
 @Composable
-private fun ClockTile(modifier: Modifier) {
-    val time = rememberBedsideTime()
+private fun ClockTile(tick: Boolean, modifier: Modifier) {
+    val time = rememberBedsideTime(tick = tick)
     val ink = bedsideInk(time)
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val size = (maxWidth.value * if (time.time.length > 5) 0.19f else 0.26f).coerceAtMost(maxHeight.value * 0.5f)
