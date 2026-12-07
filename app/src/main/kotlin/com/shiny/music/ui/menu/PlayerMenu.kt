@@ -188,6 +188,41 @@ fun PlayerMenu(
     )
 
 
+    var showChooseVersionSheet by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    ChooseVersionSheet(
+        isVisible = showChooseVersionSheet,
+        currentId = mediaMetadata.id,
+        title = mediaMetadata.title,
+        artist = mediaMetadata.artists.joinToString(", ") { it.name },
+        albumId = mediaMetadata.album?.id,
+        albumName = mediaMetadata.album?.title,
+        thumbnailUrl = mediaMetadata.thumbnailUrl,
+        durationSec = mediaMetadata.duration,
+        explicit = mediaMetadata.explicit,
+        inLibrary = librarySong?.song?.inLibrary != null,
+        onSelect = { picked ->
+            showChooseVersionSheet = false
+            val oldId = mediaMetadata.id
+            val isLocal = librarySong?.song?.isLocal == true || oldId.startsWith("content://")
+            coroutineScope.launch {
+                applyChosenSongVersion(
+                    context = context,
+                    database = database,
+                    playerConnection = playerConnection,
+                    oldSongId = oldId,
+                    isLocal = isLocal,
+                    picked = picked,
+                    forcePlay = true,
+                )
+                onDismiss()
+            }
+        },
+        onDismiss = { showChooseVersionSheet = false },
+    )
+
     var showSelectArtistDialog by rememberSaveable {
         mutableStateOf(false)
     }
@@ -407,6 +442,19 @@ fun PlayerMenu(
                                 playerConnection.toggleLibrary()
                                 onDismiss()
                             }
+                        )
+                    )
+                    add(
+                        Material3MenuItemData(
+                            title = { Text(text = stringResource(R.string.choose_different_version)) },
+                            icon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.tune),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            },
+                            onClick = { showChooseVersionSheet = true },
                         )
                     )
                 }
