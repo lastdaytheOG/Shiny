@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +41,9 @@ import java.time.format.DateTimeFormatter
 private val Ink = Color.White.copy(alpha = 0.94f)
 private val MutedInk = Color.White.copy(alpha = 0.64f)
 private val TileGround = Color(0xFF111113)
+private val PreviewTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val SoftPreviewScrim = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)))
+private val PosterPreviewScrim = Brush.verticalGradient(0.25f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.96f))
 
 @Composable
 internal fun PlayerStyleTiles(selected: PlayerStyle, modifier: Modifier = Modifier) {
@@ -59,7 +63,7 @@ internal fun PlayerStyleTiles(selected: PlayerStyle, modifier: Modifier = Modifi
 internal fun PlayerStylePreview(style: PlayerStyle) {
     val title = LocalPreviewTitle.current
     val artist = LocalPreviewArtist.current
-    val time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+    val time = remember { LocalTime.now().format(PreviewTimeFormatter) }
     when (style) {
         PlayerStyle.Shiny -> Column(
             Modifier.fillMaxSize().background(TileGround).padding(horizontal = 7.dp, vertical = 8.dp),
@@ -73,7 +77,7 @@ internal fun PlayerStylePreview(style: PlayerStyle) {
         }
         PlayerStyle.Soft -> Box(Modifier.fillMaxSize().background(TileGround)) {
             PreviewArtwork(Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)))))
+            Box(Modifier.fillMaxSize().background(SoftPreviewScrim))
             Column(Modifier.align(Alignment.BottomStart).padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 PreviewTrack(title, artist, Modifier.fillMaxWidth(), align = TextAlign.Start)
                 PreviewProgress(Modifier.fillMaxWidth().padding(top = 4.dp), tint = Color.White)
@@ -97,7 +101,7 @@ internal fun PlayerStylePreview(style: PlayerStyle) {
         }
         PlayerStyle.Poster, PlayerStyle.PosterRing -> Box(Modifier.fillMaxSize().background(TileGround)) {
             PreviewArtwork(Modifier.fillMaxWidth(0.86f).aspectRatio(1f).align(Alignment.TopCenter).offset(y = (-14).dp), CircleShape)
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.25f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.96f))))
+            Box(Modifier.fillMaxSize().background(PosterPreviewScrim))
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 PreviewTrack(title, artist, Modifier.fillMaxWidth(), align = TextAlign.Start)
                 if (style == PlayerStyle.PosterRing) PreviewProgress(Modifier.fillMaxWidth().padding(top = 4.dp))
