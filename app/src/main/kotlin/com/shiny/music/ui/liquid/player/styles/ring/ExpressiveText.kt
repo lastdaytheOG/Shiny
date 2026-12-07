@@ -26,8 +26,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -280,6 +283,53 @@ private class WordCell(
     val lift = FloatArray(letters.size)
     val zoom = FloatArray(letters.size)
     val glow = FloatArray(letters.size)
+    private var plainBrushes: Array<WordRevealBrush?>? = null
+    private var glowBrushes: Array<WordRevealBrush?>? = null
+
+    fun brushFor(index: Int, isGlow: Boolean): WordRevealBrush {
+        val array = if (isGlow) {
+            glowBrushes ?: arrayOfNulls<WordRevealBrush>(letters.size).also { glowBrushes = it }
+        } else {
+            plainBrushes ?: arrayOfNulls<WordRevealBrush>(letters.size).also { plainBrushes = it }
+        }
+        return array[index] ?: WordRevealBrush(rtl).also { array[index] = it }
+    }
+}
+
+private class WordRevealBrush(
+    private val rtl: Boolean,
+) : ShaderBrush() {
+    private val matrix = android.graphics.Matrix()
+    private var shader: Shader? = null
+    private var cachedColor: Color = Color.Unspecified
+    private var cachedDim: Color = Color.Unspecified
+    private var cachedSoft: Float = Float.NaN
+
+    fun configure(color: Color, dim: Color, soft: Float, litX: Float, frontX: Float): WordRevealBrush {
+        val safeSoft = soft.coerceAtLeast(1e-3f)
+        if (color != cachedColor || dim != cachedDim || safeSoft != cachedSoft) {
+            cachedColor = color
+            cachedDim = dim
+            cachedSoft = safeSoft
+            shader = null
+        }
+        matrix.setTranslate(if (rtl) frontX else litX, 0f)
+        shader?.setLocalMatrix(matrix)
+        return this
+    }
+
+    override fun createShader(size: Size): Shader {
+        val fromX = if (rtl) cachedSoft else 0f
+        val toX = if (rtl) 0f else cachedSoft
+        return LinearGradientShader(
+            Offset(fromX, 0f),
+            Offset(toX, 0f),
+            listOf(cachedColor, cachedDim),
+        ).also {
+            it.setLocalMatrix(matrix)
+            shader = it
+        }
+    }
 }
 
 private enum class WordStage { Waiting, Live, Done }
@@ -695,11 +745,15 @@ fun ExpressiveLyrics(
         }
     }
     BoxWithConstraints(modifier = modifier) {
+        val density = LocalDensity.current
         val widthPx = constraints.maxWidth.toFloat()
         val heightPx = if (constraints.hasBoundedHeight) constraints.maxHeight.toFloat() else widthPx
         val basePx = with(density) { baseSize.toPx() }
         val stackGapPx = basePx * 0.28f
         val cache = remember(lines, widthPx, heightPx, basePx, color) { LineCache() }
+        val lineMeasurer = remember(fontFamilyResolver, density, layoutDirection) {
+            TextMeasurer(fontFamilyResolver, density, layoutDirection, 128)
+        }
 
         suspend fun measure(key: LineKey): LineCells = withContext(Dispatchers.Default) {
             val index = key.index
@@ -707,7 +761,7 @@ fun ExpressiveLyrics(
             val shared = overlaps[index] || (index > 0 && overlaps[index - 1])
             val budget = if (shared) (heightPx * 0.94f - stackGapPx) / 2f else heightPx * 0.94f
             measureLine(
-                TextMeasurer(fontFamilyResolver, density, layoutDirection, 128), lines[index], lines.getOrNull(index + 1)?.time,
+                lineMeasurer, lines[index], lines.getOrNull(index + 1)?.time,
                 widthPx, budget, basePx, density, color, sideOf(lines[index], duet, rtl), key.reading, key.translation,
             )
         }
@@ -962,11 +1016,12 @@ private fun DrawScope.drawWord(cell: WordCell, scale: Float, head: Float, t: Lon
     }
 
     if (glowEnabled && glowing && glowLayer != null) {
-        glowLayer.renderEffect = BlurEffectCache.element(cell.sizePx * GlowSoftness * scale, Shader.TileMode.DECAL)
-        glowLayer.record { drawLetters(cell, scale, litFrom, front, color, dim, LetterPass.Glow) }
+        val fx = BlurEffectCache.element(cell.sizePx * GlowSoftness * scale, Shader.TileMode.DECAL)
+        if (glowLayer.renderEffect !== fx) glowLayer.renderEffect = fx
+        glowLayer.record { drawLetters(cell, scale, litFrom, front, soft, color, dim, LetterPass.Glow) }
         drawLayer(glowLayer)
     }
-    drawLetters(cell, scale, litFrom, front, color, dim, if (!glowEnabled) LetterPass.Plain else if (glowLayer == null) LetterPass.Shadowed else LetterPass.Plain)
+    drawLetters(cell, scale, litFrom, front, soft, color, dim, if (!glowEnabled) LetterPass.Plain else if (glowLayer == null) LetterPass.Shadowed else LetterPass.Plain)
 }
 
 private enum class LetterPass {
@@ -977,7 +1032,7 @@ private enum class LetterPass {
     Glow,
 }
 
-private fun DrawScope.drawLetters(cell: WordCell, scale: Float, litFrom: Float, front: Float, color: Color, dim: Color, pass: LetterPass) {
+private fun DrawScope.drawLetters(cell: WordCell, scale: Float, litFrom: Float, front: Float, soft: Float, color: Color, dim: Color, pass: LetterPass) {
     withTransform({
         translate(cell.bleed, cell.bleed)
         scale(scale, scale, pivot = Offset.Zero)
@@ -1011,7 +1066,7 @@ private fun DrawScope.drawLetters(cell: WordCell, scale: Float, litFrom: Float, 
 
                         drawText(
                             layout,
-                            brush = Brush.horizontalGradient(0f to color, 1f to dim, startX = litX, endX = frontX),
+                            brush = cell.brushFor(i, isGlow = (pass == LetterPass.Glow)).configure(color, dim, soft, litX, frontX),
                             alpha = if (pass == LetterPass.Glow) GlowAlpha * glow else Float.NaN,
                             shadow = shadow,
                         )
