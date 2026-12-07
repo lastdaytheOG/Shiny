@@ -113,9 +113,10 @@ fun SongMenu(
     val context = LocalContext.current
     val database = LocalDatabase.current
     val playerConnection = LocalPlayerConnection.current ?: return
-    val songState = database.song(originalSong.id).collectAsState(initial = originalSong)
+    var activeSongId by rememberSaveable(originalSong.id) { mutableStateOf(originalSong.id) }
+    val songState = database.song(activeSongId).collectAsState(initial = originalSong)
     val song = songState.value ?: originalSong
-    val download by LocalDownloadUtil.current.getDownload(originalSong.id)
+    val download by LocalDownloadUtil.current.getDownload(activeSongId)
         .collectAsState(initial = null)
     val coroutineScope = rememberCoroutineScope()
     val syncUtils = LocalSyncUtils.current
@@ -151,11 +152,11 @@ fun SongMenu(
         restore = { text -> TextFieldValue(text, TextRange(text.length)) }
     )
 
-    var titleField by rememberSaveable(stateSaver = TextFieldValueSaver) {
+    var titleField by rememberSaveable(song.id, song.song.title, stateSaver = TextFieldValueSaver) {
         mutableStateOf(TextFieldValue(song.song.title))
     }
 
-    var artistField by rememberSaveable(stateSaver = TextFieldValueSaver) {
+    var artistField by rememberSaveable(song.id, song.artists.firstOrNull()?.name, stateSaver = TextFieldValueSaver) {
         mutableStateOf(TextFieldValue(song.artists.firstOrNull()?.name.orEmpty()))
     }
 
@@ -249,6 +250,45 @@ fun SongMenu(
             }
         }
     }
+
+    var showChooseVersionSheet by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    ChooseVersionSheet(
+        isVisible = showChooseVersionSheet,
+        currentId = song.id,
+        title = song.song.title,
+        artist = song.artists.joinToString(", ") { it.name },
+        albumId = song.song.albumId,
+        albumName = song.album?.title ?: song.song.albumName,
+        thumbnailUrl = song.song.thumbnailUrl,
+        durationSec = song.song.duration,
+        explicit = song.song.explicit,
+        inLibrary = song.song.inLibrary != null,
+        onSelect = { picked ->
+            showChooseVersionSheet = false
+            val oldId = song.id
+            val isLocal = song.song.isLocal
+            coroutineScope.launch {
+                applyChosenSongVersion(
+                    context = context,
+                    database = database,
+                    playerConnection = playerConnection,
+                    oldSongId = oldId,
+                    isLocal = isLocal,
+                    picked = picked,
+                    forcePlay = false,
+                )
+                if (!isLocal) {
+                    activeSongId = picked.id
+                } else {
+                    onDismiss()
+                }
+            }
+        },
+        onDismiss = { showChooseVersionSheet = false },
+    )
 
     var showSelectArtistDialog by rememberSaveable {
         mutableStateOf(false)
@@ -561,6 +601,18 @@ fun SongMenu(
                             }
                         )
                     )
+                    add(
+                        Material3MenuItemData(
+                            title = { Text(text = stringResource(R.string.choose_different_version)) },
+                            icon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.tune),
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = { showChooseVersionSheet = true },
+                        )
+                    )
                     if (event != null) {
                         add(
                             Material3MenuItemData(
@@ -592,23 +644,24 @@ fun SongMenu(
                                 },
                                 onClick = {
                                     database.transaction {
+                                        val currentMap = playlistSongMapEntry(playlistSong.map.playlistId, song.id) ?: playlistSong.map
                                         coroutineScope.launch {
                                             playlistBrowseId?.let { playlistId ->
-                                                if (playlistSong.map.setVideoId != null) {
+                                                if (currentMap.setVideoId != null) {
                                                     YouTube.removeFromPlaylist(
                                                         playlistId,
-                                                        playlistSong.map.songId,
-                                                        playlistSong.map.setVideoId!!
+                                                        currentMap.songId,
+                                                        currentMap.setVideoId!!
                                                     )
                                                 }
                                             }
                                         }
                                         move(
-                                            playlistSong.map.playlistId,
-                                            playlistSong.map.position,
+                                            currentMap.playlistId,
+                                            currentMap.position,
                                             Int.MAX_VALUE
                                         )
-                                        delete(playlistSong.map.copy(position = Int.MAX_VALUE))
+                                        delete(currentMap.copy(position = Int.MAX_VALUE))
                                     }
                                     onDismiss()
                                 }
