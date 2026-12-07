@@ -510,6 +510,18 @@ class MusicService :
     @Volatile private var cachedHistoryDuration: Float = 30f
     @Volatile private var cachedPauseListenHistory: Boolean = false
     @Volatile private var cachedStopOnTaskClear: Boolean = false
+    @Volatile private var cachedRememberShuffleAndRepeat: Boolean = true
+    @Volatile private var cachedResumeOnBluetoothConnect: Boolean = false
+    @Volatile private var cachedSimilarContent: Boolean = true
+    @Volatile private var cachedPreventDuplicateTracks: Boolean = false
+    @Volatile private var cachedAutoDownloadOnLike: Boolean = false
+    @Volatile private var cachedAutoSkipNextOnError: Boolean = true
+    @Volatile private var cachedPauseOnMute: Boolean = false
+    @Volatile private var cachedDiscordEnabled: Boolean = true
+    @Volatile private var cachedDiscordConnected: Boolean = false
+    @Volatile private var cachedDiscordShowWhenPaused: Boolean = false
+    private var cachedInitialPlayerVolume: Float = 1f
+    private var currentWakeMode: Int = C.WAKE_MODE_LOCAL
 
     /** Hides videos when either the explicit preference or Data Saver asks for it. */
     private val cachedHideVideoSongsEffective: Boolean
@@ -581,7 +593,7 @@ class MusicService :
             val hasBluetooth = addedDevices?.any { CallAudioPolicy.isMusicHeadphones(it.type) } == true
 
             if (hasBluetooth && !isPhoneCallActive()) {
-                if (dataStore.get(ResumeOnBluetoothConnectKey, false)) {
+                if (cachedResumeOnBluetoothConnect) {
                     if (player.playbackState == Player.STATE_READY && !player.isPlaying) {
                         player.play()
                     }
@@ -646,6 +658,20 @@ class MusicService :
         cachedPreloadLyrics = read(PreloadLyricsEnabledKey, true)
         cachedPreloadLimit = read(PreloadNextSongLimitKey, 1)
         cachedPreloadEnabled = if (cachedDataSaver) false else read(PreloadNextSongEnabledKey, true)
+        cachedRememberShuffleAndRepeat = read(RememberShuffleAndRepeatKey, true)
+        cachedResumeOnBluetoothConnect = read(ResumeOnBluetoothConnectKey, false)
+        cachedSimilarContent = read(SimilarContent, true)
+        cachedPreventDuplicateTracks = read(PreventDuplicateTracksInQueueKey, false)
+        cachedAutoDownloadOnLike = read(AutoDownloadOnLikeKey, false)
+        cachedAutoSkipNextOnError = read(AutoSkipNextOnErrorKey, true)
+        cachedPauseOnMute = read(PauseOnMute, false)
+        cachedDiscordEnabled = read(EnableDiscordRPCKey, true)
+        cachedDiscordConnected = !read(DiscordTokenKey, "").isNullOrBlank()
+        cachedDiscordShowWhenPaused = read(DiscordShowWhenPausedKey, false)
+        cachedInitialPlayerVolume = read(PlayerVolumeKey, 1f)
+        val rawQuality = runCatching { prefs[AudioQualityKey] }.getOrNull().toEnum(com.shiny.music.constants.AudioQuality.OPUS)
+        audioQuality = if (cachedDataSaver) com.shiny.music.constants.AudioQuality.OPUS else rawQuality
+        ipVersion = runCatching { prefs[IpVersionKey] }.getOrNull().toEnum(IpVersion.AUTO)
     }
 
     /** Keeps [seedCachedPreferences]'s fields current for the life of the service. */
@@ -663,13 +689,29 @@ class MusicService :
             cachedDisableLoadMoreWhenRepeatAll = read(DisableLoadMoreWhenRepeatAllKey, false)
             cachedHideExplicit = read(HideExplicitKey, false)
             cachedHideVideoSongs = read(HideVideoSongsKey, false)
-            cachedDataSaver = read(com.shiny.music.constants.DataSaverEnabledKey, false)
+            val dataSaver = read(com.shiny.music.constants.DataSaverEnabledKey, false)
+            cachedDataSaver = dataSaver
             cachedShufflePlaylistFirst = read(ShufflePlaylistFirstKey, false)
             cachedPersistShuffleAcrossQueues = read(PersistentShuffleAcrossQueuesKey, false)
             cachedHistoryDuration = read(HistoryDuration, 30f)
             cachedPauseListenHistory = read(PauseListenHistoryKey, false)
             listenRecorders.values.forEach { it.setAllowed(!cachedPauseListenHistory) }
             cachedStopOnTaskClear = read(StopMusicOnTaskClearKey, false)
+            cachedRepeatMode = read(RepeatModeKey, REPEAT_MODE_OFF)
+            cachedShuffleEnabled = read(ShuffleModeKey, false)
+            cachedPreloadEnabled = if (dataSaver) false else read(PreloadNextSongEnabledKey, true)
+            cachedPreloadLimit = read(PreloadNextSongLimitKey, 1)
+            cachedPreloadLyrics = read(PreloadLyricsEnabledKey, true)
+            cachedRememberShuffleAndRepeat = read(RememberShuffleAndRepeatKey, true)
+            cachedResumeOnBluetoothConnect = read(ResumeOnBluetoothConnectKey, false)
+            cachedSimilarContent = read(SimilarContent, true)
+            cachedPreventDuplicateTracks = read(PreventDuplicateTracksInQueueKey, false)
+            cachedAutoDownloadOnLike = read(AutoDownloadOnLikeKey, false)
+            cachedAutoSkipNextOnError = read(AutoSkipNextOnErrorKey, true)
+            cachedPauseOnMute = read(PauseOnMute, false)
+            cachedDiscordEnabled = read(EnableDiscordRPCKey, true)
+            cachedDiscordConnected = !read(DiscordTokenKey, "").isNullOrBlank()
+            cachedDiscordShowWhenPaused = read(DiscordShowWhenPausedKey, false)
         }
     }
 
@@ -794,11 +836,10 @@ class MusicService :
                     ),
                 ).setBitmapLoader(CoilBitmapLoader(this, scope))
                 .build()
-        player.repeatMode = dataStore.get(RepeatModeKey, REPEAT_MODE_OFF)
+        player.repeatMode = cachedRepeatMode
 
-        
-        if (dataStore.get(RememberShuffleAndRepeatKey, true)) {
-            player.shuffleModeEnabled = dataStore.get(ShuffleModeKey, false)
+        if (cachedRememberShuffleAndRepeat) {
+            player.shuffleModeEnabled = cachedShuffleEnabled
         }
 
         
@@ -815,8 +856,6 @@ class MusicService :
 
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, null)
 
-        audioQuality = dataStore.get(AudioQualityKey).toEnum(com.shiny.music.constants.AudioQuality.OPUS)
-        ipVersion = dataStore.get(IpVersionKey).toEnum(IpVersion.AUTO)
         com.shiny.music.utils.StreamHttp.ipVersion = ipVersion
         urlStore = StreamUrlStore(this)
         scope.launch(Dispatchers.IO) {
@@ -826,7 +865,7 @@ class MusicService :
             Timber.tag(TAG).d("Restored ${restored.size} stream URLs from disk")
         }
         PlaybackPrewarm.target = prewarmTarget
-        playerVolume = MutableStateFlow(restorePlayerVolume(dataStore.get(PlayerVolumeKey, 1f)))
+        playerVolume = MutableStateFlow(restorePlayerVolume(cachedInitialPlayerVolume))
 
 
 
@@ -1089,36 +1128,7 @@ class MusicService :
                 }
             }
 
-        // Keep cached preferences in sync so Player.Listener callbacks can read
-        // them without blocking the main thread.
-        dataStore.data
-            .map { it.getOrNull(RepeatModeKey) ?: REPEAT_MODE_OFF }
-            .distinctUntilChanged()
-            .collect(scope) { cachedRepeatMode = it }
-
-        dataStore.data
-            .map { it.getOrNull(ShuffleModeKey) ?: false }
-            .distinctUntilChanged()
-            .collect(scope) { cachedShuffleEnabled = it }
-
-        dataStore.data
-            .map { 
-                val preload = it.getOrNull(PreloadNextSongEnabledKey) ?: true
-                val dataSaver = it[com.shiny.music.constants.DataSaverEnabledKey] ?: false
-                if (dataSaver) false else preload
-            }
-            .distinctUntilChanged()
-            .collect(scope) { cachedPreloadEnabled = it }
-
-        dataStore.data
-            .map { it.getOrNull(PreloadNextSongLimitKey) ?: 1 }
-            .distinctUntilChanged()
-            .collect(scope) { cachedPreloadLimit = it }
-
-        dataStore.data
-            .map { it.getOrNull(PreloadLyricsEnabledKey) ?: true }
-            .distinctUntilChanged()
-            .collect(scope) { cachedPreloadLyrics = it }
+        // Repeat/shuffle/preload cached preferences are kept in sync inside observeCachedPreferences().
 
 
         // Restoring the saved queue used to read and Java-deserialise three files inline,
@@ -1253,7 +1263,7 @@ class MusicService :
                     .build()
             )
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -1448,11 +1458,32 @@ class MusicService :
         }
     }
 
+    private fun isCurrentTrackNetworkStream(): Boolean {
+        val mediaId = player.currentMediaItem?.mediaId ?: return false
+        if (mediaId.isLocalMediaId()) return false
+        if (downloadFolderStore.contains(mediaId)) return false
+        val dlLength = androidx.media3.datasource.cache.ContentMetadata.getContentLength(downloadCache.getContentMetadata(mediaId))
+        if (dlLength > 0 && downloadCache.isCached(mediaId, 0, dlLength)) return false
+        val cacheLength = androidx.media3.datasource.cache.ContentMetadata.getContentLength(playerCache.getContentMetadata(mediaId))
+        if (cacheLength > 0 && playerCache.isCached(mediaId, 0, cacheLength)) return false
+        return true
+    }
+
+    private fun updateWakeAndWifiLock() {
+        val needNetwork = player.isPlaying && (isCrossfading.value || isCurrentTrackNetworkStream())
+        val wantedWakeMode = if (needNetwork) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL
+        if (currentWakeMode != wantedWakeMode) {
+            currentWakeMode = wantedWakeMode
+            player.setWakeMode(wantedWakeMode)
+        }
+        if (needNetwork) acquireWifiLock() else releaseWifiLock()
+    }
+
     /**
-     * Releases the Wi-Fi lock when playback is paused, stopped, or the service is destroyed.
+     * Releases the Wi-Fi lock when playback is paused, stopped, or playing offline media.
      *
      * Releasing the lock allows the device to return to normal Wi-Fi power-saving
-     * behaviour, preserving battery when music is not playing.
+     * behaviour, preserving battery when music is not streaming over Wi-Fi.
      */
     private fun releaseWifiLock() {
         if (wifiLock?.isHeld == true) {
@@ -2064,8 +2095,7 @@ class MusicService :
                     autoplayRequestVersion,
                 ) && !together.isFollowing
                 val hideExplicit = cachedHideExplicit
-                val hideVideos = dataStore.get(HideVideoSongsKey, false) ||
-                    dataStore.get(com.shiny.music.constants.DataSaverEnabledKey, false)
+                val hideVideos = cachedHideVideoSongsEffective
                 val generation = playQueueGeneration
                 var pages = 0
                 while (requestIsCurrent() && upcoming() < minimum && currentQueue.hasNextPage() && pages++ < 3) {
@@ -2238,7 +2268,7 @@ class MusicService :
     }
 
     fun getAutomix(playlistId: String) {
-        if (dataStore.get(SimilarContent, true) &&
+        if (cachedSimilarContent &&
             !(cachedDisableLoadMoreWhenRepeatAll && player.repeatMode == REPEAT_MODE_ALL)) {
             scope.launch(SilentHandler) {
                 try {
@@ -2381,7 +2411,7 @@ class MusicService :
         }
         if (!replaced) return false
 
-        if (dataStore.get(PreventDuplicateTracksInQueueKey, false)) {
+        if (cachedPreventDuplicateTracks) {
             val activeIndex = player.currentMediaItemIndex
             var keptOne = activeIndex in 0 until player.mediaItemCount &&
                 player.getMediaItemAt(activeIndex).mediaId == newId
@@ -2412,7 +2442,7 @@ class MusicService :
     }
 
     private fun removeQueuedDuplicatesOf(items: List<MediaItem>) {
-        if (!dataStore.get(PreventDuplicateTracksInQueueKey, false)) return
+        if (!cachedPreventDuplicateTracks) return
         val ids = items.mapTo(HashSet()) { it.mediaId }
         val current = player.currentMediaItemIndex
         for (i in player.mediaItemCount - 1 downTo 0) {
@@ -2556,7 +2586,7 @@ class MusicService :
                     syncUtils.likeSong(song)
 
                     
-                    if (dataStore.get(AutoDownloadOnLikeKey, false) && song.liked) {
+                    if (cachedAutoDownloadOnLike && song.liked) {
                         
                         val downloadRequest =
                             androidx.media3.exoplayer.offline.DownloadRequest
@@ -2859,11 +2889,12 @@ class MusicService :
             updateWidgetUI(player.isPlaying)
             if (player.isPlaying) {
                 startWidgetUpdates()
-                acquireWifiLock()
             } else {
                 stopWidgetUpdates()
-                releaseWifiLock()
             }
+            updateWakeAndWifiLock()
+        } else if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
+            updateWakeAndWifiLock()
         }
 
         
@@ -2897,7 +2928,7 @@ class MusicService :
         queueUndo.value = null
 
 
-        if (dataStore.get(RememberShuffleAndRepeatKey, true)) {
+        if (cachedRememberShuffleAndRepeat) {
             scope.launch {
                 dataStore.edit { settings ->
                     settings[ShuffleModeKey] = shuffleModeEnabled
@@ -3455,7 +3486,7 @@ class MusicService :
         unavailable: Boolean = false,
     ) {
         val title = player.currentMediaItem?.mediaMetadata?.title?.toString()
-        val skipped = if (dataStore.get(AutoSkipNextOnErrorKey, true)) {
+        val skipped = if (cachedAutoSkipNextOnError) {
             Timber.tag(TAG).d("All recovery attempts exhausted, auto-skipping to next track")
             skipOnError()
         } else {
@@ -3475,7 +3506,7 @@ class MusicService :
 
     override fun onDeviceVolumeChanged(volume: Int, muted: Boolean) {
         super.onDeviceVolumeChanged(volume, muted)
-        val pauseOnMute = dataStore.get(PauseOnMute, false)
+        val pauseOnMute = cachedPauseOnMute
 
         if ((volume == 0 || muted) && pauseOnMute) {
             if (player.isPlaying) {
@@ -3555,6 +3586,8 @@ class MusicService :
 
     private fun currentPresenceSong(): Song? {
         val mediaId = player.currentMediaItem?.mediaId ?: return null
+        val cached = currentSong.value
+        if (cached != null && cached.id == mediaId) return cached
         return runBlocking(Dispatchers.IO) { database.song(mediaId).firstOrNull() }
     }
 
@@ -3593,10 +3626,9 @@ class MusicService :
         val state = player.playbackState
         val hasTrack = player.currentMediaItem != null && state != Player.STATE_IDLE && state != Player.STATE_ENDED
         val paused = !player.playWhenReady
-        val prefs = withContext(Dispatchers.IO) { dataStore.data.first() }
-        val enabled = runCatching { prefs[EnableDiscordRPCKey] }.getOrNull() ?: true
-        val connected = !runCatching { prefs[DiscordTokenKey] }.getOrNull().isNullOrBlank()
-        val showWhenPaused = runCatching { prefs[DiscordShowWhenPausedKey] }.getOrNull() ?: false
+        val enabled = cachedDiscordEnabled
+        val connected = cachedDiscordConnected
+        val showWhenPaused = cachedDiscordShowWhenPaused
 
         if (!enabled || !connected || !hasTrack || (paused && !showWhenPaused)) {
             DiscordPresenceManager.stop()
