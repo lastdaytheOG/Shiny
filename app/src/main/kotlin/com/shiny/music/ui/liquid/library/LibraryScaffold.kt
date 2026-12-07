@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.SolidColor
@@ -195,17 +196,18 @@ fun LibraryScaffold(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .drawBehind {
-                        val p = progress()
-                        if (p <= 0f) return@drawBehind
-                        drawRect(
-                            Brush.verticalGradient(
-                                0f to background.copy(alpha = 0.94f * p),
-                                0.5f to background.copy(alpha = 0.72f * p),
-                                0.82f to background.copy(alpha = 0.3f * p),
-                                1f to background.copy(alpha = 0f),
-                            ),
+                    .drawWithCache {
+                        val fade = Brush.verticalGradient(
+                            0f to background.copy(alpha = 0.94f),
+                            0.5f to background.copy(alpha = 0.72f),
+                            0.82f to background.copy(alpha = 0.3f),
+                            1f to background.copy(alpha = 0f),
                         )
+                        onDrawBehind {
+                            val p = progress()
+                            if (p <= 0f) return@onDrawBehind
+                            drawRect(fade, alpha = p)
+                        }
                     },
             )
         }
