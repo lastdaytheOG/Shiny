@@ -102,6 +102,7 @@ import com.shiny.music.ui.liquid.loadArtworkTones
 import com.shiny.music.ui.liquid.statusBarHeight
 import com.shiny.music.ui.theme.pressScale
 import com.shiny.music.ui.utils.resize
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -116,6 +117,7 @@ import kotlin.math.sin
 
 private val PillHeight = 60.dp
 private val PillRadius = 17.dp
+private val PillShape = RoundedCornerShape(PillRadius)
 private val PillArtSize = 42.dp
 private val PillArtShape = RoundedCornerShape(8.dp)
 private val SpiralFieldHeight = 48.dp
@@ -345,6 +347,9 @@ fun <T> SpiralStackPage(
         }
 
         // Header wash + chrome fade cleanly away while fanned/scattered so the spiral commands the stage.
+        var cachedWashBg by remember { mutableStateOf(Color.Unspecified) }
+        var cachedWashEnd by remember { mutableFloatStateOf(-1f) }
+        var cachedWashBrush by remember { mutableStateOf<Brush?>(null) }
         Box(
             Modifier
                 .fillMaxWidth()
@@ -352,16 +357,24 @@ fun <T> SpiralStackPage(
                 .graphicsLayer { alpha = chromeAlpha }
                 .drawBehind {
                     val end = size.height - collapseAnim.value * travelPx
-                    val knee = ((end - 44.dp.toPx()) / end).coerceIn(0.1f, 0.95f)
-                    drawRect(
+                    val brush = cachedWashBrush
+                    val resolved = if (brush != null && cachedWashBg == colors.background && abs(cachedWashEnd - end) < 0.5f) {
+                        brush
+                    } else {
+                        val knee = ((end - 44.dp.toPx()) / end).coerceIn(0.1f, 0.95f)
                         Brush.verticalGradient(
                             0f to colors.background,
                             knee * 0.6f to colors.background.copy(alpha = 0.92f),
                             knee to colors.background.copy(alpha = 0.65f),
                             1f to Color.Transparent,
                             endY = end,
-                        ),
-                    )
+                        ).also {
+                            cachedWashBg = colors.background
+                            cachedWashEnd = end
+                            cachedWashBrush = it
+                        }
+                    }
+                    drawRect(resolved)
                 },
         )
 
@@ -500,6 +513,7 @@ private fun <T> SpiralCanvas(
 
     LaunchedEffect(items.size) {
         if (scroll.value > maxIndex) scroll.snapTo(maxIndex)
+        scroll.updateBounds(lowerBound = 0f, upperBound = maxIndex)
     }
 
     // Subtle tick haptic as songs pass the front slot while scrolling along the ribbon.
@@ -570,12 +584,13 @@ private fun <T> SpiralCanvas(
                                 localSpread = (localSpread + deltaDist / (widthPx * 0.78f)).coerceIn(0f, 1f)
                                 onSpreadTargetChange(localSpread)
                                 spreadJob?.cancel()
-                                scope.launch { spread.snapTo(localSpread) }
+                                spreadJob = scope.launch(start = CoroutineStart.UNDISPATCHED) { spread.snapTo(localSpread) }
                                 val dCy = cy - prevY
                                 prevY = cy
                                 if (abs(dCy) > 0.1f) {
                                     val nextScroll = (scroll.value - dCy / (scrollStepPx * 1.3f)).coerceIn(0f, maxIndex)
-                                    scope.launch { scroll.snapTo(nextScroll) }
+                                    scrollJob?.cancel()
+                                    scrollJob = scope.launch(start = CoroutineStart.UNDISPATCHED) { scroll.snapTo(nextScroll) }
                                 }
                             }
                             pressed.forEach { it.consume() }
@@ -604,7 +619,8 @@ private fun <T> SpiralCanvas(
                                 prevX = p.position.x
                                 val delta = dy + dx * 0.4f * localSpread
                                 val nextScroll = (scroll.value - delta / scrollStepPx).coerceIn(0f, maxIndex)
-                                scope.launch { scroll.snapTo(nextScroll) }
+                                scrollJob?.cancel()
+                                scrollJob = scope.launch(start = CoroutineStart.UNDISPATCHED) { scroll.snapTo(nextScroll) }
                                 p.consume()
                             }
                         }
@@ -624,15 +640,7 @@ private fun <T> SpiralCanvas(
                         if (abs(vScroll) > 0.35f) {
                             scrollJob = scope.launch {
                                 val decay = exponentialDecay<Float>(frictionMultiplier = 1.35f)
-                                scroll.animateDecay(vScroll, decay) {
-                                    if (value < 0f || value > maxIndex) {
-                                        val clamped = value.coerceIn(0f, maxIndex)
-                                        launch { scroll.snapTo(clamped) }
-                                    }
-                                }
-                                if (scroll.value !in 0f..maxIndex) {
-                                    scroll.snapTo(scroll.value.coerceIn(0f, maxIndex))
-                                }
+                                scroll.animateDecay(vScroll, decay)
                             }
                         }
                     }
@@ -647,9 +655,9 @@ private fun <T> SpiralCanvas(
                 .fillMaxSize()
                 .then(gestureModifier),
         ) {
-            val currentPos = scroll.value
-            val startIdx = (floor(currentPos).toInt() - WindowBehind).coerceAtLeast(0)
-            val endIdx = (floor(currentPos).toInt() + WindowAhead).coerceAtMost(items.lastIndex)
+            val anchorIndex by remember(items.size) { derivedStateOf { floor(scroll.value).toInt() } }
+            val startIdx = (anchorIndex - WindowBehind).coerceAtLeast(0)
+            val endIdx = (anchorIndex + WindowAhead).coerceAtMost(items.lastIndex)
 
             for (index in startIdx..endIdx) {
                 val item = items[index]
@@ -662,7 +670,7 @@ private fun <T> SpiralCanvas(
                         onClick = { onOpen(index) },
                         onLongClick = { onMenu(item) },
                         modifier = Modifier
-                            .zIndex(-(index - currentPos))
+                            .zIndex(-index.toFloat())
                             .graphicsLayer {
                                 val s = spread.value
                                 val d = index - scroll.value
@@ -775,23 +783,40 @@ private fun SpiralPill(
     val light = animateColorAsState(targetLight, tween(360), label = "pillLight")
     val dark = animateColorAsState(targetDark, tween(360), label = "pillDark")
     val interaction = remember { MutableInteractionSource() }
+    var cachedLight by remember { mutableStateOf(Color.Unspecified) }
+    var cachedDark by remember { mutableStateOf(Color.Unspecified) }
+    var cachedW by remember { mutableFloatStateOf(-1f) }
+    var cachedH by remember { mutableFloatStateOf(-1f) }
+    var cachedPillBrush by remember { mutableStateOf<Brush?>(null) }
 
     Row(
         modifier = modifier
             .width(width)
             .height(PillHeight)
             .pressScale(interaction, 0.96f)
-            .clip(RoundedCornerShape(PillRadius))
+            .clip(PillShape)
             .drawBehind {
-                drawRect(
+                val l = light.value
+                val d = dark.value
+                val brush = cachedPillBrush
+                val resolved = if (brush != null && cachedLight == l && cachedDark == d && cachedW == size.width && cachedH == size.height) {
+                    brush
+                } else {
                     Brush.linearGradient(
-                        colors = listOf(light.value, dark.value),
+                        colors = listOf(l, d),
                         start = Offset.Zero,
                         end = Offset(size.width, size.height),
-                    ),
-                )
+                    ).also {
+                        cachedLight = l
+                        cachedDark = d
+                        cachedW = size.width
+                        cachedH = size.height
+                        cachedPillBrush = it
+                    }
+                }
+                drawRect(resolved)
             }
-            .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(PillRadius))
+            .border(0.75.dp, Color.White.copy(alpha = 0.16f), PillShape)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
@@ -853,18 +878,34 @@ private fun SpiralAmbientBackdrop(artworkOf: () -> String?) {
         lerp(baseBg, it.vivid, if (colors.isDark) 0.16f else 0.09f)
     } ?: baseBg
     val wash = animateColorAsState(washTarget, tween(600), label = "spiralWash")
+    var cachedWash by remember { mutableStateOf(Color.Unspecified) }
+    var cachedBase by remember { mutableStateOf(Color.Unspecified) }
+    var cachedW by remember { mutableFloatStateOf(-1f) }
+    var cachedH by remember { mutableFloatStateOf(-1f) }
+    var cachedBgBrush by remember { mutableStateOf<Brush?>(null) }
     Box(
         Modifier
             .fillMaxSize()
             .drawBehind {
+                val wColor = wash.value
                 drawRect(baseBg)
-                drawRect(
+                val brush = cachedBgBrush
+                val resolved = if (brush != null && cachedWash == wColor && cachedBase == baseBg && cachedW == size.width && cachedH == size.height) {
+                    brush
+                } else {
                     Brush.radialGradient(
-                        colors = listOf(wash.value, baseBg),
+                        colors = listOf(wColor, baseBg),
                         center = Offset(size.width * 0.5f, size.height * 0.35f),
                         radius = maxOf(size.width, size.height) * 0.85f,
-                    ),
-                )
+                    ).also {
+                        cachedWash = wColor
+                        cachedBase = baseBg
+                        cachedW = size.width
+                        cachedH = size.height
+                        cachedBgBrush = it
+                    }
+                }
+                drawRect(resolved)
             },
     )
 }
