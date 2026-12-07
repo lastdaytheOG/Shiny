@@ -66,7 +66,6 @@ import com.music.innertube.YouTube
 import com.shiny.music.LocalDatabase
 import com.shiny.music.LocalDownloadUtil
 import com.shiny.music.LocalPlayerConnection
-import com.shiny.music.constants.SwipeToSongKey
 import com.shiny.music.extensions.toMediaItem
 import com.shiny.music.models.MediaMetadata
 import com.shiny.music.playback.ExoDownloadService
@@ -74,8 +73,6 @@ import com.shiny.music.ui.component.LocalBottomSheetPageState
 import com.shiny.music.ui.menu.AddToPlaylistDialog
 import com.shiny.music.ui.utils.ShowMediaInfo
 import com.shiny.music.utils.isLocalMediaId
-import com.shiny.music.utils.rememberEnumPreference
-import com.shiny.music.utils.rememberPreference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -97,22 +94,37 @@ private val PillLabelSpacing = 6.dp
 private const val Resistance = 0.35f
 private const val SwipeHoldMillis = 650L
 
+private val SwipeHoldConfigCache = object {
+    @Volatile var base: androidx.compose.ui.platform.ViewConfiguration? = null
+    @Volatile var wrapped: androidx.compose.ui.platform.ViewConfiguration? = null
+
+    fun resolve(config: androidx.compose.ui.platform.ViewConfiguration): androidx.compose.ui.platform.ViewConfiguration {
+        if (base === config) wrapped?.let { return it }
+        val created = object : androidx.compose.ui.platform.ViewConfiguration by config {
+            override val longPressTimeoutMillis: Long
+                get() = maxOf(config.longPressTimeoutMillis, SwipeHoldMillis)
+        }
+        base = config
+        wrapped = created
+        return created
+    }
+}
+
 @Composable
 fun SongSwipeBox(
     song: MediaMetadata?,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val swipeOn by rememberPreference(SwipeToSongKey, true)
-    if (song == null || !swipeOn) {
+    if (song == null || !CustomizeLook.swipeToSong) {
         Box(modifier) { content() }
         return
     }
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val right by rememberEnumPreference(CustomizePrefs.SwipeRight, DefaultSwipeRight)
-    val left by rememberEnumPreference(CustomizePrefs.SwipeLeft, DefaultSwipeLeft)
+    val right = CustomizeLook.swipeRight
+    val left = CustomizeLook.swipeLeft
     val ink = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
     val pillIdle = ink.copy(alpha = 0.12f)
     val slabColor = ink.copy(alpha = 0.08f)
@@ -171,12 +183,7 @@ fun SongSwipeBox(
     val showEnd by remember { derivedStateOf { offset < -0.5f } }
 
     val baseConfiguration = androidx.compose.ui.platform.LocalViewConfiguration.current
-    val longHold = remember(baseConfiguration) {
-        object : androidx.compose.ui.platform.ViewConfiguration by baseConfiguration {
-            override val longPressTimeoutMillis: Long
-                get() = maxOf(baseConfiguration.longPressTimeoutMillis, SwipeHoldMillis)
-        }
-    }
+    val longHold = remember(baseConfiguration) { SwipeHoldConfigCache.resolve(baseConfiguration) }
 
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides longHold) {
     Box(
@@ -252,7 +259,9 @@ fun SongSwipeBox(
             Modifier
                 .graphicsLayer { translationX = offset }
                 .drawBehind {
-                    val strength = (abs(offset) / 20.dp.toPx()).coerceIn(0f, 1f)
+                    val currentOffset = offset
+                    if (currentOffset == 0f) return@drawBehind
+                    val strength = (abs(currentOffset) / 20.dp.toPx()).coerceIn(0f, 1f)
                     if (strength > 0f) {
                         val inset = SlabInset.toPx()
                         drawRoundRect(
@@ -285,33 +294,33 @@ private fun rememberSwipeRunner(song: MediaMetadata): SwipeRunner {
     val local = song.id.isLocalMediaId()
     var choosePlaylist by remember { mutableStateOf(false) }
 
-    AddToPlaylistDialog(
-        isVisible = choosePlaylist,
-        onGetSong = { playlist ->
-            database.query { insert(song) }
-            if (!local) {
-                SwipeScope.launch {
-                    playlist.playlist.browseId?.let { YouTube.addToPlaylist(it, song.id) }
+    if (choosePlaylist) {
+        AddToPlaylistDialog(
+            isVisible = true,
+            onGetSong = { playlist ->
+                database.query { insert(song) }
+                if (!local) {
+                    SwipeScope.launch {
+                        playlist.playlist.browseId?.let { YouTube.addToPlaylist(it, song.id) }
+                    }
                 }
-            }
-            listOf(song.id)
-        },
-        onDismiss = { choosePlaylist = false },
-    )
+                listOf(song.id)
+            },
+            onDismiss = { choosePlaylist = false },
+        )
+    }
 
-    fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-
-    return remember(song, playerConnection, sheetPage, local) {
+    return remember(song, context, database, playerConnection, downloadUtil, sheetPage, local) {
         SwipeRunner(
             run = { action ->
                 when (action) {
                     SongSwipeAction.Queue -> {
                         playerConnection?.addToQueue(song.toMediaItem())
-                        toast("Added to queue")
+                        Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
                     }
                     SongSwipeAction.PlayNext -> {
                         playerConnection?.playNext(song.toMediaItem())
-                        toast("Plays next")
+                        Toast.makeText(context, "Plays next", Toast.LENGTH_SHORT).show()
                     }
                     SongSwipeAction.Library -> SwipeScope.launch {
                         val existing = database.getSongById(song.id)
@@ -325,17 +334,17 @@ private fun rememberSwipeRunner(song: MediaMetadata): SwipeRunner {
                                 update(existing.song.toggleLibrary(syncToYouTube = !local))
                             }
                         }
-                        launch(Dispatchers.Main) { toast(if (inLibrary) "Removed from library" else "Added to library") }
+                        launch(Dispatchers.Main) { Toast.makeText(context, if (inLibrary) "Removed from library" else "Added to library", Toast.LENGTH_SHORT).show() }
                     }
                     SongSwipeAction.Download -> SwipeScope.launch {
                         if (local) {
-                            launch(Dispatchers.Main) { toast("Already on this device") }
+                            launch(Dispatchers.Main) { Toast.makeText(context, "Already on this device", Toast.LENGTH_SHORT).show() }
                             return@launch
                         }
                         val done = downloadUtil.getDownload(song.id).first()?.state == Download.STATE_COMPLETED
                         if (done) {
                             DownloadService.sendRemoveDownload(context, ExoDownloadService::class.java, song.id, false)
-                            launch(Dispatchers.Main) { toast("Download removed") }
+                            launch(Dispatchers.Main) { Toast.makeText(context, "Download removed", Toast.LENGTH_SHORT).show() }
                         } else {
                             database.query { insert(song) }
                             val request = DownloadRequest.Builder(song.id, song.id.toUri())
@@ -343,7 +352,7 @@ private fun rememberSwipeRunner(song: MediaMetadata): SwipeRunner {
                                 .setData(song.title.toByteArray())
                                 .build()
                             DownloadService.sendAddDownload(context, ExoDownloadService::class.java, request, false)
-                            launch(Dispatchers.Main) { toast("Downloading") }
+                            launch(Dispatchers.Main) { Toast.makeText(context, "Downloading", Toast.LENGTH_SHORT).show() }
                         }
                     }
                     SongSwipeAction.AddToPlaylist -> choosePlaylist = true
