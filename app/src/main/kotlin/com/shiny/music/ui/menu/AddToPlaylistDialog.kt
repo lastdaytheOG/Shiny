@@ -59,6 +59,7 @@ import com.shiny.music.utils.rememberEnumPreference
 import com.shiny.music.utils.rememberPreference
 import com.shiny.music.viewmodels.PlaylistsViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 
 @Composable
@@ -68,8 +69,18 @@ fun AddToPlaylistDialog(
     initialTextFieldValue: String? = null,
     onGetSong: suspend (Playlist) -> List<String>, 
     onDismiss: () -> Unit,
-    viewModel: PlaylistsViewModel = hiltViewModel()
+    viewModel: PlaylistsViewModel? = null,
 ) {
+    var showCreatePlaylistDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    var showDuplicateDialog by remember {
+        mutableStateOf(false)
+    }
+    if (!isVisible && !showCreatePlaylistDialog && !showDuplicateDialog) return
+
+    val resolvedViewModel = viewModel ?: hiltViewModel()
     val database = LocalDatabase.current
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -81,18 +92,12 @@ fun AddToPlaylistDialog(
         AddToPlaylistSortDescendingKey,
         false
     )
-    val playlists by viewModel.allPlaylists.collectAsState()
+    val playlists by resolvedViewModel.allPlaylists.collectAsState()
     val (innerTubeCookie) = rememberPreference(InnerTubeCookieKey, "")
     val isLoggedIn = remember(innerTubeCookie) {
         "SAPISID" in parseCookieString(innerTubeCookie)
     }
-    var showCreatePlaylistDialog by rememberSaveable {
-        mutableStateOf(false)
-    }
 
-    var showDuplicateDialog by remember {
-        mutableStateOf(false)
-    }
     var selectedPlaylist by remember {
         mutableStateOf<Playlist?>(null)
     }
@@ -227,7 +232,7 @@ fun AddToPlaylistDialog(
                     shape = listItemShape(index = index + 1, count = totalItemsCount),
                     modifier = Modifier.clickable {
                         selectedPlaylist = playlist
-                        coroutineScope.launch(Dispatchers.IO) {
+                        coroutineScope.launch(Dispatchers.IO + NonCancellable) {
                             if (songIds == null) {
                                 songIds = onGetSong(playlist)
                             }
