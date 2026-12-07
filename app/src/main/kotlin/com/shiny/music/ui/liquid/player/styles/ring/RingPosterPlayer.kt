@@ -63,7 +63,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
@@ -96,8 +95,10 @@ import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.lyrics.LyricsEntry
 import com.shiny.music.models.MediaMetadata
 import com.shiny.music.ui.utils.resize
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 private val RingPush = 34.dp
 private val PosterChevron = 43.dp
@@ -335,17 +336,22 @@ private fun CircleCover(url: String?, center: Offset, radius: Float, unit: Dp, m
     val r = radius * unitPx
     val shape = remember(c, r) { GenericShape { _, _ -> addOval(Rect(c.x - r, c.y - r, c.x + r, c.y + r)) } }
     Box(
-        modifier = modifier.drawBehind {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.9f to Color.Black.copy(alpha = 0.22f),
-                    1f to Color.Transparent,
-                    center = c + Offset(0f, 10.dp.toPx()),
-                    radius = r * 1.06f,
-                ),
-                radius = r * 1.06f,
-                center = c + Offset(0f, 10.dp.toPx()),
+        modifier = modifier.drawWithCache {
+            val shadowCenter = c + Offset(0f, 10.dp.toPx())
+            val shadowRadius = r * 1.06f
+            val shadowBrush = Brush.radialGradient(
+                0.9f to Color.Black.copy(alpha = 0.22f),
+                1f to Color.Transparent,
+                center = shadowCenter,
+                radius = shadowRadius,
             )
+            onDrawBehind {
+                drawCircle(
+                    brush = shadowBrush,
+                    radius = shadowRadius,
+                    center = shadowCenter,
+                )
+            }
         },
     ) {
         Box(
@@ -353,18 +359,21 @@ private fun CircleCover(url: String?, center: Offset, radius: Float, unit: Dp, m
                 .fillMaxSize()
                 .clip(shape)
                 .background(Color.White.copy(alpha = 0.06f))
-                .drawWithContent {
-                    drawContent()
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0.82f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.28f),
-                            center = c,
-                            radius = r,
-                        ),
-                        radius = r,
+                .drawWithCache {
+                    val vignette = Brush.radialGradient(
+                        0.82f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.28f),
                         center = c,
+                        radius = r,
                     )
+                    onDrawWithContent {
+                        drawContent()
+                        drawCircle(
+                            brush = vignette,
+                            radius = r,
+                            center = c,
+                        )
+                    }
                 },
         ) {
             if (url != null) {
@@ -485,10 +494,12 @@ private val warpShader: android.graphics.RuntimeShader? by lazy {
 private fun CoverGradientBackdrop(url: String?, width: Dp, height: Dp, showing: () -> Boolean) {
     val context = LocalContext.current
     val time = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    val speed = com.shiny.music.ui.liquid.customize.CustomizeLook.effectiveSpeed
+    LaunchedEffect(speed) {
+        if (speed <= 0f) return@LaunchedEffect
         androidx.compose.runtime.snapshotFlow { showing() }.collectLatest { shown ->
             while (shown && isActive) {
-                withFrameNanos { now -> time.floatValue = ((now / 1_000_000f) * (100f / 100_000f)).mod(100f) }
+                withFrameNanos { now -> time.floatValue = ((now / 1_000_000f) * speed * (100f / 100_000f)).mod(100f) }
             }
         }
     }
@@ -502,8 +513,11 @@ private fun CoverGradientBackdrop(url: String?, width: Dp, height: Dp, showing: 
     Box {
         val shader = warpShader
         if (shader != null && android.os.Build.VERSION.SDK_INT >= 33) {
+            val shaderBrush = remember(shader) { ShaderBrush(shader) }
             val bitmap by produceState<Bitmap?>(null, request) {
-                value = runCatching { context.imageLoader.execute(request).image?.toBitmap() }.getOrNull()?.let(::softened)
+                value = withContext(Dispatchers.Default) {
+                    runCatching { context.imageLoader.execute(request).image?.toBitmap() }.getOrNull()?.let(::softened)
+                }
             }
             Spacer(
                 modifier = Modifier
@@ -522,7 +536,7 @@ private fun CoverGradientBackdrop(url: String?, width: Dp, height: Dp, showing: 
                             shader.setFloatUniform("resolution", size.width, size.height)
                             shader.setFloatUniform("time", time.floatValue)
                             shader.setFloatUniform("zoom", BackdropZoom)
-                            drawRect(brush = ShaderBrush(shader))
+                            drawRect(brush = shaderBrush)
                         }
                     },
             )
