@@ -894,12 +894,17 @@ private fun Modifier.animateEnterExitTab(
             }
         }
 
+        val elementBlur = com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur
         graphicsLayer {
             alpha = animatedAlpha
-            renderEffect = BlurEffect(
-                radiusX = animatedBlur,
-                radiusY = animatedBlur
-            )
+            renderEffect = if (elementBlur && animatedBlur > 0.5f) {
+                BlurEffect(
+                    radiusX = animatedBlur,
+                    radiusY = animatedBlur
+                )
+            } else {
+                null
+            }
         }
     }
 }

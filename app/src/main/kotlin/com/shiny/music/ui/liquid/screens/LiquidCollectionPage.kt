@@ -73,6 +73,7 @@ import com.shiny.music.ui.component.backdrop.backdrops.layerBackdrop
 import com.shiny.music.ui.component.backdrop.backdrops.rememberLayerBackdrop
 import com.shiny.music.ui.liquid.ArtworkTones
 import com.shiny.music.ui.liquid.Artwork
+import com.shiny.music.ui.liquid.customize.withCoverRounding
 import com.shiny.music.ui.liquid.DetailTopBar
 import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.LocalLiquidBackdrop
@@ -312,19 +313,21 @@ private fun CollectionHeader(
                 .fillMaxWidth()
                 .padding(top = topInset + 58.dp),
         ) {
+            val coverShape = RoundedCornerShape(20.dp).withCoverRounding()
             if (showCover) Box(
                 Modifier
                     .align(Alignment.CenterHorizontally)
                     .size(coverSize)
-                    .shadow(28.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black, spotColor = Color.Black)
-                    .clip(RoundedCornerShape(20.dp)),
+                    .shadow(28.dp, coverShape, ambientColor = Color.Black, spotColor = Color.Black)
+                    .clip(coverShape),
             ) {
                 if (!collage.isNullOrEmpty() && collage.size >= 4 && artwork == null) {
                     CollageCover(collage.take(4), Modifier.fillMaxSize())
                 } else {
                     Artwork(
                         model = artwork ?: collage?.firstOrNull(),
-                        shape = RoundedCornerShape(20.dp),
+                        shape = coverShape,
+                        scaleCorners = false,
                         placeholder = placeholder ?: androidx.compose.material.icons.Icons.Rounded.PlayArrow,
                         modifier = Modifier.fillMaxSize(),
                     )

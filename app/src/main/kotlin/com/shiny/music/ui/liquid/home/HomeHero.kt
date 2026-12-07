@@ -121,6 +121,7 @@ import com.shiny.music.home.pickSongs
 import com.shiny.music.home.topPickCovers
 import com.shiny.music.playback.queues.PlaybackOrigin
 import com.shiny.music.ui.liquid.Artwork
+import com.shiny.music.ui.liquid.customize.withCoverRounding
 import com.shiny.music.ui.liquid.GlassIconButton
 import com.shiny.music.ui.liquid.GlassKind
 import com.shiny.music.ui.liquid.Liquid
@@ -506,7 +507,7 @@ private fun HeroArtSlide(card: HeroCard, playing: Boolean, immersive: Boolean, o
                     model = card.art,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.align(Alignment.TopCenter).size(artSize).clip(RoundedCornerShape(28.dp)),
+                    modifier = Modifier.align(Alignment.TopCenter).size(artSize).clip(RoundedCornerShape(28.dp).withCoverRounding()),
                 )
             }
         }
@@ -622,7 +623,7 @@ private fun HeroGacha(
         val side = 221.dp * unit
         val unitPx = with(density) { (1.dp * unit).toPx() }
         val widthPx = with(density) { maxWidth.toPx() }
-        val shape = remember(unit) { RoundedCornerShape(25.dp * unit) }
+        val shape = remember(unit) { RoundedCornerShape(25.dp * unit) }.withCoverRounding()
         val base by remember { derivedStateOf { spin.value.roundToInt() } }
         for (k in -2..2) {
             val slot = base + k
@@ -653,7 +654,7 @@ private fun HeroGacha(
                         }
                         .combinedClickable(interactionSource = interaction, indication = null, onClick = tap),
                 ) {
-                    Artwork(model = card.art?.resize(600, 600), shape = shape, hairline = false, modifier = Modifier.fillMaxSize())
+                    Artwork(model = card.art?.resize(600, 600), shape = shape, scaleCorners = false, hairline = false, modifier = Modifier.fillMaxSize())
                 }
             }
         }

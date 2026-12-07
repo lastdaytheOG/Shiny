@@ -76,6 +76,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -216,7 +217,7 @@ private enum class CustomiseSection(val title: String, val words: String) {
     Rounding("Cover rounding", "cover rounding corner radius square rounded art"),
     Playlist("Playlist styles", "playlist styles flow classic minimal header"),
     Player("Player styles", "player styles shiny soft turntable poster timeline lyrics video bedside clock editor customize"),
-    Home("Home styles", "home styles showcase quick play shortcuts custom home screen sections shelves show hide liked songs downloads on this device recently added recently played most played frequently listened recommendations because you like more like because you listen to new from your artists try something new community jump back in history listening history artists playlists forget music videos youtube hits"),
+    Home("Home styles", "home styles poster hop in showcase quick play shortcuts custom home screen sections shelves show hide liked songs downloads on this device recently added recently played most played frequently listened recommendations because you like more like because you listen to new from your artists try something new community jump back in history listening history artists playlists forget music videos youtube hits"),
     SongList("Song lists", "song lists songs recently added liked history downloaded stack carousel posters cards records spiral ribbon pills 3d pinch fan list rows"),
     Blur("Blur", "blur glass frosted progressive flat quality low high strength px"),
     ElementBlur("Element blur", "element blur lyrics lines cover zoom titles menus page swipes"),
@@ -236,13 +237,13 @@ private enum class CustomiseSection(val title: String, val words: String) {
 
 @Composable
 fun CustomizeStudioScreen(navController: NavController) {
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val connection = LocalPlayerConnection.current
     val metadata = connection?.mediaMetadata?.collectAsState()?.value
     val shown = CustomiseSection.entries.filter { it.matches(query) }
-    var selectedSection by remember { mutableStateOf(CustomiseSection.Rounding) }
+    var selectedSection by rememberSaveable { mutableStateOf(CustomiseSection.Rounding) }
     val activeSection = shown.firstOrNull { it == selectedSection } ?: shown.firstOrNull()
-    val reduceMotion = LocalShinyAppearance.current.transitions == PageTransitions.Instant
+    val reduceMotion = LocalShinyAppearance.current.transitions == PageTransitions.Instant || !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
 
     CompositionLocalProvider(
         LocalPreviewArtwork provides metadata?.thumbnailUrl,
@@ -376,7 +377,7 @@ private fun CustomiseSectionContent(section: CustomiseSection, navController: Na
                     if (connection?.player?.currentMediaItem != null) {
                         com.shiny.music.ui.liquid.player.studio.PlayerStudioRequests.request()
                     } else {
-                        android.widget.Toast.makeText(context, "Play a song first to open player customisation", android.widget.Toast.LENGTH_SHORT).show()
+                        navController.navigate("settings/customize/player")
                     }
                 }
             }
@@ -758,10 +759,12 @@ private val SinkingFoot = Modifier.drawWithCache {
 
 @Composable
 private fun BlurSection() {
+    val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val (glass, setGlass) = rememberPreference(LiquidGlassGlobalEnabledKey, true)
     val (progressive, setProgressive) = rememberPreference(CustomizePrefs.ProgressiveBlur, true)
     val (quality, setQuality) = rememberEnumPreference(CustomizePrefs.BlurQuality, BlurQuality.High)
     val (strength, setStrength) = rememberPreference(CustomizePrefs.BlurStrength, CustomizePrefs.BlurStrengthDefault)
+    val effectiveGlass = supported && glass
     val haptic = LocalHapticFeedback.current
     var dragging by remember { mutableStateOf<Float?>(null) }
     val shownStrength = dragging ?: strength
@@ -771,16 +774,16 @@ private fun BlurSection() {
     Column(Modifier.fillMaxWidth()) {
         EffectCard(
             title = "Blur",
-            checked = glass,
-            onCheckedChange = setGlass,
-            preview = { BlurLivePreview(glass, progressive, quality, shownStrength) },
+            checked = effectiveGlass,
+            onCheckedChange = { if (supported) setGlass(it) },
+            preview = { BlurLivePreview(effectiveGlass, progressive, quality, shownStrength) },
             previewWidth = BlurPreviewWidth,
         ) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.graphicsLayer { alpha = if (glass) 1f else 0.45f },
+                modifier = Modifier.graphicsLayer { alpha = if (effectiveGlass) 1f else 0.45f },
             ) {
-                PillSwitchRow(title = "Progressive blur", checked = progressive, onCheckedChange = setProgressive, enabled = glass)
+                PillSwitchRow(title = "Progressive blur", checked = progressive, onCheckedChange = setProgressive, enabled = effectiveGlass)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -794,8 +797,11 @@ private fun BlurSection() {
                         options = listOf("Low", "High"),
                         selectedIndex = if (quality == BlurQuality.Low) 0 else 1,
                         onSelect = { setQuality(if (it == 0) BlurQuality.Low else BlurQuality.High) },
-                        enabled = glass,
+                        enabled = effectiveGlass,
                     )
+                }
+                if (!supported) {
+                    Text("Requires Android 12 or newer", style = CaptionStyle, color = Color.White.copy(alpha = 0.5f))
                 }
             }
         }
@@ -819,16 +825,22 @@ private fun BlurSection() {
                 dragging?.let { setStrength(it.roundToInt().toFloat()) }
                 dragging = null
             },
-            enabled = glass,
+            enabled = effectiveGlass,
         )
     }
 }
 
 @Composable
 private fun ElementBlurSection() {
+    val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val (on, setOn) = rememberPreference(CustomizePrefs.ElementBlur, true)
-    EffectCard(title = "Element blur", checked = on, onCheckedChange = setOn, preview = { ElementBlurPreview(on) }) {
-        Text("Lyrics, cover zoom, titles, menus and page swipes", style = CaptionStyle, color = Color.White.copy(alpha = 0.5f))
+    val effectiveOn = supported && on
+    EffectCard(title = "Element blur", checked = effectiveOn, onCheckedChange = { if (supported) setOn(it) }, preview = { ElementBlurPreview(effectiveOn) }) {
+        Text(
+            if (supported) "Lyrics, cover zoom, titles, menus and page swipes" else "Requires Android 12 or newer",
+            style = CaptionStyle,
+            color = Color.White.copy(alpha = 0.5f),
+        )
     }
 }
 
@@ -1024,7 +1036,7 @@ private fun HomeScreenSection(style: HomeStyle, inUse: Boolean) {
         }
         LabCard {
             HomePart.entries.forEach { part ->
-                val enabled = part.parent?.shownWith(changed, style) ?: true
+                val enabled = part.parentFor(style)?.shownWith(changed, style) ?: true
                 HomePartRow(
                     title = part.label(style),
                     shown = part.shownWith(changed, style),

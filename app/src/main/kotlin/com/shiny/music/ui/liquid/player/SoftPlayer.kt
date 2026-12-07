@@ -138,15 +138,16 @@ internal fun SoftBackground(
     }
     // one clock for both sides of a song change's crossfade
     val drift = remember { mutableFloatStateOf(0f) }
-    val moving = playing && tones != null
-    LaunchedEffect(moving) {
+    val animSpeed = com.shiny.music.ui.liquid.customize.CustomizeLook.effectiveSpeed
+    val moving = playing && tones != null && animSpeed > 0f
+    LaunchedEffect(moving, animSpeed) {
         if (!moving) return@LaunchedEffect
         var last = withFrameMillis { it }
         while (isActive) {
             // stepped at ~25 fps: the pools move too slowly for the steps to show
             delay(40)
             val now = withFrameMillis { it }
-            drift.floatValue = (drift.floatValue + (now - last) / SoftLoopMs) % 1f
+            drift.floatValue = (drift.floatValue + (now - last) * animSpeed / SoftLoopMs) % 1f
             last = now
         }
     }

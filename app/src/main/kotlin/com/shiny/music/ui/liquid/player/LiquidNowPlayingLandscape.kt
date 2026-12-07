@@ -112,6 +112,7 @@ internal fun NowPlayingLandscape(
             ),
     ) {
         val artSize = minOf(maxHeight, maxWidth * 0.45f)
+        val coverCorner = 12.dp * com.shiny.music.ui.liquid.customize.CustomizeLook.coverScale
         Row(
             Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
@@ -135,10 +136,10 @@ internal fun NowPlayingLandscape(
                         scaleX = restScale
                         scaleY = restScale
                         shadowElevation = 26.dp.toPx()
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(coverCorner)
                         clip = true
                     }
-                    .playerArtworkAnchor(ArtworkAnchor.Full, model = thumbnail, cornerRadius = 12.dp),
+                    .playerArtworkAnchor(ArtworkAnchor.Full, model = thumbnail, cornerRadius = coverCorner),
             ) {
                 LivingArtwork(
                     model = artwork,

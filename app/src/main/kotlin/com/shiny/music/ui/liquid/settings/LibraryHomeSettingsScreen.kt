@@ -21,6 +21,9 @@ import com.shiny.music.constants.SpotifySpDcKey
 import com.shiny.music.R
 import androidx.compose.ui.res.stringResource
 import com.shiny.music.home.HomeCharts
+import com.shiny.music.ui.liquid.customize.CustomizePrefs
+import com.shiny.music.ui.liquid.customize.DefaultSwipeLeft
+import com.shiny.music.ui.liquid.customize.DefaultSwipeRight
 import com.shiny.music.ui.screens.settings.NavigationTab
 import com.shiny.music.utils.rememberEnumPreference
 import com.shiny.music.utils.rememberPreference
@@ -33,6 +36,8 @@ fun LibraryHomeSettingsScreen(navController: NavController) {
     var pinned by rememberPreference(ShowSpeedDialKey, true)
     var gridSize by rememberEnumPreference(GridItemsSizeKey, GridItemSize.SMALL)
     var swipeToQueue by rememberPreference(SwipeToSongKey, true)
+    val swipeRightAction by rememberEnumPreference(CustomizePrefs.SwipeRight, DefaultSwipeRight)
+    val swipeLeftAction by rememberEnumPreference(CustomizePrefs.SwipeLeft, DefaultSwipeLeft)
     var topLength by rememberPreference(TopSize, "50")
     val chartsSetting by rememberPreference(HomeChartsCountryKey, HomeCharts.AUTO)
     var spotifyMixes by rememberPreference(SpotifyHomeMixesKey, true)
@@ -127,7 +132,7 @@ fun LibraryHomeSettingsScreen(navController: NavController) {
                 )
                 SettingsToggleRow(
                     title = "Swipe a song row",
-                    subtitle = "Left to queue, right to play next",
+                    subtitle = "Left: ${swipeLeftAction.pill}, Right: ${swipeRightAction.pill}",
                     checked = swipeToQueue,
                     onCheckedChange = { swipeToQueue = it },
                     divider = false,

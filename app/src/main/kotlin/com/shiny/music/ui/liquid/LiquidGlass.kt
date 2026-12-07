@@ -158,10 +158,11 @@ fun Modifier.liquidGlass(
     val blur = r.blur * tuning.strength
     // Blur hides upscaling, so heavier materials record their backdrop at lower resolution.
     val scale = when {
-        blur >= 16.dp -> 0.33f
-        blur >= 8.dp -> 0.5f
-        else -> 1f
-    } * (if (tuning.low) 0.5f else 1f)
+        blur < 4.dp -> 1f
+        blur >= 16.dp -> (0.33f * (if (tuning.low) 0.75f else 1f)).coerceAtLeast(0.25f)
+        blur >= 8.dp -> (0.5f * (if (tuning.low) 0.5f else 1f)).coerceAtLeast(0.25f)
+        else -> if (tuning.low) 0.5f else 1f
+    }
     val blurPx = with(density) { blur.toPx() } * scale
     val lensHeightPx = with(density) { r.lensHeight.toPx() } * scale
     val lensAmountPx = with(density) { r.lensAmount.toPx() } * scale
@@ -285,7 +286,7 @@ fun ScrollEdgeEffect(
 ) {
     val density = LocalDensity.current
     val tuning = com.shiny.music.ui.liquid.customize.CustomizeLook.glassTuning.value
-    val edgeScale = 0.33f * (if (tuning.low) 0.5f else 1f)
+    val edgeScale = (0.33f * (if (tuning.low) 0.65f else 1f)).coerceAtLeast(0.22f)
     val blurPx = with(density) { 18.dp.toPx() } * tuning.strength * edgeScale
     val sizeModifier = Modifier.then(modifier)
     val progressive = remember { androidx.compose.runtime.derivedStateOf { com.shiny.music.ui.liquid.customize.CustomizeLook.progressiveBlur } }.value

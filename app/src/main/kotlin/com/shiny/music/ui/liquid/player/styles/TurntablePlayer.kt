@@ -15,7 +15,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,7 +70,7 @@ internal fun TurntablePlayer(song: StyleSong) {
     Column(
         Modifier
             .fillMaxSize()
-            .statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)))
             .navigationBarsPadding(),
     ) {
         StyleTopBar(onClose = song.actions.close, onMore = song.actions.more, modifier = Modifier.padding(top = 8.dp))
@@ -124,8 +130,9 @@ private fun Deck(song: StyleSong, spin: Boolean, armSeeks: Boolean, deck: androi
 
     val turn = remember { mutableFloatStateOf(0f) }
     val velocity = remember { Animatable(0f) }
-    LaunchedEffect(song.isPlaying, spin) {
-        velocity.animateTo(if (song.isPlaying && spin) DegreesPerSecond else 0f, spring(dampingRatio = 1f, stiffness = 18f))
+    val animSpeed = com.shiny.music.ui.liquid.customize.CustomizeLook.effectiveSpeed
+    LaunchedEffect(song.isPlaying, spin, animSpeed) {
+        velocity.animateTo(if (song.isPlaying && spin && animSpeed > 0f) DegreesPerSecond * animSpeed else 0f, spring(dampingRatio = 1f, stiffness = 18f))
     }
     LaunchedEffect(Unit) {
         var last = 0L

@@ -198,6 +198,7 @@ fun LiquidHistoryScreen(
                 onBack = { navController.navigateUp() },
                 actions = com.shiny.music.ui.liquid.library.playShuffleActions(actions, null, allSongs),
                 captionOf = { it.first },
+                swipeOf = { it.second.song.toMediaMetadata() },
             )
         }
         return
@@ -308,6 +309,17 @@ fun LiquidArtistSongsScreen(
     val mediaMetadata by actions.playerConnection.mediaMetadata.collectAsState()
     val isPlaying by actions.playerConnection.isPlaying.collectAsState()
     val title = artist?.artist?.name ?: stringResource(R.string.songs)
+    if (com.shiny.music.ui.liquid.customize.CustomizeLook.songListStyle != com.shiny.music.ui.liquid.customize.SongListStyle.List) {
+        com.shiny.music.ui.liquid.library.SongPosterStack(
+            actions = actions,
+            title = title,
+            songs = songs,
+            placeholder = stringResource(R.string.search),
+            onBack = { navController.navigateUp() },
+            stackActions = com.shiny.music.ui.liquid.library.playShuffleActions(actions, title, songs),
+        )
+        return
+    }
 
     LargeTitlePage(
         title = title,

@@ -53,6 +53,9 @@ import com.shiny.music.ui.liquid.GlassSupported
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidAlert
 import com.shiny.music.ui.liquid.LiquidPrefs
+import com.shiny.music.ui.liquid.customize.PlayerStyle
+import com.shiny.music.ui.liquid.customize.choosePlayerStyle
+import com.shiny.music.ui.liquid.customize.rememberPlayerStyle
 import com.shiny.music.ui.liquid.appearance.AccentMode
 import com.shiny.music.ui.liquid.appearance.AppearanceColor
 import com.shiny.music.ui.liquid.appearance.ArtworkGlow
@@ -121,7 +124,8 @@ fun AppearanceSettingsScreen(navController: NavController) {
     var atmosphere by rememberEnumPreference(LiquidPrefs.Atmosphere, Atmosphere.Balanced)
     var glow by rememberEnumPreference(LiquidPrefs.ArtworkGlow, ArtworkGlow.Off)
     var artworkPresentation by rememberEnumPreference(LiquidPrefs.ArtworkPresentation, ArtworkPresentation.Card)
-    var playerLook by rememberEnumPreference(LiquidPrefs.PlayerLook, PlayerLook.Shiny)
+    val playerLook by rememberEnumPreference(LiquidPrefs.PlayerLook, PlayerLook.Shiny)
+    val activeStyle by rememberPlayerStyle()
     var transitions by rememberEnumPreference(LiquidPrefs.PageTransitions, PageTransitions.Slide)
     val backdropDrift by rememberPreference(LiquidPrefs.PlayerMotion, true)
     val breathe by rememberPreference(LiquidPrefs.ArtworkBreathe, true)
@@ -159,14 +163,17 @@ fun AppearanceSettingsScreen(navController: NavController) {
 
         item(key = "player_look") {
             SettingsSection(title = "Player") {
-                SettingsSegmentedRow(
+                SettingsSegmentedRow<PlayerLook?>(
                     title = "Player style",
-                    options = PlayerLook.entries,
-                    selected = playerLook,
+                    subtitle = if (activeStyle.alternate) "Using ${activeStyle.title} from Customise" else null,
+                    options = listOf(PlayerLook.Shiny, PlayerLook.Soft),
+                    selected = if (activeStyle.alternate) null else playerLook,
                     label = { if (it == PlayerLook.Soft) "Soft" else "Shiny" },
                     onSelect = { choice ->
-                        logAppearance("Player look = $choice")
-                        playerLook = choice
+                        val pickedLook = choice ?: return@SettingsSegmentedRow
+                        val pickedStyle = if (pickedLook == PlayerLook.Soft) PlayerStyle.Soft else PlayerStyle.Shiny
+                        logAppearance("Player look = $pickedLook")
+                        write { prefs -> prefs.choosePlayerStyle(pickedStyle) }
                     },
                     divider = false,
                 )

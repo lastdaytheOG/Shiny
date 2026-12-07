@@ -85,6 +85,17 @@ fun LiquidRecentlyAddedScreen(
     val activeId by actions.playerConnection.mediaMetadata.collectAsState()
     val isPlaying by actions.playerConnection.isPlaying.collectAsState()
     val title = stringResource(R.string.liquid_recently_added)
+    if (com.shiny.music.ui.liquid.customize.CustomizeLook.songListStyle != com.shiny.music.ui.liquid.customize.SongListStyle.List) {
+        com.shiny.music.ui.liquid.library.SongPosterStack(
+            actions = actions,
+            title = title,
+            songs = songs,
+            placeholder = stringResource(R.string.library_find_added),
+            onBack = { navController.navigateUp() },
+            stackActions = com.shiny.music.ui.liquid.library.playShuffleActions(actions, title, songs),
+        )
+        return
+    }
 
     LargeTitlePage(
         title = title,

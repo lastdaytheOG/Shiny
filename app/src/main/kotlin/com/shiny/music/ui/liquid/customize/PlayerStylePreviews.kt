@@ -132,10 +132,15 @@ internal fun PlayerStylePreview(style: PlayerStyle) {
             }
         }
         PlayerStyle.BedsideTiles -> Column(Modifier.fillMaxSize().background(Color.Black).padding(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(6.dp))) {
-                PreviewArtwork(Modifier.fillMaxSize())
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))))
-                PreviewTrack(title, artist, Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(5.dp))
+            Column(
+                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(6.dp)).background(Color(0xFF141416)).padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                PreviewArtwork(Modifier.size(22.dp), RoundedCornerShape(4.dp))
+                Spacer(Modifier.height(4.dp))
+                PreviewTrack(title, artist, Modifier.fillMaxWidth(), align = TextAlign.Center)
+                PreviewProgress(Modifier.fillMaxWidth().padding(top = 4.dp), tint = Color.White)
             }
             Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(6.dp)).background(TileGround), contentAlignment = Alignment.Center) {
                 Text(time, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Light, letterSpacing = (-0.7).sp)

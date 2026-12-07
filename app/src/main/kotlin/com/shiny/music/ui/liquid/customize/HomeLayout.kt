@@ -31,12 +31,14 @@ enum class HomePart(
     YouTube("YouTube Music shelves"),
     Hits("All-time hits");
 
+    fun parentFor(style: HomeStyle): HomePart? = if (library && style == HomeStyle.HopIn) Top else parent
+
     fun onByDefault(style: HomeStyle): Boolean = !library || style == HomeStyle.HopIn
 
     fun ownShownWith(changed: Set<String>, style: HomeStyle): Boolean = onByDefault(style) != (name in changed)
 
     fun shownWith(changed: Set<String>, style: HomeStyle): Boolean =
-        (parent?.shownWith(changed, style) ?: true) && ownShownWith(changed, style)
+        (parentFor(style)?.shownWith(changed, style) ?: true) && ownShownWith(changed, style)
 
     fun label(style: HomeStyle): String = when {
         this == Top -> style.title

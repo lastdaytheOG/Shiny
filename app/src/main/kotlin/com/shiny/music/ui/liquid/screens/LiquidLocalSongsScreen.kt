@@ -206,6 +206,21 @@ fun LiquidLocalSongsScreen(
         selecting = false
         selection.clear()
     }
+    if (com.shiny.music.ui.liquid.customize.CustomizeLook.songListStyle != com.shiny.music.ui.liquid.customize.SongListStyle.List &&
+        !selecting &&
+        hasPermission &&
+        visible.isNotEmpty()
+    ) {
+        com.shiny.music.ui.liquid.library.SongPosterStack(
+            actions = actions,
+            title = title,
+            songs = visible,
+            placeholder = stringResource(R.string.liquid_search_device),
+            onBack = { navController.navigateUp() },
+            stackActions = com.shiny.music.ui.liquid.library.playShuffleActions(actions, title, visible),
+        )
+        return
+    }
 
     val menuEntries: List<MenuEntry> = buildList {
         add(MenuAction(stringResource(R.string.liquid_select), icon = Icons.Rounded.CheckCircle) { selecting = true })

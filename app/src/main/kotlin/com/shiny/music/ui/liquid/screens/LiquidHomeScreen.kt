@@ -172,7 +172,8 @@ fun LiquidHomeScreen(
     val accountImageUrl by viewModel.accountImageUrl.collectAsState()
     val cookie by rememberPreference(InnerTubeCookieKey, "")
     val isLoggedIn = remember(cookie) { "SAPISID" in parseCookieString(cookie) }
-    val reduceMotion = LocalShinyAppearance.current.transitions == PageTransitions.Instant
+    val reduceMotion = LocalShinyAppearance.current.transitions == PageTransitions.Instant ||
+        !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
     val homeStyle by com.shiny.music.utils.rememberEnumPreference(
         com.shiny.music.ui.liquid.customize.CustomizePrefs.HomeStyle,
         com.shiny.music.ui.liquid.customize.HomeStyle.Hero,

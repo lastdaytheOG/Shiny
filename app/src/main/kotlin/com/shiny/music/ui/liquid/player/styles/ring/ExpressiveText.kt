@@ -635,6 +635,8 @@ fun ExpressiveLyrics(
     modifier: Modifier = Modifier,
     dimAlpha: Float = 0.32f,
 ) {
+    val lyricStyle = com.shiny.music.ui.liquid.customize.CustomizeLook.lyricsStyle
+    val glowAllowed = lyricStyle.glow && com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur
     val density = LocalDensity.current
     val fontFamilyResolver = LocalFontFamilyResolver.current
     val layoutDirection = LocalLayoutDirection.current
@@ -759,6 +761,7 @@ fun ExpressiveLyrics(
                             position = position,
                             color = color,
                             dimAlpha = dimAlpha,
+                            glowEnabled = glowAllowed,
                             offsetY = { t ->
                                 var y = 0f
                                 for (k in pushers.indices) {
@@ -832,6 +835,7 @@ private fun LyricLine(
     position: LivePosition,
     color: Color,
     dimAlpha: Float,
+    glowEnabled: Boolean = true,
 
     offsetY: (Long) -> Float = { 0f },
 ) {
@@ -840,7 +844,7 @@ private fun LyricLine(
     val blurOut = with(density) { 12.dp.toPx() }
     val dim = color.copy(alpha = color.alpha * dimAlpha)
 
-    val gpuGlow = android.os.Build.VERSION.SDK_INT >= 31
+    val gpuGlow = glowEnabled && android.os.Build.VERSION.SDK_INT >= 31
 
     fun GraphicsLayerScope.motion(order: Int, t: Long, liftPx: Float, x: Float, y: Float, bleed: Float, mayGlow: Boolean) {
         val e = easeOutCubic((t - enterAt - order * EnterStaggerMs) / EnterMs)
@@ -884,7 +888,7 @@ private fun LyricLine(
                         val now = stage.value
                         val t = cells.drawTimeOf(w, now, if (now == WordStage.Live) position.positionMs() else 0L)
                         cells.frameAt(t)
-                        drawWord(cell, cells.scale[w], cells.headAt(t), t, color, dim, glowLayer)
+                        drawWord(cell, cells.scale[w], cells.headAt(t), t, color, dim, glowLayer, glowEnabled)
                     },
             )
         }
@@ -915,7 +919,7 @@ private fun LyricLine(
     }
 }
 
-private fun DrawScope.drawWord(cell: WordCell, scale: Float, head: Float, t: Long, color: Color, dim: Color, glowLayer: GraphicsLayer?) {
+private fun DrawScope.drawWord(cell: WordCell, scale: Float, head: Float, t: Long, color: Color, dim: Color, glowLayer: GraphicsLayer?, glowEnabled: Boolean) {
     val word = cell.word
     val n = cell.letters.size
     if (n == 0) return
@@ -957,12 +961,12 @@ private fun DrawScope.drawWord(cell: WordCell, scale: Float, head: Float, t: Lon
         if (glow > GlowCutoff) glowing = true
     }
 
-    if (glowing && glowLayer != null) {
-        glowLayer.renderEffect = BlurEffectCache.get(cell.sizePx * GlowSoftness * scale, Shader.TileMode.DECAL)
+    if (glowEnabled && glowing && glowLayer != null) {
+        glowLayer.renderEffect = BlurEffectCache.element(cell.sizePx * GlowSoftness * scale, Shader.TileMode.DECAL)
         glowLayer.record { drawLetters(cell, scale, litFrom, front, color, dim, LetterPass.Glow) }
         drawLayer(glowLayer)
     }
-    drawLetters(cell, scale, litFrom, front, color, dim, if (glowLayer == null) LetterPass.Shadowed else LetterPass.Plain)
+    drawLetters(cell, scale, litFrom, front, color, dim, if (!glowEnabled) LetterPass.Plain else if (glowLayer == null) LetterPass.Shadowed else LetterPass.Plain)
 }
 
 private enum class LetterPass {

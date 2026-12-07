@@ -44,7 +44,11 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -204,12 +208,12 @@ fun LiquidPlayerSheet(
     val navBarShown by rememberPreference(com.shiny.music.ui.liquid.customize.CustomizePrefs.PlayerNavBar, true)
     val hostView = androidx.compose.ui.platform.LocalView.current
     val hostContext = androidx.compose.ui.platform.LocalContext.current
-    val expanded = state.isExpanded
-    DisposableEffect(expanded, statusBarShown, navBarShown) {
+    val barsHiddenZone = state.progress > 0.5f
+    DisposableEffect(barsHiddenZone, statusBarShown, navBarShown) {
         val window = (hostContext as? android.app.Activity)?.window
         val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, hostView) }
-        val hideTop = expanded && !statusBarShown && controller != null
-        val hideBottom = expanded && !navBarShown && controller != null
+        val hideTop = barsHiddenZone && !statusBarShown && controller != null
+        val hideBottom = barsHiddenZone && !navBarShown && controller != null
         if (hideTop || hideBottom) {
             controller!!.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (hideTop) controller.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars())
@@ -291,9 +295,9 @@ fun LiquidPlayerSheet(
                 Box(Modifier.fillMaxSize().studioSheetLayer(studio)) {
                     androidx.compose.runtime.CompositionLocalProvider(com.shiny.music.ui.liquid.player.styles.LocalEditPlayer provides editPlayer) {
                         if (style.alternate) {
-                            com.shiny.music.ui.liquid.player.styles.AlternatePlayer(style = style, sheet = state, navController = navController)
+                            com.shiny.music.ui.liquid.player.styles.AlternatePlayer(style = style, sheet = state, navController = navController, swipeAnywhere = anywhere)
                         } else {
-                            NowPlaying(sheet = state, navController = navController)
+                            NowPlaying(sheet = state, navController = navController, swipeAnywhere = anywhere)
                         }
                     }
                 }
@@ -327,6 +331,7 @@ fun LiquidPlayerSheet(
 private fun NowPlaying(
     sheet: BottomSheetState,
     navController: NavController,
+    swipeAnywhere: Boolean = true,
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val context = LocalContext.current
@@ -365,14 +370,19 @@ private fun NowPlaying(
     BackHandler(enabled = sheet.isExpanded && mode == NowPlayingMode.Stage) { sheet.collapseSoft() }
 
     // The player background is always dark, so the status bar icons turn light while it is up.
-    DisposableEffect(sheet.isExpanded) {
+    val applied = sheet.isExpanded
+    DisposableEffect(applied) {
         val window = (context as? android.app.Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         val wasLight = controller?.isAppearanceLightStatusBars
-        if (sheet.isExpanded) controller?.isAppearanceLightStatusBars = false
+        if (applied) controller?.isAppearanceLightStatusBars = false
         onDispose {
-            if (wasLight != null && sheet.isExpanded) controller.isAppearanceLightStatusBars = wasLight
+            if (wasLight != null && applied) controller.isAppearanceLightStatusBars = wasLight
         }
+    }
+    val paneNestedScroll = remember(swipeAnywhere, sheet) {
+        if (swipeAnywhere) sheet.preUpPostDownNestedScrollConnection
+        else object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {}
     }
 
     // Position: polled from the player — the one authority on where playback is — and
@@ -516,7 +526,7 @@ private fun NowPlaying(
 
     val containerCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { containerCoords[0] = it }) {
-        val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val topInset = WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)).asPaddingValues().calculateTopPadding()
         val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val width = maxWidth
         val height = maxHeight
@@ -677,14 +687,14 @@ private fun NowPlaying(
                             positionProvider = positionProvider,
                             onSeek = { if (controlsEnabled) onSeek(it) },
                             contentPadding = padding,
-                            nestedScrollConnection = sheet.preUpPostDownNestedScrollConnection,
+                            nestedScrollConnection = paneNestedScroll,
                             horizontalPadding = 8.dp,
                         )
                     },
                     queuePane = { padding ->
                         LiquidQueuePane(
                             contentPadding = padding,
-                            nestedScrollConnection = sheet.preUpPostDownNestedScrollConnection,
+                            nestedScrollConnection = paneNestedScroll,
                             backdrop = playerBackdrop,
                             enabled = controlsEnabled,
                             compact = true,
@@ -823,14 +833,14 @@ private fun NowPlaying(
                                     positionProvider = positionProvider,
                                     onSeek = { if (controlsEnabled) onSeek(it) },
                                     contentPadding = listPadding,
-                                    nestedScrollConnection = sheet.preUpPostDownNestedScrollConnection,
+                                    nestedScrollConnection = paneNestedScroll,
                                 )
 
                                 // The lyrics fade their own lines at the edges; the queue, which
                                 // only moves when it is scrolled, keeps the mask.
                                 NowPlayingMode.Queue -> LiquidQueuePane(
                                     contentPadding = PaddingValues(top = 4.dp, bottom = bottomInset + 24.dp),
-                                    nestedScrollConnection = sheet.preUpPostDownNestedScrollConnection,
+                                    nestedScrollConnection = paneNestedScroll,
                                     backdrop = playerBackdrop,
                                     enabled = controlsEnabled,
                                     collapse = queueCollapse,
@@ -937,7 +947,7 @@ private fun NowPlaying(
                             translationX = coverSwipe.value
                             alpha = stageDip.value * queueHeaderAlpha()
                         }
-                        .clip(RoundedCornerShape(if (poster) 0.dp else 12.dp))
+                        .clip(RoundedCornerShape(if (poster) 0.dp else 12.dp * com.shiny.music.ui.liquid.customize.CustomizeLook.coverScale))
                 ) {
                     SongVideoSurface(track = videoTrack, slot = VideoSlot.Inline, leader = { playerConnection.player }, modifier = Modifier.fillMaxSize())
                 }
@@ -1464,7 +1474,7 @@ private fun FlyingArtwork(
     val expansion = LocalPlayerExpansion.current
     val soft = LocalShinyAppearance.current.softPlayer
     val pausedScale = if (soft) SoftPausedArtworkScale else PausedArtworkScale
-    val cardCorner = if (soft) 10.dp else 12.dp
+    val cardCorner = (if (soft) 10.dp else 12.dp) * com.shiny.music.ui.liquid.customize.CustomizeLook.coverScale
     val carousel = swipe != null && !bleed && !soft
     val geometry = remember { CarouselGeometry() }
     // A full-poster cover does not settle back on pause: there is nothing behind it to reveal,
@@ -1552,7 +1562,7 @@ private fun FlyingArtwork(
                         }
                         shadowElevation = if (expansion?.isFlying() == true) 0f else with(density) { lerp(restElevation, 6.dp.toPx(), t) }
                         val restCorner = if (bleed) 0f else cardCorner.toPx()
-                        val corner = with(density) { lerp(restCorner, 8.dp.toPx(), t) }
+                        val corner = with(density) { lerp(restCorner, (8.dp * com.shiny.music.ui.liquid.customize.CustomizeLook.coverScale).toPx(), t) }
                         shape = RoundedCornerShape(corner)
                         clip = true
                         ambientShadowColor = Color.Black
@@ -1774,13 +1784,14 @@ internal fun NowPlayingBackground(
     // invisible, and the window (and every glass button refracting it) redraws at less
     // than half the rate a per-frame animation would force.
     val drift = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(playing && showField) {
-        if (playing && showField) {
+    val motionSpeed = com.shiny.music.ui.liquid.customize.CustomizeLook.effectiveSpeed
+    LaunchedEffect(playing && showField, motionSpeed) {
+        if (playing && showField && motionSpeed > 0f) {
             var last = withFrameMillis { it }
             while (isActive) {
                 delay(40)
                 val now = withFrameMillis { it }
-                drift.floatValue = (drift.floatValue + (now - last) * 360f / 90_000f) % 360f
+                drift.floatValue = (drift.floatValue + (now - last) * motionSpeed * 360f / 90_000f) % 360f
                 last = now
             }
         }

@@ -21,6 +21,7 @@ import com.shiny.music.constants.LiquidGlassGlobalEnabledKey
 import com.shiny.music.constants.PureBlackKey
 import com.shiny.music.constants.SelectedThemeColorKey
 import com.shiny.music.ui.liquid.LiquidPrefs
+import com.shiny.music.ui.liquid.customize.PlayerStylePrefs
 import com.shiny.music.utils.dataStore
 import com.shiny.music.utils.rememberEnumPreference
 import kotlinx.coroutines.Dispatchers
@@ -124,6 +125,7 @@ private val AppearanceKeys: List<Preferences.Key<*>> = listOf(
     LiquidPrefs.ArtworkGlow,
     LiquidPrefs.ArtworkPresentation,
     LiquidPrefs.PlayerLook,
+    PlayerStylePrefs.Style,
     LiquidPrefs.PageTransitions,
     LiquidPrefs.PlayerMotion,
     LiquidPrefs.ArtworkBreathe,

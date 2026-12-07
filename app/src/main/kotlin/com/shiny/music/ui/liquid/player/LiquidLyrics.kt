@@ -297,7 +297,9 @@ private fun LyricsList(
         label = "lyricsBrowse",
     )
     val measurer = rememberTextMeasurer(cacheSize = 96)
-    val glow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lyricsStyle.glow
+    val glow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        lyricsStyle.glow &&
+        com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur
     // Where the line begins, undoing the per-song offset, so tapping a line lands exactly on
     // its first word rather than somewhere inside it (the line lead makes it current a beat
     // before that, never after).

@@ -551,6 +551,7 @@ fun MiniPlayerAccessory(
                 .padding(start = 8.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val miniCorner = 8.dp * com.shiny.music.ui.liquid.customize.CustomizeLook.coverScale
             Box(Modifier.size(40.dp)) {
                 Artwork(
                     model = metadata?.thumbnailUrl,
@@ -560,7 +561,7 @@ fun MiniPlayerAccessory(
                         .playerArtworkAnchor(
                             anchor = ArtworkAnchor.Mini,
                             model = metadata?.thumbnailUrl,
-                            cornerRadius = 8.dp,
+                            cornerRadius = miniCorner,
                         ),
                 )
                 if (com.shiny.music.ui.liquid.player.SongVideoState.view != com.shiny.music.ui.liquid.player.VideoView.Off) {
@@ -573,7 +574,7 @@ fun MiniPlayerAccessory(
                             track = track,
                             slot = com.shiny.music.ui.liquid.player.VideoSlot.Mini,
                             leader = { playerConnection.player },
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(miniCorner)),
                         )
                     }
                 }

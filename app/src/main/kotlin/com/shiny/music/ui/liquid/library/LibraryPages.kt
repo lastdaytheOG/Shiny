@@ -70,6 +70,7 @@ import com.shiny.music.db.entities.Album
 import com.shiny.music.db.entities.Song
 import com.shiny.music.ui.component.CreatePlaylistDialog
 import com.shiny.music.ui.liquid.Artwork
+import com.shiny.music.ui.liquid.customize.withCoverRounding
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidActions
 import com.shiny.music.ui.liquid.PageMargin
@@ -674,7 +675,7 @@ fun LibraryPlaylistsPage(
                     title = stringResource(R.string.liquid_liked_songs),
                     subtitle = null,
                     artwork = null,
-                    leading = { LikedArt(Modifier.size(RowCover).clip(RowCoverShape)) },
+                    leading = { LikedArt(Modifier.size(RowCover).clip(RowCoverShape.withCoverRounding())) },
                     onClick = { navController.navigate("auto_playlist/liked") },
                 )
             }
@@ -708,7 +709,7 @@ private fun GlyphTile(icon: ImageVector) {
     Box(
         Modifier
             .size(RowCover)
-            .clip(RowCoverShape)
+            .clip(RowCoverShape.withCoverRounding())
             .background(libraryPalette().tileHigh),
         contentAlignment = Alignment.Center,
     ) {
@@ -772,6 +773,7 @@ fun SongPosterStack(
             onBack = onBack,
             actions = stackActions,
             rail = rail,
+            swipeOf = { it.toMediaMetadata() },
         )
     }
 }

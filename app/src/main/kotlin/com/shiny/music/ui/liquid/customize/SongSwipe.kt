@@ -94,8 +94,6 @@ private val SlabInset = 10.dp
 private val PillPadding = 13.dp
 private val PillIconSize = 18.dp
 private val PillLabelSpacing = 6.dp
-private val PillIdle = Color.White.copy(alpha = 0.12f)
-private val SlabColor = Color.White.copy(alpha = 0.08f)
 private const val Resistance = 0.35f
 private const val SwipeHoldMillis = 650L
 
@@ -115,6 +113,9 @@ fun SongSwipeBox(
     val scope = rememberCoroutineScope()
     val right by rememberEnumPreference(CustomizePrefs.SwipeRight, DefaultSwipeRight)
     val left by rememberEnumPreference(CustomizePrefs.SwipeLeft, DefaultSwipeLeft)
+    val ink = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+    val pillIdle = ink.copy(alpha = 0.12f)
+    val slabColor = ink.copy(alpha = 0.08f)
 
     val startAction = right
     val endAction = left
@@ -222,6 +223,8 @@ fun SongSwipeBox(
                 icon = startAction.icon,
                 label = runner.label(startAction),
                 color = startAction.color,
+                pillIdle = pillIdle,
+                idleInk = ink,
                 atStart = true,
                 room = { (offset - pillRoom).coerceAtLeast(0f) },
                 rowHeight = rowSize.height,
@@ -235,6 +238,8 @@ fun SongSwipeBox(
                 icon = endAction.icon,
                 label = runner.label(endAction),
                 color = endAction.color,
+                pillIdle = pillIdle,
+                idleInk = ink,
                 atStart = false,
                 room = { (-offset - pillRoom).coerceAtLeast(0f) },
                 rowHeight = rowSize.height,
@@ -251,7 +256,7 @@ fun SongSwipeBox(
                     if (strength > 0f) {
                         val inset = SlabInset.toPx()
                         drawRoundRect(
-                            color = SlabColor.copy(alpha = SlabColor.alpha * strength),
+                            color = slabColor.copy(alpha = slabColor.alpha * strength),
                             topLeft = Offset(inset, 0f),
                             size = androidx.compose.ui.geometry.Size(size.width - inset * 2f, size.height),
                             cornerRadius = CornerRadius(size.height / 2f),
@@ -367,6 +372,8 @@ private fun BoxScope.SwipePill(
     icon: Int,
     label: String,
     color: Color,
+    pillIdle: Color,
+    idleInk: Color,
     atStart: Boolean,
     room: () -> Float,
     rowHeight: Int,
@@ -383,7 +390,9 @@ private fun BoxScope.SwipePill(
     androidx.compose.runtime.SideEffect { onNeed(need) }
 
     val width by animateFloatAsState(room().coerceIn(0f, need), spring(dampingRatio = 0.72f, stiffness = 1100f), label = "pillWidth")
-    val fill by animateColorAsState(if (armed || fired) color else PillIdle, spring(stiffness = 700f), label = "pillFill")
+    val fill by animateColorAsState(if (armed || fired) color else pillIdle, spring(stiffness = 700f), label = "pillFill")
+    val contentTint by animateColorAsState(if (armed || fired) Color.White else idleInk, spring(stiffness = 700f), label = "pillTint")
+    val expandOrigin = if (atStart) androidx.compose.ui.AbsoluteAlignment.Left else androidx.compose.ui.AbsoluteAlignment.Right
     val bump = remember { Animatable(1f) }
     LaunchedEffect(armed, fired) {
         if (armed || fired) {
@@ -394,7 +403,7 @@ private fun BoxScope.SwipePill(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .align(if (atStart) Alignment.CenterStart else Alignment.CenterEnd)
+            .align(if (atStart) androidx.compose.ui.AbsoluteAlignment.CenterLeft else androidx.compose.ui.AbsoluteAlignment.CenterRight)
             .padding(horizontal = PillEdgeInset)
             .layout { measurable, _ ->
 
@@ -410,7 +419,7 @@ private fun BoxScope.SwipePill(
             Icon(
                 painter = painterResource(icon),
                 contentDescription = label,
-                tint = Color.White,
+                tint = contentTint,
                 modifier = Modifier
                     .size(PillIconSize)
                     .graphicsLayer {
@@ -423,12 +432,12 @@ private fun BoxScope.SwipePill(
             )
             AnimatedVisibility(
                 visible = armed,
-                enter = expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 700f), expandFrom = Alignment.Start) + fadeIn(tween(160)),
-                exit = shrinkHorizontally(tween(140), shrinkTowards = Alignment.Start) + fadeOut(tween(100)),
+                enter = expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 700f), expandFrom = expandOrigin) + fadeIn(tween(160)),
+                exit = shrinkHorizontally(tween(140), shrinkTowards = expandOrigin) + fadeOut(tween(100)),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Spacer(Modifier.width(PillLabelSpacing))
-                    Text(text = label, style = labelStyle, color = Color.White, maxLines = 1, softWrap = false)
+                    Text(text = label, style = labelStyle, color = contentTint, maxLines = 1, softWrap = false)
                 }
             }
         }

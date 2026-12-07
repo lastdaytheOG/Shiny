@@ -140,6 +140,9 @@ object CustomizeLook {
             get() = if (!animations) 0f else systemScale / speed.coerceAtLeast(0.1f)
     }
 
+    val effectiveSpeed: Float
+        get() = if (!animations || systemScale <= 0f) 0f else speed.coerceAtLeast(0.1f) / systemScale
+
     private var observer: ContentObserver? = null
 
     fun followSystemScale(context: Context) {

@@ -1482,7 +1482,8 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            val liquidPagerInstant = LocalShinyAppearance.current.transitions == PageTransitions.Instant
+                            val liquidPagerInstant = LocalShinyAppearance.current.transitions == PageTransitions.Instant ||
+                                !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
                             val commitLiquidPage: (Int) -> Unit = remember(onNavItemClick, enableHaptics) {
                                 { target ->
                                     val screen = when (target) {

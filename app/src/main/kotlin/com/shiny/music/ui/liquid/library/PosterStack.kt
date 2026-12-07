@@ -254,6 +254,7 @@ private fun Poster(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier,
+    swipe: com.shiny.music.models.MediaMetadata? = null,
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -261,20 +262,23 @@ private fun Poster(
         if (value == null && artwork != null) value = loadArtworkTones(context, artwork)
     }
     val fill = animateColorAsState(posterFill(tones), tween(420), label = "posterFill")
-    Box(
-        modifier
-            .drawBehind { drawRect(fill.value) }
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-                onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongClick()
-                },
-            )
-            .semantics(mergeDescendants = true) {},
-    ) {
+    Box(modifier) {
+        com.shiny.music.ui.liquid.customize.SongSwipeBox(song = swipe, modifier = Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawBehind { drawRect(fill.value) }
+                    .combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick,
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongClick()
+                        },
+                    )
+                    .semantics(mergeDescendants = true) {},
+            ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -306,6 +310,8 @@ private fun Poster(
                 .padding(top = 30.dp, end = 15.dp)
                 .size(ArtSize),
         )
+        }
+        }
     }
 }
 
@@ -349,6 +355,7 @@ private fun <T> PosterStack(
     modifier: Modifier = Modifier,
     entrance: Boolean = false,
     enabled: Boolean = true,
+    swipeOf: ((T) -> com.shiny.music.models.MediaMetadata?)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val born = remember { System.nanoTime() }
@@ -389,6 +396,7 @@ private fun <T> PosterStack(
                 onClick = { onOpen(index) },
                 onLongClick = { onMenu(item) },
                 modifier = Modifier.stackSlot(metrics, appear),
+                swipe = swipeOf?.invoke(item),
             )
         }
     }
@@ -469,6 +477,7 @@ fun <T> PosterStackPage(
     actions: List<StackAction> = emptyList(),
     rail: PosterRail? = null,
     captionOf: ((T) -> String?)? = null,
+    swipeOf: ((T) -> com.shiny.music.models.MediaMetadata?)? = null,
 ) {
     val colors = Liquid.colors
     val density = LocalDensity.current
@@ -571,6 +580,7 @@ fun <T> PosterStackPage(
                 onOpen = { onOpen(items, it) },
                 onMenu = onMenu,
                 enabled = !searching,
+                swipeOf = swipeOf,
             )
         }
 
@@ -630,6 +640,7 @@ fun <T> PosterStackPage(
                         },
                         onMenu = onMenu,
                         entrance = true,
+                        swipeOf = swipeOf,
                     )
                 }
             } else {

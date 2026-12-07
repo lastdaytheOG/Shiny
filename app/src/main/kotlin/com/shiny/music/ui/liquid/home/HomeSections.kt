@@ -926,7 +926,7 @@ private fun CoverMosaic(covers: List<String>, tint: Color, side: androidx.compos
     Box(
         Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(artworkRadius(side).coerceAtLeast(6.dp)))
+            .clip(RoundedCornerShape(artworkRadius(side).coerceAtLeast(6.dp)).withCoverRounding())
             .background(tint),
     ) {
         when {

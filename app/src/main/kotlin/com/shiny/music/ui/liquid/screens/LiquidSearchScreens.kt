@@ -1108,8 +1108,9 @@ fun LiquidSearchResultScreen(
 @Composable
 private fun TopResultCard(item: YTItem, actions: LiquidActions, active: Boolean, playing: Boolean) {
     val interaction = remember { MutableInteractionSource() }
-    val blur = remember {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+    val elementBlur = com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur
+    val blur = remember(elementBlur) {
+        if (elementBlur && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
             android.graphics.RenderEffect.createBlurEffect(70f, 70f, android.graphics.Shader.TileMode.CLAMP).asComposeRenderEffect()
         } else {
             null

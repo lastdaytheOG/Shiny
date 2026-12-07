@@ -13,7 +13,11 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -48,7 +52,7 @@ import com.shiny.music.ui.liquid.customize.PlayerStyle
 import com.shiny.music.ui.menu.PlayerMenu
 
 @Composable
-internal fun AlternatePlayer(style: PlayerStyle, sheet: BottomSheetState, navController: NavController) {
+internal fun AlternatePlayer(style: PlayerStyle, sheet: BottomSheetState, navController: NavController, swipeAnywhere: Boolean = true) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val context = LocalContext.current
     val menuState = LocalMenuState.current
@@ -69,14 +73,19 @@ internal fun AlternatePlayer(style: PlayerStyle, sheet: BottomSheetState, navCon
     BackHandler(enabled = sheet.isExpanded && !menuOpen && mode != StyleMode.Stage) { mode = StyleMode.Stage }
     BackHandler(enabled = sheet.isExpanded && !menuOpen && mode == StyleMode.Stage) { sheet.collapseSoft() }
 
-    DisposableEffect(sheet.isExpanded) {
+    val applied = sheet.isExpanded
+    DisposableEffect(applied) {
         val window = (context as? android.app.Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         val wasLight = controller?.isAppearanceLightStatusBars
-        if (sheet.isExpanded) controller?.isAppearanceLightStatusBars = false
+        if (applied) controller?.isAppearanceLightStatusBars = false
         onDispose {
-            if (wasLight != null && sheet.isExpanded) controller.isAppearanceLightStatusBars = wasLight
+            if (wasLight != null && applied) controller.isAppearanceLightStatusBars = wasLight
         }
+    }
+    val paneNestedScroll = remember(swipeAnywhere, sheet) {
+        if (swipeAnywhere) sheet.preUpPostDownNestedScrollConnection
+        else object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {}
     }
 
     val wordsLed = style == PlayerStyle.Dial || style == PlayerStyle.Poster || style == PlayerStyle.PosterRing || style.bedside
@@ -116,7 +125,7 @@ internal fun AlternatePlayer(style: PlayerStyle, sheet: BottomSheetState, navCon
     }
     val song = StyleSong(metadata, isPlaying, canPrevious, canNext, clock, tones, seekWithClock)
     val editPlayer = LocalEditPlayer.current
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val statusTop = WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)).asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Box(
@@ -163,12 +172,12 @@ internal fun AlternatePlayer(style: PlayerStyle, sheet: BottomSheetState, navCon
                         positionProvider = { clock.positionMs },
                         onSeek = seekWithClock.seek,
                         contentPadding = padding,
-                        nestedScrollConnection = sheet.preUpPostDownNestedScrollConnection,
+                        nestedScrollConnection = paneNestedScroll,
                         horizontalPadding = 8.dp,
                     )
                     StyleMode.Queue -> LiquidQueuePane(
                         contentPadding = padding,
-                        nestedScrollConnection = sheet.preUpPostDownNestedScrollConnection,
+                        nestedScrollConnection = paneNestedScroll,
                         backdrop = null,
                         compact = true,
                     )

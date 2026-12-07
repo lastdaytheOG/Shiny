@@ -148,7 +148,8 @@ fun LiquidTopLevelPager(
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val instantTransitions = LocalShinyAppearance.current.transitions == PageTransitions.Instant
+    val instantTransitions = LocalShinyAppearance.current.transitions == PageTransitions.Instant ||
+        !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
     val stateHolder = rememberSaveableStateHolder()
     val pageRoutes = remember {
         listOf(Screens.Home.route, Screens.Explore.route, Screens.Library.route)
