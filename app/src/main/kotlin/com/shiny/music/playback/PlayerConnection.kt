@@ -250,6 +250,16 @@ class PlayerConnection(
         }
     }
 
+    fun replaceQueueItem(oldId: String, newItem: MediaItem, playIfCurrent: Boolean = false): Boolean {
+        if (gate?.interceptEnqueue(listOf(newItem), next = true) == true) return false
+        return try {
+            service.replaceQueueItem(oldId, newItem, playIfCurrent)
+        } catch (e: Exception) {
+            Timber.tag(TAG).e(e, "Error in replaceQueueItem")
+            false
+        }
+    }
+
     fun loadMoreQueuePage() = service.loadMoreQueuePage()
 
     fun moveUpcoming(mediaIndex: Int, toUpcomingSlot: Int) = service.moveUpcoming(mediaIndex, toUpcomingSlot)
@@ -431,6 +441,7 @@ class PlayerConnection(
         timeline: Timeline,
         reason: Int,
     ) {
+        mediaMetadata.value = player.currentMetadata
         queueWindows.value = player.getQueueWindows()
         queueTitle.value = service.queueTitle
         currentMediaItemIndex.value = player.currentMediaItemIndex
