@@ -11,6 +11,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.FilterQuality
@@ -378,6 +379,8 @@ internal class PosterStage {
     private var shown: PosterLayers? = null
     private var groundPixels = IntArray(0)
     private var veilPixels = IntArray(0)
+    private var fromGround = IntArray(0)
+    private var fromVeil = IntArray(0)
     private var groundBitmap: Bitmap? = null
     private var veilBitmap: Bitmap? = null
     private var groundImage: ImageBitmap? = null
@@ -403,8 +406,10 @@ internal class PosterStage {
             return
         }
         // From whatever is on screen now, which may itself be part-way between two covers.
-        val fromGround = groundPixels.copyOf()
-        val fromVeil = veilPixels.copyOf()
+        if (fromGround.size != groundPixels.size) fromGround = IntArray(groundPixels.size)
+        System.arraycopy(groundPixels, 0, fromGround, 0, groundPixels.size)
+        if (fromVeil.size != veilPixels.size) fromVeil = IntArray(veilPixels.size)
+        System.arraycopy(veilPixels, 0, fromVeil, 0, veilPixels.size)
         shown = target
         easing = true
         animate(0f, 1f, animationSpec = tween(PosterBlendMillis, easing = FastOutSlowInEasing)) { t, _ ->
@@ -497,12 +502,17 @@ internal fun rememberPosterStage(
 ): PosterStage {
     val stage = remember { PosterStage() }
     val source by rememberPosterSource(artworkUrl, enabled)
-    val target = remember(source, geometry, atmosphere, amoled) {
+    val target by produceState<PosterLayers?>(null, source, geometry, atmosphere, amoled) {
         val s = source
-        if (s != null && geometry != null) bakePosterLayers(s, geometry, atmosphere, amoled) else null
+        val g = geometry
+        value = if (s != null && g != null) {
+            withContext(Dispatchers.Default) { bakePosterLayers(s, g, atmosphere, amoled) }
+        } else {
+            null
+        }
     }
     LaunchedEffect(target, enabled) {
-        if (!enabled) stage.clear() else if (target != null) stage.show(target)
+        if (!enabled) stage.clear() else if (target != null) stage.show(target!!)
     }
     return stage
 }
