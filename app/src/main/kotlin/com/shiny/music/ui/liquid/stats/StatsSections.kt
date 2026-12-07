@@ -22,7 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -68,22 +68,23 @@ internal fun StatsAmbient(scrolled: () -> Float, modifier: Modifier = Modifier) 
             .fillMaxWidth()
             .height(620.dp)
             .graphicsLayerFade(scrolled)
-            .drawBehind {
-                drawRect(
-                    Brush.radialGradient(
-                        listOf(accent.copy(alpha = if (dark) 0.42f else 0.26f), Color.Transparent),
-                        center = Offset(size.width * 0.12f, size.height * 0.10f),
-                        radius = size.width * 1.05f,
-                    ),
+            .drawWithCache {
+                val accentBrush = Brush.radialGradient(
+                    listOf(accent.copy(alpha = if (dark) 0.42f else 0.26f), Color.Transparent),
+                    center = Offset(size.width * 0.12f, size.height * 0.10f),
+                    radius = size.width * 1.05f,
                 )
-                drawRect(
-                    Brush.radialGradient(
-                        listOf(StatsViolet.copy(alpha = if (dark) 0.30f else 0.20f), Color.Transparent),
-                        center = Offset(size.width * 0.98f, size.height * 0.34f),
-                        radius = size.width * 0.85f,
-                    ),
+                val violetBrush = Brush.radialGradient(
+                    listOf(StatsViolet.copy(alpha = if (dark) 0.30f else 0.20f), Color.Transparent),
+                    center = Offset(size.width * 0.98f, size.height * 0.34f),
+                    radius = size.width * 0.85f,
                 )
-                drawRect(Brush.verticalGradient(0.55f to Color.Transparent, 1f to background))
+                val fadeBrush = Brush.verticalGradient(0.55f to Color.Transparent, 1f to background)
+                onDrawBehind {
+                    drawRect(accentBrush)
+                    drawRect(violetBrush)
+                    drawRect(fadeBrush)
+                }
             },
     )
 }
@@ -107,14 +108,13 @@ internal fun TodayCard(total: PeriodTotal, modifier: Modifier = Modifier) {
         modifier
             .fillMaxWidth()
             .statsGlass(HeroShape)
-            .drawBehind {
-                drawRect(
-                    Brush.radialGradient(
-                        listOf(c.accent.copy(alpha = if (c.isDark) 0.22f else 0.12f), Color.Transparent),
-                        center = Offset(0f, 0f),
-                        radius = size.width * 0.9f,
-                    ),
+            .drawWithCache {
+                val glow = Brush.radialGradient(
+                    listOf(c.accent.copy(alpha = if (c.isDark) 0.22f else 0.12f), Color.Transparent),
+                    center = Offset(0f, 0f),
+                    radius = size.width * 0.9f,
                 )
+                onDrawBehind { drawRect(glow) }
             }
             .clearAndSetSemantics { contentDescription = description }
             .padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 22.dp),
@@ -268,23 +268,58 @@ internal fun DayHeader(day: HistoryDay, today: LocalDate, modifier: Modifier = M
     }
 }
 
+private object StatsFormatters {
+    private var locale: Locale? = null
+    private var monthDayFmt: DateTimeFormatter? = null
+    private var longDateFmt: DateTimeFormatter? = null
+    private var shortTimeFmt: DateTimeFormatter? = null
+
+    private fun ensureLocale(): Locale {
+        val current = Locale.getDefault()
+        if (current != locale) {
+            locale = current
+            monthDayFmt = null
+            longDateFmt = null
+            shortTimeFmt = null
+        }
+        return current
+    }
+
+    fun monthDay(): DateTimeFormatter {
+        val l = ensureLocale()
+        return monthDayFmt ?: DateTimeFormatter.ofPattern(
+            android.text.format.DateFormat.getBestDateTimePattern(l, "EEEEdMMMM"),
+            l,
+        ).also { monthDayFmt = it }
+    }
+
+    fun longDate(): DateTimeFormatter {
+        val l = ensureLocale()
+        return longDateFmt ?: DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
+            .withLocale(l)
+            .also { longDateFmt = it }
+    }
+
+    fun shortTime(): DateTimeFormatter {
+        val l = ensureLocale()
+        return shortTimeFmt ?: DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+            .withLocale(l)
+            .also { shortTimeFmt = it }
+    }
+}
+
 private fun dayLabel(date: LocalDate, today: LocalDate): String {
     val locale = Locale.getDefault()
     return when {
         date.isAfter(today.minusDays(7)) -> date.dayOfWeek.getDisplayName(DayStyle.FULL, locale)
-        date.year == today.year -> DateTimeFormatter.ofPattern(
-            android.text.format.DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM"),
-            locale,
-        ).format(date)
-        else -> DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale).format(date)
+        date.year == today.year -> StatsFormatters.monthDay().format(date)
+        else -> StatsFormatters.longDate().format(date)
     }
 }
 
-private val TimeFormat: DateTimeFormatter get() = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(Locale.getDefault())
-
 @Composable
 internal fun HistoryRow(play: HistoryPlay, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
-    val time = remember(play.at) { TimeFormat.format(play.at) }
+    val time = remember(play.at) { StatsFormatters.shortTime().format(play.at) }
     SongRow(
         title = play.song.title,
         subtitle = play.song.artists.joinToString { it.name },
