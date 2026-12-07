@@ -246,13 +246,14 @@ object SongVideoLookup {
     private val brackets = Regex("""[(\[][^)\]]*[)\]]""")
     private val noise = Regex("""\b(official|music|video|lyrics?|lyrical|audio|hd|4k|remastered|full|song|visualizer|mv)\b""")
     private val feat = Regex("""\b(feat|ft|featuring)\b.*""")
+    private val artistNoise = Regex("""vevo|\s-\stopic|official""")
     private val junk = Regex("""[^\p{L}\p{N}]+""")
 
     private fun normalizeTitle(raw: String): String =
         raw.lowercase().replace(brackets, " ").replace(feat, " ").replace(noise, " ").replace(junk, "")
 
     private fun normalizeArtist(raw: String): String =
-        raw.lowercase().replace(Regex("""vevo|\s-\stopic|official"""), "").replace(junk, "")
+        raw.lowercase().replace(artistNoise, "").replace(junk, "")
 }
 
 /** The song's video, if it has one, looked up once the song has settled for a moment. */
