@@ -19,7 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -167,6 +167,7 @@ fun CoverRing(
         }
     }
 
+    val labelCache = remember { RingTimeLabelCache() }
     Spacer(
         modifier = modifier
             .then(
@@ -220,22 +221,33 @@ fun CoverRing(
                     }
                 }
             )
-            .drawBehind {
-                frame.longValue
-                val c = currentCircle
-                val geometry = RingGeometry(c, size, density, side)
-                val e = state.expand.value
-                if (visualizer) {
-                    drawBars(geometry, bars, e, preview = !live)
-                }
-                val duration = connection?.player?.duration?.takeIf { it > 0 } ?: 0L
+            .drawWithCache {
+                var cachedCircle: RingCircle? = null
+                var cachedGeometry: RingGeometry? = null
+                onDrawBehind {
+                    frame.longValue
+                    val c = currentCircle
+                    val geometry = if (cachedGeometry != null && cachedCircle == c) {
+                        cachedGeometry!!
+                    } else {
+                        RingGeometry(c, size, density, side).also {
+                            cachedCircle = c
+                            cachedGeometry = it
+                        }
+                    }
+                    val e = state.expand.value
+                    if (visualizer) {
+                        drawBars(geometry, bars, e, preview = !live)
+                    }
+                    val duration = connection?.player?.duration?.takeIf { it > 0 } ?: 0L
 
-                val at = when {
-                    state.scrubMs >= 0L -> state.scrubMs
-                    live -> position.positionMs()
-                    else -> (duration * 0.38f).toLong()
+                    val at = when {
+                        state.scrubMs >= 0L -> state.scrubMs
+                        live -> position.positionMs()
+                        else -> (duration * 0.38f).toLong()
+                    }
+                    drawSeekArc(geometry, e, if (duration > 0) at.toFloat() / duration else 0.38f, at, duration, measurer, labelStyle, labelCache)
                 }
-                drawSeekArc(geometry, e, if (duration > 0) at.toFloat() / duration else 0.38f, at, duration, measurer, labelStyle)
             },
     )
 }
@@ -374,6 +386,31 @@ private fun DrawScope.drawBars(g: RingGeometry, bars: BarLevels, e: Float, previ
     }
 }
 
+private class RingTimeLabelCache {
+    private var lastPosSec = -1L
+    private var lastPosStr = ""
+    private var lastDurSec = -1L
+    private var lastDurStr = ""
+
+    fun posText(ms: Long): String {
+        val sec = (ms / 1000L).coerceAtLeast(0L)
+        if (sec != lastPosSec) {
+            lastPosSec = sec
+            lastPosStr = com.shiny.music.ui.liquid.player.formatTime(sec * 1000L)
+        }
+        return lastPosStr
+    }
+
+    fun durText(ms: Long): String {
+        val sec = (ms / 1000L).coerceAtLeast(0L)
+        if (sec != lastDurSec) {
+            lastDurSec = sec
+            lastDurStr = com.shiny.music.ui.liquid.player.formatTime(ms)
+        }
+        return lastDurStr
+    }
+}
+
 private fun DrawScope.drawSeekArc(
     g: RingGeometry,
     e: Float,
@@ -382,6 +419,7 @@ private fun DrawScope.drawSeekArc(
     durationMs: Long,
     measurer: TextMeasurer,
     labelStyle: TextStyle,
+    labelCache: RingTimeLabelCache,
 ) {
     val r = g.barRadius(e)
     val (start, end) = g.barEnds(e)
@@ -407,8 +445,8 @@ private fun DrawScope.drawSeekArc(
     val shown = ((e - 0.3f) / 0.7f).coerceIn(0f, 1f)
     if (shown <= 0.001f || durationMs <= 0L) return
     val toward = kotlin.math.sign(sweep)
-    ringLabel(com.shiny.music.ui.liquid.player.formatTime(positionMs), g, start, r, outward = -toward, shown, measurer, labelStyle)
-    ringLabel(com.shiny.music.ui.liquid.player.formatTime(durationMs), g, end, r, outward = toward, shown, measurer, labelStyle)
+    ringLabel(labelCache.posText(positionMs), g, start, r, outward = -toward, shown, measurer, labelStyle)
+    ringLabel(labelCache.durText(durationMs), g, end, r, outward = toward, shown, measurer, labelStyle)
 }
 
 private fun DrawScope.ringLabel(
