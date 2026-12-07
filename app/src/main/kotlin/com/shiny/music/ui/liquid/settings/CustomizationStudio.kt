@@ -69,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -129,6 +130,7 @@ import com.shiny.music.ui.liquid.InterDisplay
 import com.shiny.music.ui.liquid.InterText
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidBackButton
+import com.shiny.music.ui.liquid.LocalPageCovered
 import com.shiny.music.ui.liquid.customize.AnimationSpeeds
 import com.shiny.music.ui.liquid.customize.BlurQuality
 import com.shiny.music.ui.liquid.customize.CustomizePrefs
@@ -154,6 +156,7 @@ import com.shiny.music.ui.liquid.appearance.LocalShinyAppearance
 import com.shiny.music.ui.liquid.appearance.PageTransitions
 import com.shiny.music.ui.liquid.glassPressScale
 import com.shiny.music.ui.liquid.liquidBottomPadding
+import com.shiny.music.ui.liquid.player.styles.ring.BlurEffectCache
 import com.shiny.music.ui.liquid.rememberGlassPress
 import com.shiny.music.ui.liquid.statusBarHeight
 import com.shiny.music.utils.rememberEnumPreference
@@ -240,7 +243,7 @@ fun CustomizeStudioScreen(navController: NavController) {
     var query by rememberSaveable { mutableStateOf("") }
     val connection = LocalPlayerConnection.current
     val metadata = connection?.mediaMetadata?.collectAsState()?.value
-    val shown = CustomiseSection.entries.filter { it.matches(query) }
+    val shown = remember(query) { CustomiseSection.entries.filter { it.matches(query) } }
     var selectedSection by rememberSaveable { mutableStateOf(CustomiseSection.Rounding) }
     val activeSection = shown.firstOrNull { it == selectedSection } ?: shown.firstOrNull()
     val reduceMotion = LocalShinyAppearance.current.transitions == PageTransitions.Instant || !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
@@ -555,34 +558,40 @@ private fun CustomiseSliderCard(
 
 @Composable
 private fun RoundingSwatch(radiusPx: Float, modifier: Modifier) {
-    Canvas(modifier = modifier) {
-        val r = radiusPx.coerceIn(0f, MaxCoverRadius).dp.toPx()
-        val left = size.width - SwatchWidth.toPx()
-        val bottom = SwatchHeight.toPx()
-        drawRoundRect(
-            color = SwatchColor,
-            topLeft = Offset(left, -r),
-            size = Size(size.width - left + r, bottom + r),
-            cornerRadius = CornerRadius(r, r),
-        )
-        val gap = ArcGap.toPx()
-        val tail = ArcTail.toPx()
-        val arcR = r + gap
-        val x = left - gap
-        val y = bottom + gap
-        val path = Path().apply {
-            moveTo(x, y - arcR - tail)
-            lineTo(x, y - arcR)
-            arcTo(
-                rect = Rect(left = x, top = y - arcR * 2f, right = x + arcR * 2f, bottom = y),
-                startAngleDegrees = 180f,
-                sweepAngleDegrees = -90f,
-                forceMoveTo = false,
-            )
-            lineTo(x + arcR + tail, y)
-        }
-        drawPath(path = path, color = Color.White, style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round))
-    }
+    val clampedRadius = radiusPx.coerceIn(0f, MaxCoverRadius)
+    Box(
+        modifier = modifier.drawWithCache {
+            val r = clampedRadius.dp.toPx()
+            val left = size.width - SwatchWidth.toPx()
+            val bottom = SwatchHeight.toPx()
+            val gap = ArcGap.toPx()
+            val tail = ArcTail.toPx()
+            val arcR = r + gap
+            val x = left - gap
+            val y = bottom + gap
+            val path = Path().apply {
+                moveTo(x, y - arcR - tail)
+                lineTo(x, y - arcR)
+                arcTo(
+                    rect = Rect(left = x, top = y - arcR * 2f, right = x + arcR * 2f, bottom = y),
+                    startAngleDegrees = 180f,
+                    sweepAngleDegrees = -90f,
+                    forceMoveTo = false,
+                )
+                lineTo(x + arcR + tail, y)
+            }
+            val stroke = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
+            onDrawBehind {
+                drawRoundRect(
+                    color = SwatchColor,
+                    topLeft = Offset(left, -r),
+                    size = Size(size.width - left + r, bottom + r),
+                    cornerRadius = CornerRadius(r, r),
+                )
+                drawPath(path = path, color = Color.White, style = stroke)
+            }
+        },
+    )
 }
 
 @Composable
@@ -1282,6 +1291,8 @@ private fun pullAt(seconds: Float): Float {
 
 @Composable
 private fun loopSeconds(periodSeconds: Float): () -> Float {
+    val covered = LocalPageCovered.current.value
+    if (covered) return { 0f }
     val infinite = rememberInfiniteTransition(label = "customiseLoop")
     val t = infinite.animateFloat(
         initialValue = 0f,
@@ -1626,35 +1637,23 @@ private fun SongListStylePreview(style: SongListStyle, coverRadius: Dp) {
             StackPreviewCard(Color(0xFF6A5E1C), 1f, 56.dp, 74.dp, focused = true)
         }
         SongListStyle.Spiral -> Box(Modifier.fillMaxSize().padding(top = 14.dp), contentAlignment = Alignment.TopCenter) {
-            val pills = listOf(
-                Triple(Color(0xFFB5A465), 1.00f, 0.dp to (-5f)),
-                Triple(Color(0xFF9C82BA), 0.90f, 18.dp to 2f),
-                Triple(Color(0xFFC68A6E), 0.81f, 34.dp to 6f),
-                Triple(Color(0xFF839B73), 0.72f, 48.dp to 4f),
-                Triple(Color(0xFF4764C8), 0.63f, 61.dp to (-4f)),
-                Triple(Color(0xFF4E8377), 0.54f, 73.dp to (-7f)),
-                Triple(Color(0xFF6B4C7C), 0.45f, 84.dp to (-3f)),
-                Triple(Color(0xFF3E4452), 0.36f, 94.dp to 3f),
-            )
-            pills.asReversed().forEachIndexed { revIdx, (fill, scale, pos) ->
-                val (topDp, rot) = pos
-                val idx = pills.lastIndex - revIdx
-                val xOff = kotlin.math.sin(idx * 0.62 - 0.3).toFloat() * 10f
+            SpiralPreviewPills.asReversed().forEachIndexed { revIdx, pill ->
+                val idx = SpiralPreviewPills.lastIndex - revIdx
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .padding(top = topDp)
+                        .padding(top = pill.topDp)
                         .graphicsLayer {
-                            translationX = xOff * density
-                            scaleX = scale
-                            scaleY = scale
-                            rotationZ = rot
-                            alpha = (1f - idx * 0.08f).coerceIn(0.3f, 1f)
+                            translationX = pill.xOffDp * density
+                            scaleX = pill.scale
+                            scaleY = pill.scale
+                            rotationZ = pill.rot
+                            alpha = pill.alpha
                         }
                         .width(82.dp)
                         .height(20.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(fill)
+                        .background(pill.fill)
                         .padding(horizontal = 3.dp),
                 ) {
                     Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.dp)).background(ArtLight))
@@ -1724,7 +1723,7 @@ private fun BlurLivePreview(on: Boolean, progressive: Boolean, quality: BlurQual
                     .height(200.dp)
                     .graphicsLayer {
                         val r = radius.toPx()
-                        renderEffect = if (r > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) BlurEffect(r, r, TileMode.Clamp) else null
+                        renderEffect = if (r > 0f) BlurEffectCache.get(r) else null
                     },
             )
             Box(
@@ -1798,7 +1797,9 @@ private fun BlurPreviewPage(modifier: Modifier) {
 private fun ElementBlurPreview(on: Boolean) {
     val focus = remember { Animatable(0f) }
     val blurOn by rememberUpdatedState(on)
-    LaunchedEffect(Unit) {
+    val covered by LocalPageCovered.current
+    LaunchedEffect(covered) {
+        if (covered) return@LaunchedEffect
         while (true) {
             focus.animateTo(1f, tween(700, easing = FastOutSlowInEasing))
             delay(900)
@@ -1818,7 +1819,7 @@ private fun ElementBlurPreview(on: Boolean) {
                     scaleY = zoom
                     alpha = 0.35f + 0.65f * f
                     val r = (1f - f) * 10.dp.toPx()
-                    renderEffect = if (blurOn && r > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) BlurEffect(r, r, TileMode.Clamp) else null
+                    renderEffect = if (blurOn && r > 0.5f) BlurEffectCache.get(r) else null
                 }
                 .drawBehind { drawCircle(Color.White, radius = 13.dp.toPx()) },
         )
@@ -1828,7 +1829,9 @@ private fun ElementBlurPreview(on: Boolean) {
 @Composable
 private fun AnimationPreview(enabled: Boolean) {
     val travel = remember { Animatable(0f) }
-    LaunchedEffect(enabled) {
+    val covered by LocalPageCovered.current
+    LaunchedEffect(enabled, covered) {
+        if (covered) return@LaunchedEffect
         var target = if (travel.value > 0.5f) 0f else 1f
         while (true) {
             if (enabled) travel.animateTo(target, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessLow)) else travel.snapTo(target)
@@ -1859,6 +1862,37 @@ private fun AnimationPreview(enabled: Boolean) {
     }
 }
 
+private data class SpiralPreviewPill(
+    val fill: Color,
+    val scale: Float,
+    val topDp: Dp,
+    val rot: Float,
+    val xOffDp: Float,
+    val alpha: Float,
+)
+
+private val SpiralPreviewPills = listOf(
+    Triple(Color(0xFFB5A465), 1.00f, 0.dp to (-5f)),
+    Triple(Color(0xFF9C82BA), 0.90f, 18.dp to 2f),
+    Triple(Color(0xFFC68A6E), 0.81f, 34.dp to 6f),
+    Triple(Color(0xFF839B73), 0.72f, 48.dp to 4f),
+    Triple(Color(0xFF4764C8), 0.63f, 61.dp to (-4f)),
+    Triple(Color(0xFF4E8377), 0.54f, 73.dp to (-7f)),
+    Triple(Color(0xFF6B4C7C), 0.45f, 84.dp to (-3f)),
+    Triple(Color(0xFF3E4452), 0.36f, 94.dp to 3f),
+).mapIndexed { idx, (fill, scale, pos) ->
+    SpiralPreviewPill(
+        fill = fill,
+        scale = scale,
+        topDp = pos.first,
+        rot = pos.second,
+        xOffDp = kotlin.math.sin(idx * 0.62 - 0.3).toFloat() * 10f,
+        alpha = (1f - idx * 0.08f).coerceIn(0.3f, 1f),
+    )
+}
+
+private data class PreviewLinePhase(val active: Boolean, val past: Boolean, val lit: Int)
+
 private val PreviewLines = listOf(
     Triple(0f, 1.6f, "if i am a stone"),
     Triple(1.7f, 3.7f, "would you still love me?"),
@@ -1882,28 +1916,35 @@ private fun LyricsLivePreview(style: LyricsStyle) {
 @Composable
 private fun LyricPreviewLine(style: LyricsStyle, index: Int, start: Float, end: Float, text: String, time: () -> Float, alignEnd: Boolean) {
     val words = remember(text) { text.split(' ') }
-    val now = time()
-    val active = now >= start && now < end + 0.15f
-    val past = now >= end + 0.15f
-    val progress = ((now - start) / (end - start)).coerceIn(0f, 1f)
-    val lit = if (style.words) (progress * words.size).toInt().coerceIn(0, words.size) else if (now >= start) words.size else 0
-    val lift by animateFloatAsState(if (active) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = 300f), label = "lyricLift")
+    val phase by remember(style.words, start, end, words.size) {
+        derivedStateOf {
+            val now = time()
+            val active = now >= start && now < end + 0.15f
+            val past = now >= end + 0.15f
+            val progress = ((now - start) / (end - start)).coerceIn(0f, 1f)
+            val lit = if (style.words) (progress * words.size).toInt().coerceIn(0, words.size) else if (now >= start) words.size else 0
+            PreviewLinePhase(active, past, lit)
+        }
+    }
+    val lift by animateFloatAsState(if (phase.active) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = 300f), label = "lyricLift")
     val delayPx = if (style.cascade) index * 2f else 0f
-    val annotated = buildAnnotatedString {
-        words.forEachIndexed { i, word ->
-            val on = active && i < lit
-            withStyle(
-                SpanStyle(
-                    color = when {
-                        on -> Color.White
-                        past -> Color.White.copy(alpha = 0.3f)
-                        else -> Color.White.copy(alpha = 0.32f)
-                    },
-                    shadow = if (on && style.glow) Shadow(Color.White.copy(alpha = 0.8f), blurRadius = 10f) else null,
-                    baselineShift = if (on && style.rise) androidx.compose.ui.text.style.BaselineShift(0.08f) else null,
-                ),
-            ) { append(word) }
-            if (i < words.lastIndex) append(' ')
+    val annotated = remember(words, phase, style.glow, style.rise) {
+        buildAnnotatedString {
+            words.forEachIndexed { i, word ->
+                val on = phase.active && i < phase.lit
+                withStyle(
+                    SpanStyle(
+                        color = when {
+                            on -> Color.White
+                            phase.past -> Color.White.copy(alpha = 0.3f)
+                            else -> Color.White.copy(alpha = 0.32f)
+                        },
+                        shadow = if (on && style.glow) Shadow(Color.White.copy(alpha = 0.8f), blurRadius = 10f) else null,
+                        baselineShift = if (on && style.rise) androidx.compose.ui.text.style.BaselineShift(0.08f) else null,
+                    ),
+                ) { append(word) }
+                if (i < words.lastIndex) append(' ')
+            }
         }
     }
     Text(
