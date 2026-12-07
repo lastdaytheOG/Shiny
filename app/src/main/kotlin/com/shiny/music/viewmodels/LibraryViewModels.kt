@@ -174,14 +174,15 @@ constructor(
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
+            val attempted = HashSet<String>()
             allArtists.collect { artists ->
                 artists
                     .map { it.artist }
                     .filter {
-                        it.thumbnailUrl == null || Duration.between(
+                        (it.thumbnailUrl == null || Duration.between(
                             it.lastUpdateTime,
                             LocalDateTime.now()
-                        ) > Duration.ofDays(10)
+                        ) > Duration.ofDays(10)) && attempted.add(it.id)
                     }.forEach { artist ->
                         YouTube.artist(artist.id).onSuccess { artistPage ->
                             database.query {
@@ -232,10 +233,11 @@ constructor(
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
+            val attempted = HashSet<String>()
             allAlbums.collect { albums ->
                 albums
                     .filter {
-                        it.album.songCount == 0
+                        it.album.songCount == 0 && attempted.add(it.id)
                     }.forEach { album ->
                         YouTube
                             .album(album.id)
@@ -437,10 +439,11 @@ constructor(
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
+            val attemptedAlbums = HashSet<String>()
             albums.collect { albums ->
                 albums
                     .filter {
-                        it.album.songCount == 0
+                        it.album.songCount == 0 && attemptedAlbums.add(it.id)
                     }.forEach { album ->
                         YouTube
                             .album(album.id)
@@ -460,15 +463,16 @@ constructor(
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
+            val attemptedArtists = HashSet<String>()
             artists.collect { artists ->
                 artists
                     .map { it.artist }
                     .filter {
-                        it.thumbnailUrl == null ||
+                        (it.thumbnailUrl == null ||
                                 Duration.between(
                                     it.lastUpdateTime,
                                     LocalDateTime.now(),
-                                ) > Duration.ofDays(10)
+                                ) > Duration.ofDays(10)) && attemptedArtists.add(it.id)
                     }.forEach { artist ->
                         YouTube.artist(artist.id).onSuccess { artistPage ->
                             database.query {
