@@ -890,4 +890,17 @@
 
     <!-- Under the Spotify import progress bar while the import waits for the network. -->
     <string name="spotify_import_waiting_network">Waiting for a connection. The import carries on by itself.</string>
+    <string name="choose_different_version">Choose different version</string>
+    <string name="choose_a_version">Choose a version</string>
+    <string name="version_kind_song">Song</string>
+    <string name="version_kind_music_video">Music video</string>
+    <string name="version_kind_upload">Upload</string>
+    <string name="version_in_your_library">In your library</string>
+    <string name="version_current">Current version</string>
+    <string name="version_same_length">Same length</string>
+    <string name="version_shorter">%1$s shorter</string>
+    <string name="version_longer">%1$s longer</string>
+    <string name="version_finding">Finding versions on YouTube…</string>
+    <string name="version_none_found">No versions found on YouTube</string>
+    <string name="version_try_again">Try again</string>
 </resources>
