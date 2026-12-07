@@ -57,7 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -221,17 +221,17 @@ private fun DialLines(song: StyleSong, lines: List<com.shiny.music.lyrics.Lyrics
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.22f to Color.Black,
-                            0.78f to Color.Black,
-                            1f to Color.Transparent,
-                        ),
-                        blendMode = BlendMode.DstIn,
+                .drawWithCache {
+                    val mask = Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.22f to Color.Black,
+                        0.78f to Color.Black,
+                        1f to Color.Transparent,
                     )
+                    onDrawWithContent {
+                        drawContent()
+                        drawRect(mask, blendMode = BlendMode.DstIn)
+                    }
                 },
         ) {
             itemsIndexed(lines, key = { i, line -> "$i:${line.time}" }) { i, line ->
