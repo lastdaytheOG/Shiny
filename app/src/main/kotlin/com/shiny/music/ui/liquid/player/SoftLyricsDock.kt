@@ -32,6 +32,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +57,8 @@ import com.shiny.music.lyrics.LyricsUtils
 import com.shiny.music.models.MediaMetadata
 import com.shiny.music.ui.liquid.LiquidIcons
 import com.shiny.music.ui.liquid.LiquidTypography
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * The soft player's foot: output on the left, queue on the right, and between and below
@@ -162,7 +165,7 @@ private fun LyricsPreview(
             )
 
             else -> {
-                val synced = remember(raw) { raw.startsWith("[") && Regex("\\[\\d+:\\d+").containsMatchIn(raw) }
+                val synced = remember(raw) { raw.startsWith("[") && SoftSyncedTagRegex.containsMatchIn(raw) }
                 if (!synced) {
                     val plain = remember(raw) { raw.lines().filter { it.isNotBlank() }.take(2) }
                     PreviewLines(first = plain.getOrNull(0).orEmpty(), second = plain.getOrNull(1), firstSung = false)
@@ -170,13 +173,27 @@ private fun LyricsPreview(
                     // AnimatedContent keeps outgoing content during its transition. Re-key it when
                     // the lyrics change so an index from the old timeline cannot address the new one.
                     key(raw) {
-                        val timeline = remember(raw) {
-                            buildTimeline(LyricsUtils.parseLyrics(raw).filter { it.text.isNotBlank() }.sortedBy { it.time })
+                        val immediate = remember(raw) {
+                            if (raw.length <= 512) {
+                                buildTimeline(LyricsUtils.parseLyrics(raw).filter { it.text.isNotBlank() }.sortedBy { it.time })
+                            } else {
+                                null
+                            }
                         }
-                        if (timeline.size > 0) {
+                        val timeline by produceState(initialValue = immediate, raw) {
+                            if (immediate != null) {
+                                value = immediate
+                            } else {
+                                value = withContext(Dispatchers.Default) {
+                                    buildTimeline(LyricsUtils.parseLyrics(raw).filter { it.text.isNotBlank() }.sortedBy { it.time })
+                                }
+                            }
+                        }
+                        val ready = timeline
+                        if (ready != null && ready.size > 0) {
                             // derived from the shared clock: recomposes only when the leading line changes
-                            val anchorState = remember(timeline, songOffsetMs) {
-                                derivedStateOf { previewAnchor(timeline, positionProvider() + songOffsetMs) }
+                            val anchorState = remember(ready, songOffsetMs) {
+                                derivedStateOf { previewAnchor(ready, positionProvider() + songOffsetMs) }
                             }
                             val anchor = anchorState.value
                             AnimatedContent(
@@ -192,8 +209,8 @@ private fun LyricsPreview(
                                 label = "previewLine",
                             ) { index ->
                                 PreviewLines(
-                                    first = timeline.lines[index].text,
-                                    second = timeline.lines.getOrNull(index + 1)?.text,
+                                    first = ready.lines[index].text,
+                                    second = ready.lines.getOrNull(index + 1)?.text,
                                     firstSung = anchor.sung && anchor.index == index,
                                 )
                             }
@@ -259,6 +276,8 @@ private val CaptionStyle = LiquidTypography.footnote.copy(fontWeight = androidx.
 private val PreviewHeight = 27.dp * 2 + 6.dp + 23.dp + 4.dp
 
 private val LineMove = spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 1f, stiffness = 260f)
+
+private val SoftSyncedTagRegex = Regex("\\[\\d+:\\d+")
 
 /** How long after a line's last word an instrumental gap hands the preview to the next line. */
 private const val InterludeHandOverMs = 1_200L
