@@ -18,6 +18,7 @@ class EqualizerService @Inject constructor() {
     @SuppressLint("UnsafeOptInUsageError")
     private val audioProcessors = mutableListOf<CustomEqualizerAudioProcessor>()
     private var pendingProfile: SavedEQProfile? = null
+    private var pendingParametric: ParametricEQ? = null
     private var shouldDisable: Boolean = false
 
     companion object {
@@ -33,11 +34,11 @@ class EqualizerService @Inject constructor() {
         
         if (shouldDisable) {
             processor.disable()
-            
+        } else if (pendingParametric != null) {
+            processor.applyProfile(pendingParametric!!)
         } else if (pendingProfile != null) {
             val profile = pendingProfile!!
             applyProfileToProcessor(processor, profile)
-            
         }
     }
 
@@ -48,16 +49,34 @@ class EqualizerService @Inject constructor() {
 
     
     @OptIn(UnstableApi::class)
+    fun applyParametric(parametricEQ: ParametricEQ?) {
+        if (parametricEQ == null) {
+            pendingParametric = null
+            disable()
+            return
+        }
+        pendingParametric = parametricEQ
+        pendingProfile = null
+        shouldDisable = false
+        audioProcessors.forEach { processor ->
+            runCatching { processor.applyProfile(parametricEQ) }
+                .onFailure { Timber.tag(TAG).e(it, "Failed to apply parametric EQ") }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
     fun applyProfile(profile: SavedEQProfile): Result<Unit> {
         if (audioProcessors.isEmpty()) {
             Timber.tag(TAG)
                 .w("No audio processors set yet. Storing profile as pending: ${profile.name}")
             pendingProfile = profile
+            pendingParametric = null
             shouldDisable = false
             return Result.success(Unit)
         }
 
-        pendingProfile = profile 
+        pendingProfile = profile
+        pendingParametric = null
         shouldDisable = false
         
         var success = true
@@ -93,8 +112,9 @@ class EqualizerService @Inject constructor() {
             return
         }
 
-        shouldDisable = true 
+        shouldDisable = true
         pendingProfile = null
+        pendingParametric = null
 
         audioProcessors.forEach { processor ->
             try {
