@@ -18,6 +18,14 @@ data class Highlight(val title: String, val text: String)
  */
 val ShinyReleases: List<Release> = sortReleaseHistory(listOf(
     Release(
+        version = "1.3.0",
+        date = null,
+        summary = "More accurate version choices for songs with common titles.",
+        fixed = listOf(
+            "Choose a version now filters out same-title tracks by unrelated artists, while keeping remasters, live takes and edits by the matching artist.",
+        ),
+    ),
+    Release(
         version = "1.2.8",
         date = null,
         summary = "Downloads that keep their covers offline, Autoplay without a connection, and your full Top Songs list.",

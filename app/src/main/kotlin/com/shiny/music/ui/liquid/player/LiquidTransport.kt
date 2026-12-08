@@ -125,6 +125,7 @@ private fun AlternateTransport(
 
 @Composable
 private fun AlternatePlayGlyph(isPlaying: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val interaction = remember { MutableInteractionSource() }
     val press = rememberGlassPress(interaction)
     val haptics = LocalHapticFeedback.current
@@ -140,16 +141,19 @@ private fun AlternatePlayGlyph(isPlaying: Boolean, enabled: Boolean, onClick: ()
                 val s = 1f - 0.10f * press.value
                 scaleX = s
                 scaleY = s
-                alpha = if (enabled) 1f else 0.32f
+                alpha = if (enabled || preview) 1f else 0.32f
             }
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    onClick()
-                },
+            .then(
+                if (preview) Modifier
+                else Modifier.combinedClickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = enabled,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        onClick()
+                    },
+                ),
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -164,6 +168,7 @@ private fun AlternatePlayGlyph(isPlaying: Boolean, enabled: Boolean, onClick: ()
 
 @Composable
 private fun AlternateSkipGlyph(forward: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val interaction = remember { MutableInteractionSource() }
     val press = rememberGlassPress(interaction)
     val haptics = LocalHapticFeedback.current
@@ -176,21 +181,24 @@ private fun AlternateSkipGlyph(forward: Boolean, enabled: Boolean, onClick: () -
                 val s = 1f - 0.10f * press.value
                 scaleX = s
                 scaleY = s
-                alpha = if (enabled) 1f else 0.32f
+                alpha = if (enabled || preview) 1f else 0.32f
             }
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    onClick()
-                    scope.launch {
-                        nudge.snapTo(0f)
-                        nudge.animateTo(if (forward) 1f else -1f, tween(120))
-                        nudge.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 460f))
-                    }
-                },
+            .then(
+                if (preview) Modifier
+                else Modifier.combinedClickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = enabled,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        onClick()
+                        scope.launch {
+                            nudge.snapTo(0f)
+                            nudge.animateTo(if (forward) 1f else -1f, tween(120))
+                            nudge.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 460f))
+                        }
+                    },
+                ),
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -207,6 +215,7 @@ private fun AlternateSkipGlyph(forward: Boolean, enabled: Boolean, onClick: () -
 
 @Composable
 private fun PlayDisc(isPlaying: Boolean, size: Dp, enabled: Boolean, onClick: () -> Unit, soft: Boolean = false) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val interaction = remember { MutableInteractionSource() }
     val press = rememberGlassPress(interaction)
     val haptics = LocalHapticFeedback.current
@@ -217,7 +226,7 @@ private fun PlayDisc(isPlaying: Boolean, size: Dp, enabled: Boolean, onClick: ()
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
         label = "playMorph",
     )
-    val ink = if (enabled) Color.White else Color.White.copy(alpha = 0.35f)
+    val ink = if (enabled || preview) Color.White else Color.White.copy(alpha = 0.35f)
     Box(
         Modifier
             .size(size)
@@ -237,14 +246,20 @@ private fun PlayDisc(isPlaying: Boolean, size: Dp, enabled: Boolean, onClick: ()
                         .liquidGlass(CircleShape, GlassKind.Clear, tint = Color.White.copy(alpha = 0.13f), pressProgress = { press.value })
                 }
             )
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    onClick()
-                },
+            .then(
+                if (preview) {
+                    Modifier
+                } else {
+                    Modifier.combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        enabled = enabled,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            onClick()
+                        },
+                    )
+                }
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -259,13 +274,14 @@ private fun PlayDisc(isPlaying: Boolean, size: Dp, enabled: Boolean, onClick: ()
 
 @Composable
 private fun SkipDisc(forward: Boolean, size: Dp, enabled: Boolean, onClick: () -> Unit, soft: Boolean = false) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val interaction = remember { MutableInteractionSource() }
     val press = rememberGlassPress(interaction)
     val haptics = LocalHapticFeedback.current
     val skipLabel = stringResource(if (forward) R.string.next else R.string.previous)
     val scope = rememberCoroutineScope()
     val nudge = remember { Animatable(0f) }
-    val ink = if (enabled) Color.White else Color.White.copy(alpha = 0.35f)
+    val ink = if (enabled || preview) Color.White else Color.White.copy(alpha = 0.35f)
     Box(
         Modifier
             .size(size)
@@ -284,19 +300,25 @@ private fun SkipDisc(forward: Boolean, size: Dp, enabled: Boolean, onClick: () -
                         .liquidGlass(CircleShape, GlassKind.Clear, tint = Color.White.copy(alpha = 0.08f), pressProgress = { press.value })
                 }
             )
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    onClick()
-                    scope.launch {
-                        nudge.snapTo(0f)
-                        nudge.animateTo(1f, tween(140))
-                        nudge.animateTo(0f, spring(dampingRatio = 0.45f, stiffness = 380f))
-                    }
-                },
+            .then(
+                if (preview) {
+                    Modifier
+                } else {
+                    Modifier.combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        enabled = enabled,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            onClick()
+                            scope.launch {
+                                nudge.snapTo(0f)
+                                nudge.animateTo(1f, tween(140))
+                                nudge.animateTo(0f, spring(dampingRatio = 0.45f, stiffness = 380f))
+                            }
+                        },
+                    )
+                }
             ),
         contentAlignment = Alignment.Center,
     ) {

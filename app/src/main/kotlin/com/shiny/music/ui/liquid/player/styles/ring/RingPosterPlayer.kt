@@ -114,6 +114,7 @@ internal fun RingPosterPlayer(
     lines: List<LyricsEntry>,
     showing: () -> Boolean,
 ) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val tones = remember { StyleTones() }
     val r = rememberResponsive()
     val density = LocalDensity.current
@@ -129,23 +130,29 @@ internal fun RingPosterPlayer(
             Modifier
                 .fillMaxSize()
                 .background(Color(0xFF1A1A1C))
-                .pointerInput(connection) {
-                    var travel = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { travel = 0f },
-                        onHorizontalDrag = { change, amount ->
-                            travel += amount
-                            change.consume()
-                        },
-                        onDragEnd = {
-                            val threshold = 80.dp.toPx()
-                            when {
-                                travel > threshold -> connection?.seekToNext()
-                                travel < -threshold -> connection?.seekToPrevious()
-                            }
-                        },
-                    )
-                },
+                .then(
+                    if (preview) {
+                        Modifier
+                    } else {
+                        Modifier.pointerInput(connection) {
+                            var travel = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { travel = 0f },
+                                onHorizontalDrag = { change, amount ->
+                                    travel += amount
+                                    change.consume()
+                                },
+                                onDragEnd = {
+                                    val threshold = 80.dp.toPx()
+                                    when {
+                                        travel > threshold -> connection?.seekToNext()
+                                        travel < -threshold -> connection?.seekToPrevious()
+                                    }
+                                },
+                            )
+                        }
+                    }
+                ),
         ) {
             val w = maxWidth
             val h = maxHeight
@@ -160,7 +167,8 @@ internal fun RingPosterPlayer(
                 unit = w,
                 modifier = Modifier.fillMaxWidth().height(w * 1.22f),
             )
-            val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 36.dp + com.shiny.music.ui.liquid.player.styles.LocalStyleBottomReserve.current
+            val navInset = if (preview) 14.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val bottom = navInset + 36.dp + com.shiny.music.ui.liquid.player.styles.LocalStyleBottomReserve.current
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -390,6 +398,16 @@ private fun CircleCover(url: String?, center: Offset, radius: Float, unit: Dp, m
 
 @Composable
 private fun RingPills() {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
+    if (preview) {
+        Column(verticalArrangement = Arrangement.spacedBy(PillGap)) {
+            Pill { Icon(Icons.Rounded.FavoriteBorder, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(24.dp)) }
+            Pill { Icon(Icons.Rounded.SkipPrevious, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp)) }
+            Pill { Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp)) }
+            Pill { Icon(Icons.Rounded.SkipNext, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp)) }
+        }
+        return
+    }
     val connection = LocalPlayerConnection.current ?: return
     val song by connection.currentSong.collectAsState(initial = null)
     val playing by connection.isPlaying.collectAsState()

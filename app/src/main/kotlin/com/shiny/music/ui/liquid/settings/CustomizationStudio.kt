@@ -104,7 +104,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -125,12 +127,16 @@ import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.R
 import com.shiny.music.constants.LiquidGlassGlobalEnabledKey
 import com.shiny.music.constants.SwipeToSongKey
+import com.shiny.music.ui.component.backdrop.backdrops.layerBackdrop
+import com.shiny.music.ui.component.backdrop.backdrops.rememberLayerBackdrop
 import com.shiny.music.ui.liquid.Artwork
+import com.shiny.music.ui.liquid.GlassKind
 import com.shiny.music.ui.liquid.InterDisplay
 import com.shiny.music.ui.liquid.InterText
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidBackButton
 import com.shiny.music.ui.liquid.LocalPageCovered
+import com.shiny.music.ui.liquid.liquidGlass
 import com.shiny.music.ui.liquid.customize.AnimationSpeeds
 import com.shiny.music.ui.liquid.customize.BlurQuality
 import com.shiny.music.ui.liquid.customize.CustomizePrefs
@@ -146,11 +152,14 @@ import com.shiny.music.ui.liquid.customize.LyricsStyle
 import com.shiny.music.ui.liquid.customize.PlayerStyle
 import com.shiny.music.ui.liquid.customize.PlaylistStyle
 import com.shiny.music.ui.liquid.customize.SongListStyle
+import androidx.compose.ui.platform.LocalContext
 import com.shiny.music.ui.liquid.customize.PlayerStyleTiles
 import com.shiny.music.ui.liquid.customize.PreviewArtwork
 import com.shiny.music.ui.liquid.customize.HomeShowcaseHeroPreview
 import com.shiny.music.ui.liquid.customize.SongSwipeAction
 import com.shiny.music.ui.liquid.customize.animationSpeedLabel
+import com.shiny.music.ui.liquid.customize.choosePlayerStyle
+import com.shiny.music.ui.liquid.customize.rememberCustomisePreviewSong
 import com.shiny.music.ui.liquid.customize.rememberPlayerStyle
 import com.shiny.music.ui.liquid.appearance.LocalShinyAppearance
 import com.shiny.music.ui.liquid.appearance.PageTransitions
@@ -219,7 +228,7 @@ private val SwipeSubtitleStyle = TextStyle(fontFamily = InterText, fontWeight = 
 private enum class CustomiseSection(val title: String, val words: String) {
     Rounding("Cover rounding", "cover rounding corner radius square rounded art"),
     Playlist("Playlist styles", "playlist styles flow classic minimal header"),
-    Player("Player styles", "player styles shiny soft turntable poster timeline lyrics video bedside clock editor customize"),
+    Player("Player styles", "player styles shiny turntable poster timeline lyrics video bedside clock editor customize"),
     Home("Home styles", "home styles poster hop in showcase quick play shortcuts custom home screen sections shelves show hide liked songs downloads on this device recently added recently played most played frequently listened recommendations because you like more like because you listen to new from your artists try something new community jump back in history listening history artists playlists forget music videos youtube hits"),
     SongList("Song lists", "song lists songs recently added liked history downloaded stack carousel posters cards records spiral ribbon pills 3d pinch fan list rows"),
     Blur("Blur", "blur glass frosted progressive flat quality low high strength px"),
@@ -247,6 +256,20 @@ fun CustomizeStudioScreen(navController: NavController) {
     var selectedSection by rememberSaveable { mutableStateOf(CustomiseSection.Rounding) }
     val activeSection = shown.firstOrNull { it == selectedSection } ?: shown.firstOrNull()
     val reduceMotion = LocalShinyAppearance.current.transitions == PageTransitions.Instant || !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
+    val pageScrollState = rememberScrollState()
+    var tabsTopPx by remember { mutableIntStateOf(0) }
+    var focusPlayerTrigger by remember { mutableIntStateOf(0) }
+    val safeTabsTopPx = with(LocalDensity.current) { (statusBarHeight() + 12.dp).roundToPx() }
+    LaunchedEffect(focusPlayerTrigger) {
+        if (focusPlayerTrigger > 0) {
+            delay(50)
+            val target = (tabsTopPx - safeTabsTopPx).coerceIn(0, pageScrollState.maxValue)
+            pageScrollState.animateScrollTo(
+                value = target,
+                animationSpec = tween(if (reduceMotion) 0 else 360, easing = FastOutSlowInEasing),
+            )
+        }
+    }
 
     CompositionLocalProvider(
         LocalPreviewArtwork provides metadata?.thumbnailUrl,
@@ -258,7 +281,7 @@ fun CustomizeStudioScreen(navController: NavController) {
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(pageScrollState),
         ) {
             Column(
                 modifier = Modifier
@@ -277,9 +300,15 @@ fun CustomizeStudioScreen(navController: NavController) {
                     sections = shown,
                     selected = activeSection,
                     reduceMotion = reduceMotion,
-                    onSelect = { selectedSection = it },
+                    onSelect = { section ->
+                        selectedSection = section
+                        if (section == CustomiseSection.Player) {
+                            focusPlayerTrigger++
+                        }
+                    },
+                    modifier = Modifier.onGloballyPositioned { tabsTopPx = it.positionInParent().y.roundToInt() },
                 )
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(if (activeSection == CustomiseSection.Player) 14.dp else 24.dp))
                 if (shown.isEmpty()) {
                     Text(
                         text = "Nothing here matches “$query”. Try another word.",
@@ -319,38 +348,56 @@ private fun CustomiseSectionTabs(
     selected: CustomiseSection?,
     reduceMotion: Boolean,
     onSelect: (CustomiseSection) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        sections.forEach { section ->
-            val active = section == selected
-            val fill by animateColorAsState(
-                targetValue = if (active) Liquid.colors.accent else Color.White.copy(alpha = 0.08f),
-                animationSpec = tween(if (reduceMotion) 0 else 220, easing = FastOutSlowInEasing),
-                label = "customiseTabFill",
-            )
-            val ink by animateColorAsState(
-                targetValue = if (active) Color.White else Color.White.copy(alpha = 0.68f),
-                animationSpec = tween(if (reduceMotion) 0 else 180),
-                label = "customiseTabText",
-            )
-            val interaction = remember(section) { MutableInteractionSource() }
-            Text(
-                text = section.title,
-                fontFamily = InterText,
-                fontSize = 13.sp,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                color = ink,
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(fill)
-                    .clickable(interaction, indication = null) { onSelect(section) }
-                    .padding(horizontal = 15.dp, vertical = 10.dp),
-            )
+    val tabsBackdrop = rememberLayerBackdrop()
+    Box(modifier = modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .layerBackdrop(tabsBackdrop)
+                .background(Color.Black),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            sections.forEach { section ->
+                val active = section == selected
+                val ink by animateColorAsState(
+                    targetValue = if (active) Color.White else Color.White.copy(alpha = 0.68f),
+                    animationSpec = tween(if (reduceMotion) 0 else 180),
+                    label = "customiseTabText",
+                )
+                val rim = remember(active) {
+                    Brush.linearGradient(
+                        if (active) listOf(Color.White.copy(alpha = 0.54f), Color.White.copy(alpha = 0.16f))
+                        else listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.04f)),
+                    )
+                }
+                val interaction = remember(section) { MutableInteractionSource() }
+                Text(
+                    text = section.title,
+                    fontFamily = InterText,
+                    fontSize = 13.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = ink,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .liquidGlass(
+                            shape = CircleShape,
+                            kind = if (active) GlassKind.Clear else GlassKind.Regular,
+                            tint = Color.White.copy(alpha = if (active) 0.16f else 0.05f),
+                            backdrop = tabsBackdrop,
+                            shadow = false,
+                        )
+                        .border(1.dp, rim, CircleShape)
+                        .clickable(interaction, indication = null) { onSelect(section) }
+                        .padding(horizontal = 15.dp, vertical = 10.dp),
+                )
+            }
         }
     }
 }
@@ -369,20 +416,41 @@ private fun CustomiseSectionContent(section: CustomiseSection, navController: Na
             }
         }
         CustomiseSection.Player -> {
-            val style by rememberPlayerStyle()
-            val context = androidx.compose.ui.platform.LocalContext.current
+            val activeStyle by rememberPlayerStyle()
+            var focusedStyle by remember { mutableStateOf(activeStyle) }
+            LaunchedEffect(activeStyle) { focusedStyle = activeStyle }
+            val previewSong = rememberCustomisePreviewSong()
             val connection = LocalPlayerConnection.current
-            Column {
-                PlayerStyleTiles(selected = style, modifier = pagerBleed)
-                StyleCaption("Swipe to browse, tap to use", Modifier.padding(start = PageMargin))
-                Spacer(Modifier.height(18.dp))
-                PlayerStyleCard(style) {
-                    if (connection?.player?.currentMediaItem != null) {
-                        com.shiny.music.ui.liquid.player.studio.PlayerStudioRequests.request()
-                    } else {
-                        navController.navigate("settings/customize/player")
-                    }
+            val context = LocalContext.current
+            val haptic = LocalHapticFeedback.current
+            val scope = rememberCoroutineScope()
+            val openEditor = {
+                if (connection?.player?.currentMediaItem != null) {
+                    com.shiny.music.ui.liquid.player.studio.PlayerStudioRequests.request()
+                } else {
+                    navController.navigate("settings/customize/player")
                 }
+            }
+            Column(Modifier.fillMaxWidth()) {
+                PlayerStyleTiles(
+                    selected = activeStyle,
+                    modifier = pagerBleed,
+                    previewSong = previewSong,
+                    onFocusedChange = { focusedStyle = it },
+                )
+                StyleCaption("Swipe to compare, tap to select", Modifier.padding(top = 4.dp))
+                Spacer(Modifier.height(12.dp))
+                PlayerStyleDetailCard(
+                    focusedStyle = focusedStyle,
+                    isActive = focusedStyle == activeStyle,
+                    onApply = {
+                        if (focusedStyle != activeStyle) {
+                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            scope.launch { context.dataStore.edit { it.choosePlayerStyle(focusedStyle) } }
+                        }
+                    },
+                    onOpenEditor = openEditor,
+                )
             }
         }
         CustomiseSection.Home -> {
@@ -680,15 +748,197 @@ private fun <T> StylePagerSection(
 }
 
 @Composable
-private fun PlayerStyleCard(selected: PlayerStyle, onOpenEditor: () -> Unit) {
-    Column(Modifier.fillMaxWidth()) {
-        StyleCard(
-            category = "Player styles",
-            title = selected.title,
-            highlighted = false,
-            onClick = onOpenEditor,
-        ) { PlayerStylePreview(selected) }
-        StyleCaption("tap to go into customisation")
+private fun PlayerStyleDetailCard(
+    focusedStyle: PlayerStyle,
+    isActive: Boolean,
+    onApply: () -> Unit,
+    onOpenEditor: () -> Unit,
+) {
+    val detailShape = RoundedCornerShape(24.dp)
+    val detailBackdrop = rememberLayerBackdrop()
+    val ambientBrush = remember {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.08f),
+                Color.White.copy(alpha = 0.02f),
+                Color.Transparent,
+            ),
+        )
+    }
+    val cardRim = remember(isActive) {
+        Brush.linearGradient(
+            if (isActive) listOf(Color.White.copy(alpha = 0.44f), Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.24f))
+            else listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.05f)),
+        )
+    }
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberGlassPress(interaction)
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .clip(detailShape)
+                .layerBackdrop(detailBackdrop)
+                .drawWithCache { onDrawBehind { drawRect(ambientBrush) } },
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassPressScale(press, 0.015f)
+                .clip(detailShape)
+                .liquidGlass(
+                    shape = detailShape,
+                    kind = GlassKind.Regular,
+                    tint = Color.White.copy(alpha = if (isActive) 0.085f else 0.05f),
+                    backdrop = detailBackdrop,
+                    pressProgress = { press.value },
+                )
+                .border(if (isActive) 1.25.dp else 1.dp, cardRim, detailShape)
+                .clickable(interactionSource = interaction, indication = null, onClick = onOpenEditor)
+                .padding(16.dp),
+        ) {
+            AnimatedContent(
+                targetState = focusedStyle to isActive,
+                transitionSpec = {
+                    (fadeIn(tween(220, delayMillis = 30)) + slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 18 }) togetherWith
+                        (fadeOut(tween(130)) + slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { -it / 18 })
+                },
+                label = "playerDetailPanel",
+            ) { (shownStyle, shownActive) ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Player style",
+                            style = CardLabelStyle,
+                            color = Color.White.copy(alpha = 0.56f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .liquidGlass(
+                                    shape = CircleShape,
+                                    kind = GlassKind.Clear,
+                                    tint = Color.White.copy(alpha = if (shownActive) 0.18f else 0.07f),
+                                    backdrop = detailBackdrop,
+                                    shadow = false,
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = if (shownActive) 0.44f else 0.14f),
+                                    shape = CircleShape,
+                                )
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                if (shownActive) {
+                                    Box(
+                                        Modifier
+                                            .size(5.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White),
+                                    )
+                                }
+                                Text(
+                                    text = if (shownActive) "Active" else "Preview",
+                                    fontFamily = InterText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (shownActive) Color.White else Color.White.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    BasicText(
+                        text = shownStyle.title,
+                        style = CardValueStyle.copy(fontSize = 24.sp, lineHeight = 27.sp),
+                        maxLines = 1,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 24.sp),
+                    )
+
+                    Spacer(Modifier.height(5.dp))
+
+                    Text(
+                        text = shownStyle.blurb,
+                        fontFamily = InterText,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Secondary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    Spacer(Modifier.height(14.dp))
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (!shownActive) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .liquidGlass(
+                                        shape = CircleShape,
+                                        kind = GlassKind.Clear,
+                                        tint = Color.White.copy(alpha = 0.22f),
+                                        backdrop = detailBackdrop,
+                                        shadow = false,
+                                    )
+                                    .border(1.dp, Color.White.copy(alpha = 0.56f), CircleShape)
+                                    .clickable(onClick = onApply)
+                                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                            ) {
+                                Text(
+                                    text = "Use ${shownStyle.title}",
+                                    fontFamily = InterText,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .liquidGlass(
+                                    shape = CircleShape,
+                                    kind = GlassKind.Regular,
+                                    tint = Color.White.copy(alpha = 0.08f),
+                                    backdrop = detailBackdrop,
+                                    shadow = false,
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                                .clickable(onClick = onOpenEditor)
+                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                        ) {
+                            Text(
+                                text = "Customise",
+                                fontFamily = InterText,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White.copy(alpha = 0.92f),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1441,96 +1691,6 @@ private fun PlaylistStylePreview(style: PlaylistStyle, coverRadius: Dp) {
 }
 
 @Composable
-private fun PlayerStylePreview(style: PlayerStyle) {
-    when (style) {
-        PlayerStyle.Bedside -> Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-            modifier = Modifier.fillMaxSize().background(Color.Black),
-        ) {
-            Bar(46.dp, 5.dp, BoneDim)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Bar(40.dp, 26.dp, Bone)
-                Bar(5.dp, 5.dp, Bone)
-                Bar(40.dp, 26.dp, Bone)
-            }
-        }
-        PlayerStyle.BedsideTiles -> Column(Modifier.fillMaxSize().background(Color.Black)) {
-            Box(Modifier.fillMaxWidth().weight(1f).background(ArtFill)) {
-                Column(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 10.dp)) {
-                    Bar(64.dp, 7.dp)
-                    Spacer(Modifier.height(6.dp))
-                    Bar(PreviewWidth - 36.dp, 2.5.dp, Bone)
-                }
-            }
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
-                modifier = Modifier.fillMaxWidth().weight(1f),
-            ) {
-                Bar(24.dp, 4.dp, BoneDim)
-                Bar(40.dp, 22.dp, Bone)
-                Bar(40.dp, 22.dp, Bone)
-            }
-        }
-        PlayerStyle.Dial -> Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.height(10.dp))
-            Box(Modifier.fillMaxWidth().height(34.dp).background(BoneDim, RoundedCornerShape(10.dp)))
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.size(20.dp).background(Bone, CircleShape))
-            Spacer(Modifier.height(8.dp))
-            Box(contentAlignment = Alignment.Center) {
-                Box(Modifier.size(78.dp).background(ArtFill, CircleShape))
-                Box(Modifier.size(66.dp).border(1.5.dp, Bone, CircleShape))
-            }
-        }
-        PlayerStyle.Poster, PlayerStyle.PosterRing -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.height(14.dp))
-            Box(contentAlignment = Alignment.Center) {
-                if (style == PlayerStyle.PosterRing) Box(Modifier.size(90.dp).border(2.dp, Bone, CircleShape))
-                Box(Modifier.size(80.dp).background(ArtFill, CircleShape))
-            }
-            Spacer(Modifier.height(12.dp))
-            Bar(96.dp, 9.dp)
-            Spacer(Modifier.height(5.dp))
-            Bar(70.dp, 9.dp, Bone)
-        }
-        PlayerStyle.Soft -> Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF6A6A6E), Color(0xFF3A3A3D))))) {
-            Box(Modifier.padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth().height(84.dp).background(ArtLight, RoundedCornerShape(8.dp)))
-            NowPlayingBars()
-        }
-        else -> Column(Modifier.fillMaxSize()) {
-            if (style == PlayerStyle.Turntable) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().height(96.dp)) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(80.dp).background(Bone, CircleShape)) {
-                        Box(Modifier.size(26.dp).background(ArtLight, CircleShape))
-                    }
-                }
-            } else {
-                Box(Modifier.fillMaxWidth().height(96.dp).background(ArtFill))
-            }
-            Spacer(Modifier.height(10.dp))
-            NowPlayingBars()
-        }
-    }
-}
-
-@Composable
-private fun NowPlayingBars() {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        TitleBars()
-        Spacer(Modifier.height(8.dp))
-        Bar(PreviewWidth, 2.5.dp, Bone)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Box(Modifier.size(9.dp).background(Bone, CircleShape))
-            Box(Modifier.size(14.dp).background(Ink, CircleShape))
-            Box(Modifier.size(9.dp).background(Bone, CircleShape))
-        }
-    }
-}
-
-@Composable
 private fun HomePreview(style: HomeStyle, coverRadius: Dp) {
     val radius = RoundedCornerShape(scaledRadius(coverRadius, 0.2f))
     when (style) {
@@ -2061,7 +2221,7 @@ private fun PlayerStage(style: PlayerStyle, rounding: Float, metadata: com.shiny
     val title = metadata?.title?.takeIf { it.isNotBlank() } ?: "SHINY"
     val artist = metadata?.artists?.joinToString { it.name }?.takeIf { it.isNotBlank() } ?: style.title
     val radius = (14f * rounding / CustomizePrefs.CoverRoundingDefault).coerceIn(0f, 24f).dp
-    val immersive = style in setOf(PlayerStyle.Soft, PlayerStyle.Poster, PlayerStyle.PosterRing)
+    val immersive = style in setOf(PlayerStyle.Poster, PlayerStyle.PosterRing)
     Box(Modifier.fillMaxSize()) {
         if (immersive) {
             Artwork(

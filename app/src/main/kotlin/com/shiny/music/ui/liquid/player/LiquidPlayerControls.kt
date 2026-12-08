@@ -119,6 +119,7 @@ fun LiquidScrubber(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val soft = LocalShinyAppearance.current.softPlayer
@@ -140,7 +141,7 @@ fun LiquidScrubber(
                 .fillMaxWidth()
                 .height(30.dp)
                 .scrubGesture(
-                    enabled = enabled && durationProvider() > 0L,
+                    enabled = !preview && enabled && durationProvider() > 0L,
                     startFraction = {
                         (positionProvider().toFloat() / durationProvider().coerceAtLeast(1L)).coerceIn(0f, 1f)
                     },
@@ -191,10 +192,16 @@ fun LiquidScrubber(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { showRemaining = !showRemaining },
+                .then(
+                    if (preview) {
+                        Modifier
+                    } else {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showRemaining = !showRemaining },
+                        )
+                    }
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -236,6 +243,30 @@ private val SoftTimeStyle = LiquidTypography.caption1.copy(
 fun LiquidVolumeSlider(
     modifier: Modifier = Modifier,
 ) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
+    val soft = LocalShinyAppearance.current.softPlayer
+    val speakerTint = if (soft) SoftInk.icon else NowPlayingInk.secondary
+    if (preview) {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.VolumeDown, null, tint = speakerTint, modifier = Modifier.size(18.dp))
+            Canvas(
+                Modifier
+                    .weight(1f)
+                    .height(30.dp)
+                    .padding(horizontal = 10.dp),
+            ) {
+                val h = 6.dp.toPx()
+                val top = (size.height - h) / 2f
+                drawRoundRect(NowPlayingInk.track, Offset(0f, top), Size(size.width, h), CornerRadius(h / 2f))
+                drawRoundRect(Color.White.copy(alpha = 0.68f), Offset(0f, top), Size((size.width * 0.66f).coerceAtLeast(h), h), CornerRadius(h / 2f))
+            }
+            Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = speakerTint, modifier = Modifier.size(18.dp))
+        }
+        return
+    }
     val context = LocalContext.current
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val max = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
@@ -245,8 +276,6 @@ fun LiquidVolumeSlider(
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     val swell = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    val soft = LocalShinyAppearance.current.softPlayer
-    val speakerTint = if (soft) SoftInk.icon else NowPlayingInk.secondary
 
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
@@ -350,6 +379,7 @@ internal fun UtilityButton(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val idleTint = if (LocalShinyAppearance.current.softPlayer) SoftInk.icon else NowPlayingInk.secondary
@@ -371,11 +401,17 @@ internal fun UtilityButton(
                 scaleX = s
                 scaleY = s
             }
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-                onLongClick = onLongClick,
+            .then(
+                if (preview) {
+                    Modifier
+                } else {
+                    Modifier.combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    )
+                }
             )
             .semantics {
                 role = Role.Button

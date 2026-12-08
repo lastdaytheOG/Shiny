@@ -14,7 +14,6 @@ import com.shiny.music.utils.PreferencesSnapshot
 
 enum class PlayerStyle(val title: String, val blurb: String) {
     Shiny("Shiny", "Shiny's own player: the cover, the controls, lyrics and queue a tap away"),
-    Soft("Soft", "The cover's colours poured over the whole screen, white controls on top"),
     Turntable("Turntable", "The song on a spinning record; the arm moves across it as it plays"),
     Poster("Poster", "The cover as a great circle, the words sung big underneath"),
     PosterRing("Poster 2", "The cover swung in as a great circle with a seek ring on its rim, the words performed big, the controls in pills"),
@@ -22,7 +21,7 @@ enum class PlayerStyle(val title: String, val blurb: String) {
     BedsideTiles("Bedside", "Two tiles for the nightstand: the music on one, a clock on the other"),
     Bedside("Bedside clock", "A big quiet clock for the nightstand, the song a swipe away");
 
-    val alternate: Boolean get() = this != Shiny && this != Soft
+    val alternate: Boolean get() = this != Shiny
 
     val bedside: Boolean get() = this == Bedside || this == BedsideTiles
 }
@@ -42,9 +41,7 @@ object PlayerStylePrefs {
 
 fun currentPlayerStyle(): PlayerStyle {
     val own = PreferencesSnapshot.readString(PlayerStylePrefs.Style).toEnum(PlayerStyle.Shiny)
-    if (own.alternate) return own
-    val look = PreferencesSnapshot.readString(LiquidPrefs.PlayerLook).toEnum(PlayerLook.Shiny)
-    return if (look == PlayerLook.Soft) PlayerStyle.Soft else PlayerStyle.Shiny
+    return if (own.alternate) own else PlayerStyle.Shiny
 }
 
 @Composable
@@ -52,9 +49,9 @@ fun rememberPlayerStyle(): State<PlayerStyle> = remember { derivedStateOf { curr
 
 fun MutablePreferences.choosePlayerStyle(style: PlayerStyle) {
     when (style) {
-        PlayerStyle.Shiny, PlayerStyle.Soft -> {
+        PlayerStyle.Shiny -> {
             remove(PlayerStylePrefs.Style)
-            this[LiquidPrefs.PlayerLook] = if (style == PlayerStyle.Soft) PlayerLook.Soft.name else PlayerLook.Shiny.name
+            this[LiquidPrefs.PlayerLook] = PlayerLook.Shiny.name
         }
         else -> this[PlayerStylePrefs.Style] = style.name
     }

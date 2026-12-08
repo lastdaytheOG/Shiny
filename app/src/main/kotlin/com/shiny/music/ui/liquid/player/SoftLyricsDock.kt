@@ -101,6 +101,7 @@ internal fun SoftLyricsDock(
 
 @Composable
 private fun LyricsCaption(active: Boolean, onClick: () -> Unit) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val press by animateFloatAsState(if (pressed) 1f else 0f, spring(stiffness = if (pressed) 1400f else 400f), label = "captionPress")
@@ -110,7 +111,10 @@ private fun LyricsCaption(active: Boolean, onClick: () -> Unit) {
         style = CaptionStyle,
         color = Color.White,
         modifier = Modifier
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .then(
+                if (preview) Modifier
+                else Modifier.combinedClickable(interactionSource = interaction, indication = null, onClick = onClick),
+            )
             .semantics {
                 role = Role.Button
                 selected = active
@@ -135,6 +139,10 @@ private fun LyricsPreview(
     positionProvider: () -> Long,
     onOpen: () -> Unit,
 ) {
+    if (com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current) {
+        Spacer(Modifier.height(PreviewHeight))
+        return
+    }
     val playerConnection = LocalPlayerConnection.current ?: return
     val lyricsEntity by playerConnection.currentLyrics.collectAsState()
     val currentSong by playerConnection.currentSong.collectAsState()

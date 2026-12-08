@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,8 +54,7 @@ import com.shiny.music.ui.liquid.GlassSupported
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidAlert
 import com.shiny.music.ui.liquid.LiquidPrefs
-import com.shiny.music.ui.liquid.customize.PlayerStyle
-import com.shiny.music.ui.liquid.customize.choosePlayerStyle
+import com.shiny.music.ui.liquid.customize.PlayerStylePrefs
 import com.shiny.music.ui.liquid.customize.rememberPlayerStyle
 import com.shiny.music.ui.liquid.appearance.AccentMode
 import com.shiny.music.ui.liquid.appearance.AppearanceColor
@@ -151,6 +151,12 @@ fun AppearanceSettingsScreen(navController: NavController) {
         scope.launch { context.dataStore.edit { block(it) } }
     }
 
+    LaunchedEffect(playerLook) {
+        if (playerLook != PlayerLook.Shiny) {
+            write { prefs -> prefs[LiquidPrefs.PlayerLook] = PlayerLook.Shiny.name }
+        }
+    }
+
     fun MutablePreferences.putMotion(choice: ArtworkMotion) {
         val s = choice.switches
         this[LiquidPrefs.PlayerMotion] = s.backdropDrift
@@ -166,41 +172,41 @@ fun AppearanceSettingsScreen(navController: NavController) {
                 SettingsSegmentedRow<PlayerLook?>(
                     title = "Player style",
                     subtitle = if (activeStyle.alternate) "Using ${activeStyle.title} from Customise" else null,
-                    options = listOf(PlayerLook.Shiny, PlayerLook.Soft),
-                    selected = if (activeStyle.alternate) null else playerLook,
-                    label = { if (it == PlayerLook.Soft) "Soft" else "Shiny" },
+                    options = listOf(PlayerLook.Shiny),
+                    selected = if (activeStyle.alternate) null else PlayerLook.Shiny,
+                    label = { "Shiny" },
                     onSelect = { choice ->
                         val pickedLook = choice ?: return@SettingsSegmentedRow
-                        val pickedStyle = if (pickedLook == PlayerLook.Soft) PlayerStyle.Soft else PlayerStyle.Shiny
                         logAppearance("Player look = $pickedLook")
-                        write { prefs -> prefs.choosePlayerStyle(pickedStyle) }
+                        write { prefs ->
+                            prefs.remove(PlayerStylePrefs.Style)
+                            prefs[LiquidPrefs.PlayerLook] = PlayerLook.Shiny.name
+                        }
                     },
                     divider = false,
                 )
             }
         }
 
-        if (playerLook == PlayerLook.Shiny) {
-            item(key = "experience") {
-                SettingsSection {
-                    SettingsSegmentedRow(
-                        title = "Experience",
-                        options = listOf(Experience.Minimal, Experience.Balanced, Experience.Immersive),
-                        selected = experience,
-                        label = { it.name },
-                        onSelect = { choice ->
-                            val mix = choice.mix ?: return@SettingsSegmentedRow
-                            logAppearance("Experience = $choice")
-                            write { prefs ->
-                                prefs[LiquidPrefs.Atmosphere] = mix.atmosphere.name
-                                prefs[LiquidPrefs.ArtworkGlow] = mix.glow.name
-                                prefs[LiquidPrefs.PageTransitions] = mix.transitions.name
-                                prefs.putMotion(mix.motion)
-                            }
-                        },
-                        divider = false,
-                    )
-                }
+        item(key = "experience") {
+            SettingsSection {
+                SettingsSegmentedRow(
+                    title = "Experience",
+                    options = listOf(Experience.Minimal, Experience.Balanced, Experience.Immersive),
+                    selected = experience,
+                    label = { it.name },
+                    onSelect = { choice ->
+                        val mix = choice.mix ?: return@SettingsSegmentedRow
+                        logAppearance("Experience = $choice")
+                        write { prefs ->
+                            prefs[LiquidPrefs.Atmosphere] = mix.atmosphere.name
+                            prefs[LiquidPrefs.ArtworkGlow] = mix.glow.name
+                            prefs[LiquidPrefs.PageTransitions] = mix.transitions.name
+                            prefs.putMotion(mix.motion)
+                        }
+                    },
+                    divider = false,
+                )
             }
         }
 
@@ -265,107 +271,104 @@ fun AppearanceSettingsScreen(navController: NavController) {
             }
         }
 
-        if (playerLook == PlayerLook.Shiny) {
-            item(key = "stage") {
-                SettingsSection(title = "Now Playing") {
+        item(key = "stage") {
+            SettingsSection(title = "Now Playing") {
+                SettingsChoiceRow(
+                    title = "Artwork",
+                    options = ArtworkPresentation.entries,
+                    selected = artworkPresentation,
+                    label = { it.name },
+                    onSelect = { choice ->
+                        logAppearance("Artwork presentation = $choice")
+                        artworkPresentation = choice
+                    },
+                )
+                SettingsChoiceRow(
+                    title = "Atmosphere",
+                    options = Atmosphere.entries,
+                    selected = atmosphere,
+                    label = { it.name },
+                    onSelect = { atmosphere = it },
+                )
+                SettingsSegmentedRow(
+                    title = "Artwork glow",
+                    options = ArtworkGlow.entries,
+                    selected = glow,
+                    label = { it.name },
+                    onSelect = { glow = it },
+                    divider = false,
+                )
+            }
+        }
+
+        item(key = "material") {
+            SettingsSection(title = "Surfaces") {
+                if (GlassSupported) {
                     SettingsChoiceRow(
-                        title = "Artwork",
-                        options = ArtworkPresentation.entries,
-                        selected = artworkPresentation,
+                        title = "Material",
+                        options = SurfaceMaterial.entries,
+                        selected = material,
                         label = { it.name },
                         onSelect = { choice ->
-                            logAppearance("Artwork presentation = $choice")
-                            artworkPresentation = choice
-                        },
-                    )
-                    SettingsChoiceRow(
-                        title = "Atmosphere",
-                        options = Atmosphere.entries,
-                        selected = atmosphere,
-                        label = { it.name },
-                        onSelect = { atmosphere = it },
-                    )
-                    SettingsSegmentedRow(
-                        title = "Artwork glow",
-                        options = ArtworkGlow.entries,
-                        selected = glow,
-                        label = { it.name },
-                        onSelect = { glow = it },
-                        divider = false,
-                    )
-                }
-            }
-
-            item(key = "material") {
-                SettingsSection(title = "Surfaces") {
-                    if (GlassSupported) {
-                        SettingsChoiceRow(
-                            title = "Material",
-                            options = SurfaceMaterial.entries,
-                            selected = material,
-                            label = { it.name },
-                            onSelect = { choice ->
-                                logAppearance("Material = $choice")
-                                // Solid only turns glass off; the finish is kept for when it returns.
-                                val newFinish = choice.finish
-                                write { prefs ->
-                                    prefs[LiquidGlassGlobalEnabledKey] = choice != SurfaceMaterial.Solid
-                                    if (newFinish != null) prefs[LiquidPrefs.GlassFinish] = newFinish.name
-                                }
-                            },
-                            divider = false,
-                        )
-                    } else {
-                        SettingsValueRow(title = "Material", value = "Solid", divider = false)
-                    }
-                }
-            }
-
-            item(key = "motion") {
-                SettingsSection(title = "Motion") {
-                    SettingsChoiceRow(
-                        title = "Artwork motion",
-                        options = ArtworkMotion.entries,
-                        selected = motion,
-                        label = { it.name },
-                        onSelect = { choice -> write { prefs -> prefs.putMotion(choice) } },
-                    )
-                    SettingsSegmentedRow(
-                        title = "Page transitions",
-                        options = PageTransitions.entries,
-                        selected = transitions,
-                        label = { it.name },
-                        onSelect = { transitions = it },
-                        divider = false,
-                    )
-                }
-            }
-
-            item(key = "layout") {
-                SettingsSection(title = "Layout") {
-                    SettingsChoiceRow(
-                        title = "Interface size",
-                        options = DensityScale.bySize,
-                        selected = DensityScale.fromValue(density),
-                        label = { it.label },
-                        onSelect = { scale ->
-                            if (scale.value != density) {
-                                density = scale.value
-                                sharedPreferences.edit { putFloat(DensityPrefsKey, scale.value) }
-                                logAppearance("Interface size = ${scale.name}")
-                                pendingRestart = true
+                            logAppearance("Material = $choice")
+                            // Solid only turns glass off; the finish is kept for when it returns.
+                            val newFinish = choice.finish
+                            write { prefs ->
+                                prefs[LiquidGlassGlobalEnabledKey] = choice != SurfaceMaterial.Solid
+                                if (newFinish != null) prefs[LiquidPrefs.GlassFinish] = newFinish.name
                             }
                         },
-                    )
-                    SettingsToggleRow(
-                        title = "Crop artwork to square",
-                        checked = cropArtwork,
-                        onCheckedChange = { cropArtwork = it },
                         divider = false,
                     )
+                } else {
+                    SettingsValueRow(title = "Material", value = "Solid", divider = false)
                 }
             }
+        }
 
+        item(key = "motion") {
+            SettingsSection(title = "Motion") {
+                SettingsChoiceRow(
+                    title = "Artwork motion",
+                    options = ArtworkMotion.entries,
+                    selected = motion,
+                    label = { it.name },
+                    onSelect = { choice -> write { prefs -> prefs.putMotion(choice) } },
+                )
+                SettingsSegmentedRow(
+                    title = "Page transitions",
+                    options = PageTransitions.entries,
+                    selected = transitions,
+                    label = { it.name },
+                    onSelect = { transitions = it },
+                    divider = false,
+                )
+            }
+        }
+
+        item(key = "layout") {
+            SettingsSection(title = "Layout") {
+                SettingsChoiceRow(
+                    title = "Interface size",
+                    options = DensityScale.bySize,
+                    selected = DensityScale.fromValue(density),
+                    label = { it.label },
+                    onSelect = { scale ->
+                        if (scale.value != density) {
+                            density = scale.value
+                            sharedPreferences.edit { putFloat(DensityPrefsKey, scale.value) }
+                            logAppearance("Interface size = ${scale.name}")
+                            pendingRestart = true
+                        }
+                    },
+                )
+                SettingsToggleRow(
+                    title = "Crop artwork to square",
+                    checked = cropArtwork,
+                    onCheckedChange = { cropArtwork = it },
+                    divider = false,
+                )
+            }
         }
 
         item(key = "reset") {

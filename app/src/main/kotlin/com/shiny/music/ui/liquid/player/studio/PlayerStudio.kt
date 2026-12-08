@@ -138,7 +138,6 @@ internal val StudioSpring: AnimationSpec<Float> = spring(dampingRatio = 0.88f, s
 
 internal val StudioColumns: List<List<PlayerStyle>> = listOf(
     listOf(PlayerStyle.Shiny),
-    listOf(PlayerStyle.Soft),
     listOf(PlayerStyle.Turntable),
     listOf(PlayerStyle.Poster, PlayerStyle.PosterRing),
     listOf(PlayerStyle.Dial),
@@ -705,11 +704,10 @@ private fun rememberPreviewSong(): StyleSong {
 private fun StylePreviewCard(style: PlayerStyle, song: StyleSong, showing: () -> Boolean) {
     val tones = song.tones
     when (style) {
-        PlayerStyle.Shiny, PlayerStyle.Soft -> {
+        PlayerStyle.Shiny -> {
             val appearance = com.shiny.music.ui.liquid.appearance.LocalShinyAppearance.current
-            val look = if (style == PlayerStyle.Soft) com.shiny.music.ui.liquid.appearance.PlayerLook.Soft else com.shiny.music.ui.liquid.appearance.PlayerLook.Shiny
-            CompositionLocalProvider(com.shiny.music.ui.liquid.appearance.LocalShinyAppearance provides appearance.copy(playerLook = look)) {
-                ShinyPreview(song, soft = style == PlayerStyle.Soft)
+            CompositionLocalProvider(com.shiny.music.ui.liquid.appearance.LocalShinyAppearance provides appearance.copy(playerLook = com.shiny.music.ui.liquid.appearance.PlayerLook.Shiny)) {
+                ShinyPreview(song)
             }
         }
         else -> Box(
@@ -754,46 +752,30 @@ private fun StylePreviewCard(style: PlayerStyle, song: StyleSong, showing: () ->
 }
 
 @Composable
-private fun ShinyPreview(song: StyleSong, soft: Boolean) {
+private fun ShinyPreview(song: StyleSong) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val w = maxWidth
         val h = maxHeight
-        if (soft) {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(song.tones.light, song.tones.dark))))
-        } else {
-            NowPlayingBackground(artworkUrl = song.artwork, playing = false, modifier = Modifier.fillMaxSize())
-        }
+        NowPlayingBackground(artworkUrl = song.artwork, playing = false, modifier = Modifier.fillMaxSize())
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         Column(Modifier.fillMaxSize().padding(top = statusTop, bottom = navBottom)) {
-            if (soft) {
-                Artwork(
-                    model = song.artwork,
-                    shape = RoundedCornerShape(0.dp),
-                    hairline = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(w / 0.8f * 0.62f),
-                )
-                Spacer(Modifier.height(h * 0.05f))
-            } else {
-                Spacer(Modifier.height(h * 0.03f))
-                Box(
-                    Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .size(width = 38.dp, height = 5.dp)
-                        .background(Color.White.copy(alpha = 0.3f), CircleShape),
-                )
-                Spacer(Modifier.height(h * 0.1f))
-                Artwork(
-                    model = song.artwork,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .size(w * 0.71f),
-                )
-                Spacer(Modifier.weight(0.6f))
-            }
+            Spacer(Modifier.height(h * 0.03f))
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .size(width = 38.dp, height = 5.dp)
+                    .background(Color.White.copy(alpha = 0.3f), CircleShape),
+            )
+            Spacer(Modifier.height(h * 0.1f))
+            Artwork(
+                model = song.artwork,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .size(w * 0.71f),
+            )
+            Spacer(Modifier.weight(0.6f))
             Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(song.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -819,9 +801,9 @@ private fun ShinyPreview(song: StyleSong, soft: Boolean) {
                 horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RoundGlyph(Icons.Rounded.SkipPrevious, 64.dp, fill = !soft)
-                RoundGlyph(if (song.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, 82.dp, fill = !soft)
-                RoundGlyph(Icons.Rounded.SkipNext, 64.dp, fill = !soft)
+                RoundGlyph(Icons.Rounded.SkipPrevious, 64.dp)
+                RoundGlyph(if (song.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, 82.dp)
+                RoundGlyph(Icons.Rounded.SkipNext, 64.dp)
             }
             Spacer(Modifier.weight(1f))
             Row(

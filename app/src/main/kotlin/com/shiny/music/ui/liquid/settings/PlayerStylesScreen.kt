@@ -76,17 +76,15 @@ fun PlayerStylesScreen(navController: NavController) {
 @Composable
 private fun StyleOptions(style: PlayerStyle, navController: NavController) {
     when (style) {
-        PlayerStyle.Shiny, PlayerStyle.Soft -> {
+        PlayerStyle.Shiny -> {
             var volume by rememberPreference(LiquidPrefs.ShowVolume, true)
             var breathe by rememberPreference(LiquidPrefs.ArtworkBreathe, true)
             SettingsSection(title = "${style.title} options") {
-                if (style == PlayerStyle.Shiny) {
-                    SettingsToggleRow(
-                        title = "Volume slider",
-                        checked = volume,
-                        onCheckedChange = { volume = it },
-                    )
-                }
+                SettingsToggleRow(
+                    title = "Volume slider",
+                    checked = volume,
+                    onCheckedChange = { volume = it },
+                )
                 SettingsToggleRow(
                     title = "Cover breathes",
                     checked = breathe,

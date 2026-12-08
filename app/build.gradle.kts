@@ -45,8 +45,8 @@ android {
         applicationId = "com.shiny.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 158
-        versionName = "1.2.8"
+        versionCode = 160
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

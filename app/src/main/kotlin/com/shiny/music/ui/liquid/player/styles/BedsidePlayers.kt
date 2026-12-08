@@ -131,8 +131,9 @@ private fun KeepAwake(expanded: Boolean) {
 
 @Composable
 internal fun BedsidePlayer(song: StyleSong, expanded: Boolean) {
-    KeepAwake(expanded)
-    val time = rememberBedsideTime(tick = expanded)
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
+    KeepAwake(expanded && !preview)
+    val time = rememberBedsideTime(tick = expanded && !preview)
     val ink = bedsideInk(time)
     val pager = rememberPagerState { 2 }
 
@@ -140,10 +141,17 @@ internal fun BedsidePlayer(song: StyleSong, expanded: Boolean) {
         Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)))
-            .navigationBarsPadding(),
+            .then(
+                if (preview) {
+                    Modifier.padding(top = 18.dp, bottom = 14.dp)
+                } else {
+                    Modifier
+                        .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)))
+                        .navigationBarsPadding()
+                }
+            ),
     ) {
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
+        HorizontalPager(state = pager, userScrollEnabled = !preview, modifier = Modifier.fillMaxSize()) { page ->
             if (page == 0) {
                 BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val size = (maxWidth.value * if (time.time.length > 5) 0.2f else 0.27f).coerceAtMost(maxHeight.value * 0.4f)
@@ -194,16 +202,24 @@ internal fun BedsidePlayer(song: StyleSong, expanded: Boolean) {
 
 @Composable
 internal fun BedsideTilesPlayer(song: StyleSong, expanded: Boolean) {
-    KeepAwake(expanded)
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
+    KeepAwake(expanded && !preview)
     val clockTile by rememberPreference(PlayerStylePrefs.BedsideClockTile, true)
-    val landscape = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
+    val landscape = if (preview) false else LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
 
     Column(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)))
-            .navigationBarsPadding(),
+            .then(
+                if (preview) {
+                    Modifier.padding(top = 18.dp, bottom = 14.dp)
+                } else {
+                    Modifier
+                        .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)))
+                        .navigationBarsPadding()
+                }
+            ),
     ) {
         StyleTopBar(onClose = song.actions.close, onMore = song.actions.more, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
         val tiles: @Composable (Modifier, Modifier) -> Unit = { first, second ->

@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -28,6 +29,8 @@ import com.shiny.music.R
 import com.shiny.music.constants.SwipeToSongKey
 import com.shiny.music.utils.PreferencesSnapshot
 import com.shiny.music.extensions.toEnum
+
+internal val LocalPreviewOnly = compositionLocalOf { false }
 
 object CustomizePrefs {
     val CoverRounding = floatPreferencesKey("customizeCoverRounding")

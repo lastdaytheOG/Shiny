@@ -69,14 +69,22 @@ private const val InnerGroove = 0.47f
 
 @Composable
 internal fun TurntablePlayer(song: StyleSong, showing: () -> Boolean = { true }) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val spinPref by rememberPreference(PlayerStylePrefs.TurntableSpin, true)
     val armSeeks by rememberPreference(PlayerStylePrefs.TurntableArmSeeks, true)
 
     Column(
         Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)))
-            .navigationBarsPadding(),
+            .then(
+                if (preview) {
+                    Modifier.padding(top = 18.dp, bottom = 14.dp)
+                } else {
+                    Modifier
+                        .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)))
+                        .navigationBarsPadding()
+                }
+            ),
     ) {
         StyleTopBar(onClose = song.actions.close, onMore = song.actions.more, modifier = Modifier.padding(top = 8.dp))
         BoxWithConstraints(
@@ -161,9 +169,10 @@ private fun Deck(song: StyleSong, spin: Boolean, armSeeks: Boolean, deck: androi
         }
     }
 
-    val engaged = remember { Animatable(if (song.isPlaying) 1f else 0f) }
-    LaunchedEffect(song.isPlaying) {
-        engaged.animateTo(if (song.isPlaying) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = 60f))
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
+    val engaged = remember { Animatable(if (song.isPlaying || preview) 1f else 0f) }
+    LaunchedEffect(song.isPlaying, preview) {
+        engaged.animateTo(if (song.isPlaying || preview) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = 60f))
     }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
 
@@ -225,7 +234,7 @@ private fun Deck(song: StyleSong, spin: Boolean, armSeeks: Boolean, deck: androi
             Modifier
                 .fillMaxSize()
                 .then(
-                    if (armSeeks) {
+                    if (armSeeks && !preview) {
                         Modifier.pointerInput(song.clock, geometry) {
                             var dragging = false
                             detectDragGestures(

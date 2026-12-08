@@ -192,6 +192,7 @@ internal fun StyleGlyphButton(
     tint: Color = StyleInk,
     enabled: Boolean = true,
 ) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val interaction = remember { MutableInteractionSource() }
     val press = rememberGlassPress(interaction)
     Box(
@@ -199,15 +200,21 @@ internal fun StyleGlyphButton(
             .size(size)
             .glassPressScale(press, 0.08f)
             .background(fill, CircleShape)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled,
-                role = Role.Button,
-                onClickLabel = label,
-                onClick = onClick,
+            .then(
+                if (preview) {
+                    Modifier
+                } else {
+                    Modifier.combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        enabled = enabled,
+                        role = Role.Button,
+                        onClickLabel = label,
+                        onClick = onClick,
+                    )
+                }
             )
-            .graphicsLayer { alpha = if (enabled) 1f else 0.4f },
+            .graphicsLayer { alpha = if (enabled || preview) 1f else 0.4f },
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(iconSize))

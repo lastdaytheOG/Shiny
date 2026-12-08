@@ -96,6 +96,7 @@ private val DialGround = Color(0xFF161618)
 
 @Composable
 internal fun DialPlayer(song: StyleSong) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val accent = song.tones.vivid
     val ground = lerp(DialGround, song.tones.dark, 0.18f)
 
@@ -107,8 +108,15 @@ internal fun DialPlayer(song: StyleSong) {
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)))
-                .navigationBarsPadding()
+                .then(
+                    if (preview) {
+                        Modifier.padding(top = 18.dp, bottom = 14.dp)
+                    } else {
+                        Modifier
+                            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)))
+                            .navigationBarsPadding()
+                    }
+                )
                 .padding(bottom = LocalStyleBottomReserve.current),
         ) {
             val width = maxWidth
@@ -364,13 +372,17 @@ private fun Dial(song: StyleSong, diameter: Dp, modifier: Modifier) {
 
 @Composable
 private fun DialRing(song: StyleSong, modifier: Modifier) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val haptics = LocalHapticFeedback.current
     var scrubMs by remember { androidx.compose.runtime.mutableStateOf(-1L) }
     val currentSong by rememberUpdatedState(song)
     val lastTick = remember { mutableLongStateOf(-1L) }
 
     Canvas(
-        modifier.pointerInput(Unit) {
+        if (preview) {
+            modifier
+        } else {
+            modifier.pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Main)
                 val c = Offset(size.width / 2f, size.height / 2f)
@@ -406,6 +418,7 @@ private fun DialRing(song: StyleSong, modifier: Modifier) {
                 if (target >= 0L) currentSong.actions.seek(target.coerceIn(0L, duration))
                 scrubMs = -1L
             }
+        }
         }
     ) {
         val r = size.minDimension / 2f

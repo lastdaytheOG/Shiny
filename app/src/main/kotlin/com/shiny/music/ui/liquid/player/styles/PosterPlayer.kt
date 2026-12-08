@@ -44,6 +44,7 @@ import com.shiny.music.utils.rememberPreference
 
 @Composable
 internal fun PosterPlayer(song: StyleSong) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val words by rememberPreference(PlayerStylePrefs.PosterWords, true)
     val density = LocalDensity.current
 
@@ -71,8 +72,15 @@ internal fun PosterPlayer(song: StyleSong) {
         Column(
             Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)))
-                .navigationBarsPadding(),
+                .then(
+                    if (preview) {
+                        Modifier.padding(top = 18.dp, bottom = 14.dp)
+                    } else {
+                        Modifier
+                            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)))
+                            .navigationBarsPadding()
+                    }
+                ),
         ) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, end = 16.dp)) {
                 Spacer(Modifier.weight(1f))
