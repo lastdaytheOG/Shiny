@@ -39,7 +39,15 @@ class BiquadFilter(
     }
 
     
+    private fun safeRate(): Int = sampleRate.coerceAtLeast(8_000)
+    private fun safeFreq(): Double = frequency.coerceIn(10.0, safeRate() * 0.48)
+    private fun safeQ(): Double = q.coerceIn(0.1, 18.0)
+
     private fun calculateCoefficients() {
+        if (sampleRate <= 0) {
+            b0 = 1.0; b1 = 0.0; b2 = 0.0; a1 = 0.0; a2 = 0.0; a0 = 1.0
+            return
+        }
         when (filterType) {
             FilterType.PK -> calculatePeakingCoefficients()
             FilterType.LSC -> calculateLowShelfCoefficients()
@@ -50,10 +58,10 @@ class BiquadFilter(
     }
 
     private fun calculateLowPassCoefficients() {
-        val omega = 2.0 * PI * frequency / sampleRate
+        val omega = 2.0 * PI * safeFreq() / safeRate()
         val sinOmega = sin(omega)
         val cosOmega = cos(omega)
-        val alpha = sinOmega / (2.0 * q.coerceAtLeast(0.1))
+        val alpha = sinOmega / (2.0 * safeQ())
         val a0Inv = 1.0 / (1.0 + alpha)
 
         b0 = ((1.0 - cosOmega) * 0.5) * a0Inv
@@ -65,10 +73,10 @@ class BiquadFilter(
     }
 
     private fun calculateHighPassCoefficients() {
-        val omega = 2.0 * PI * frequency / sampleRate
+        val omega = 2.0 * PI * safeFreq() / safeRate()
         val sinOmega = sin(omega)
         val cosOmega = cos(omega)
-        val alpha = sinOmega / (2.0 * q.coerceAtLeast(0.1))
+        val alpha = sinOmega / (2.0 * safeQ())
         val a0Inv = 1.0 / (1.0 + alpha)
 
         b0 = ((1.0 + cosOmega) * 0.5) * a0Inv
@@ -81,11 +89,11 @@ class BiquadFilter(
 
     
     private fun calculatePeakingCoefficients() {
-        val A = 10.0.pow(gain / 40.0) 
-        val omega = 2.0 * PI * frequency / sampleRate
+        val A = 10.0.pow(gain.coerceIn(-24.0, 24.0) / 40.0)
+        val omega = 2.0 * PI * safeFreq() / safeRate()
         val sinOmega = sin(omega)
         val cosOmega = cos(omega)
-        val alpha = sinOmega / (2.0 * q)
+        val alpha = sinOmega / (2.0 * safeQ())
 
         
         b0 = 1.0 + alpha * A

@@ -8,6 +8,7 @@ import com.shiny.music.eq.audio.CustomEqualizerAudioProcessor
 import com.shiny.music.eq.data.ParametricEQ
 import com.shiny.music.eq.data.SavedEQProfile
 import timber.log.Timber
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -16,10 +17,10 @@ import javax.inject.Singleton
 class EqualizerService @Inject constructor() {
 
     @SuppressLint("UnsafeOptInUsageError")
-    private val audioProcessors = mutableListOf<CustomEqualizerAudioProcessor>()
-    private var pendingProfile: SavedEQProfile? = null
-    private var pendingParametric: ParametricEQ? = null
-    private var shouldDisable: Boolean = false
+    private val audioProcessors = CopyOnWriteArrayList<CustomEqualizerAudioProcessor>()
+    @Volatile private var pendingProfile: SavedEQProfile? = null
+    @Volatile private var pendingParametric: ParametricEQ? = null
+    @Volatile private var shouldDisable: Boolean = false
 
     companion object {
         private const val TAG = "EqualizerService"

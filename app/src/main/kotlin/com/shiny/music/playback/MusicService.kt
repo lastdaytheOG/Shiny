@@ -453,6 +453,7 @@ class MusicService :
     val playerFlow = _playerFlow.asStateFlow()
 
     private val playerSilenceProcessors = HashMap<Player, SilenceDetectorAudioProcessor>()
+    private val playerEqProcessors = HashMap<Player, CustomEqualizerAudioProcessor>()
 
     private val listenRecorders = HashMap<Player, ListenRecorder>()
 
@@ -1310,6 +1311,7 @@ class MusicService :
             .build()
 
         playerSilenceProcessors[player] = silenceProcessor
+        playerEqProcessors[player] = eqProcessor
         preferredAudioDevice()?.let { player.setPreferredAudioDevice(it) }
 
         player.apply {
@@ -4221,6 +4223,7 @@ class MusicService :
         listenBrainz.release()
         audioscrobbler.release()
         playerSilenceProcessors.remove(player)
+        playerEqProcessors.remove(player)?.let { equalizerService.removeAudioProcessor(it) }
         listenRecorders.values.forEach { it.release() }
         listenRecorders.clear()
         
@@ -4603,6 +4606,7 @@ class MusicService :
         val pb = prebuffered ?: return
         prebuffered = null
         playerSilenceProcessors.remove(pb.player)
+        playerEqProcessors.remove(pb.player)?.let { equalizerService.removeAudioProcessor(it) }
         listenRecorders.remove(pb.player)?.release()
         try {
             pb.player.removeListener(secondaryPlayerListener)
@@ -4977,6 +4981,10 @@ class MusicService :
             Timber.tag(TAG).d(e, "Failed releasing fading enhancer")
         } finally {
             fadingLoudnessEnhancer = null
+        }
+        fadingPlayer?.let { fp ->
+            playerSilenceProcessors.remove(fp)
+            playerEqProcessors.remove(fp)?.let { equalizerService.removeAudioProcessor(it) }
         }
         fadingPlayer?.stop()
         fadingPlayer?.clearMediaItems()
