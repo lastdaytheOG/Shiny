@@ -95,10 +95,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 @EntryPoint
@@ -113,6 +115,8 @@ private data class VersionFetchResult(
     val referenceDurationSec: Int,
     val failed: Boolean = false,
 )
+
+private const val VERSION_LOOKUP_TIMEOUT_MS = 30_000L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -188,32 +192,45 @@ fun ChooseVersionSheet(
         loadingMore = false
         versions = emptyList()
         continuations = emptyList()
+        spotifyOrigin = null
         effectiveRefDurationSec = durationSec
-        listState.scrollToItem(0)
 
-        val origin = withContext(Dispatchers.IO) {
-            runCatching {
-                EntryPointAccessors
-                    .fromApplication(context.applicationContext, VersionPickerEntryPoint::class.java)
-                    .spotifyImportRepository()
-                    .originForVideo(currentId)
-            }.getOrNull()
-        }
-        spotifyOrigin = origin
+        try {
+            listState.scrollToItem(0)
+            val origin = withContext(Dispatchers.IO) {
+                runCatching {
+                    EntryPointAccessors
+                        .fromApplication(context.applicationContext, VersionPickerEntryPoint::class.java)
+                        .spotifyImportRepository()
+                        .originForVideo(currentId)
+                }.getOrNull()
+            }
+            spotifyOrigin = origin
 
-        val fetched = withContext(Dispatchers.IO) {
-            fetchYouTubeVersions(
-                title = title,
-                artist = artist,
-                durationSec = durationSec,
-                origin = origin,
-                currentItem = fallbackCurrent,
-            )
+            val fetched = withTimeoutOrNull(VERSION_LOOKUP_TIMEOUT_MS) {
+                withContext(Dispatchers.IO) {
+                    fetchYouTubeVersions(
+                        title = title,
+                        artist = artist,
+                        durationSec = durationSec,
+                        origin = origin,
+                        currentItem = fallbackCurrent,
+                    )
+                }
+            }
+            if (fetched != null) {
+                versions = fetched.items
+                continuations = fetched.continuations
+                effectiveRefDurationSec = fetched.referenceDurationSec
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            versions = emptyList()
+            continuations = emptyList()
+        } finally {
+            loading = false
         }
-        versions = fetched.items
-        continuations = fetched.continuations
-        effectiveRefDurationSec = fetched.referenceDurationSec
-        loading = false
     }
 
     LaunchedEffect(isVisible, currentId, reloadNonce, loading) {
