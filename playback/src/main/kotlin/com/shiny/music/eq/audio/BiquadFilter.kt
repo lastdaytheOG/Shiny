@@ -44,11 +44,39 @@ class BiquadFilter(
             FilterType.PK -> calculatePeakingCoefficients()
             FilterType.LSC -> calculateLowShelfCoefficients()
             FilterType.HSC -> calculateHighShelfCoefficients()
-            else -> {
-                
-                calculatePeakingCoefficients()
-            }
+            FilterType.LPQ -> calculateLowPassCoefficients()
+            FilterType.HPQ -> calculateHighPassCoefficients()
         }
+    }
+
+    private fun calculateLowPassCoefficients() {
+        val omega = 2.0 * PI * frequency / sampleRate
+        val sinOmega = sin(omega)
+        val cosOmega = cos(omega)
+        val alpha = sinOmega / (2.0 * q.coerceAtLeast(0.1))
+        val a0Inv = 1.0 / (1.0 + alpha)
+
+        b0 = ((1.0 - cosOmega) * 0.5) * a0Inv
+        b1 = (1.0 - cosOmega) * a0Inv
+        b2 = ((1.0 - cosOmega) * 0.5) * a0Inv
+        a1 = (-2.0 * cosOmega) * a0Inv
+        a2 = (1.0 - alpha) * a0Inv
+        a0 = 1.0
+    }
+
+    private fun calculateHighPassCoefficients() {
+        val omega = 2.0 * PI * frequency / sampleRate
+        val sinOmega = sin(omega)
+        val cosOmega = cos(omega)
+        val alpha = sinOmega / (2.0 * q.coerceAtLeast(0.1))
+        val a0Inv = 1.0 / (1.0 + alpha)
+
+        b0 = ((1.0 + cosOmega) * 0.5) * a0Inv
+        b1 = -(1.0 + cosOmega) * a0Inv
+        b2 = ((1.0 + cosOmega) * 0.5) * a0Inv
+        a1 = (-2.0 * cosOmega) * a0Inv
+        a2 = (1.0 - alpha) * a0Inv
+        a0 = 1.0
     }
 
     
