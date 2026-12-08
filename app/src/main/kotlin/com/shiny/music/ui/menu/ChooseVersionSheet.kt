@@ -74,7 +74,6 @@ import com.shiny.music.playback.ExoDownloadService
 import com.shiny.music.playback.PlayerConnection
 import com.shiny.music.playback.queues.YouTubeQueue
 import com.shiny.music.search.SearchKind
-import com.shiny.music.search.SearchText
 import com.shiny.music.search.searchKind
 import com.shiny.music.spotifyimport.SpotifyImportRepository
 import com.shiny.music.spotifyimport.SpotifyTrackMeta
@@ -91,14 +90,17 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -109,14 +111,8 @@ interface VersionPickerEntryPoint {
     fun spotifyImportRepository(): SpotifyImportRepository
 }
 
-private data class VersionFetchResult(
-    val items: List<SongItem>,
-    val continuations: List<String>,
-    val referenceDurationSec: Int,
-    val failed: Boolean = false,
-)
-
 private const val VERSION_LOOKUP_TIMEOUT_MS = 30_000L
+private val versionRemoteSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -148,6 +144,7 @@ fun ChooseVersionSheet(
     var versions by remember { mutableStateOf<List<SongItem>>(emptyList()) }
     var continuations by remember { mutableStateOf<List<String>>(emptyList()) }
     var spotifyOrigin by remember { mutableStateOf<SpotifyTrackMeta?>(null) }
+    var activeSpec by remember { mutableStateOf<VersionQuerySpec?>(null) }
     var effectiveRefDurationSec by remember { mutableIntStateOf(durationSec) }
     var loading by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
@@ -164,7 +161,10 @@ fun ChooseVersionSheet(
         explicit,
         currentAsSongItem,
     ) {
-        currentAsSongItem ?: if (currentId.isNotBlank() && !currentId.startsWith("content://")) {
+        currentAsSongItem?.let { item ->
+            val clean = sanitizeArtists(item.artists)
+            if (clean.size != item.artists.size) item.copy(artists = clean) else item
+        } ?: if (currentId.isNotBlank() && !currentId.startsWith("content://")) {
             val parsedArtists = splitArtistDisplayNames(artist)
                 .map { Artist(name = it, id = null) }
             val validAlbum = albumId?.takeIf { it.isNotBlank() }?.let { id ->
@@ -193,41 +193,79 @@ fun ChooseVersionSheet(
         versions = emptyList()
         continuations = emptyList()
         spotifyOrigin = null
+        activeSpec = null
         effectiveRefDurationSec = durationSec
+        // Never call scrollToItem(0) before LazyColumn is mounted — scrollToItem suspends on
+        // waitForFirstLayout and deadlocks while the loading spinner is shown instead of the list.
+        listState.requestScrollToItem(0)
+
+        var hasPartialResults = false
 
         try {
-            listState.scrollToItem(0)
-            val origin = withContext(Dispatchers.IO) {
-                runCatching {
-                    EntryPointAccessors
-                        .fromApplication(context.applicationContext, VersionPickerEntryPoint::class.java)
-                        .spotifyImportRepository()
-                        .originForVideo(currentId)
-                }.getOrNull()
-            }
-            spotifyOrigin = origin
-
             val fetched = withTimeoutOrNull(VERSION_LOOKUP_TIMEOUT_MS) {
+                val (origin, localOrigin) = withContext(Dispatchers.IO) {
+                    val spOrigin = runCatching {
+                        EntryPointAccessors
+                            .fromApplication(context.applicationContext, VersionPickerEntryPoint::class.java)
+                            .spotifyImportRepository()
+                            .originForVideo(currentId)
+                    }.getOrNull()
+                    val vOrigin = if (spOrigin == null) {
+                        runCatching {
+                            VersionOriginStore.get(
+                                context = context.applicationContext,
+                                videoId = currentId,
+                                currentTitle = title,
+                            )
+                        }.getOrNull()
+                    } else {
+                        null
+                    }
+                    spOrigin to vOrigin
+                }
+                spotifyOrigin = origin
+
+                val spec = buildVersionQuerySpec(
+                    title = title,
+                    artist = artist,
+                    albumName = albumName,
+                    durationSec = durationSec,
+                    spotifyOrigin = origin,
+                    localOrigin = localOrigin,
+                )
+                activeSpec = spec
+
                 withContext(Dispatchers.IO) {
                     fetchYouTubeVersions(
-                        title = title,
-                        artist = artist,
-                        durationSec = durationSec,
-                        origin = origin,
+                        spec = spec,
                         currentItem = fallbackCurrent,
+                        onPrimaryResults = { partial ->
+                            withContext(Dispatchers.Main.immediate) {
+                                if (!partial.failed && partial.items.any { it.id != currentId }) {
+                                    hasPartialResults = true
+                                    versions = partial.items
+                                    effectiveRefDurationSec = partial.referenceDurationSec
+                                }
+                            }
+                        },
                     )
                 }
             }
-            if (fetched != null) {
-                versions = fetched.items
+            if (fetched != null && !fetched.failed) {
+                versions = fetched.items.ifEmpty { listOfNotNull(fallbackCurrent) }
                 continuations = fetched.continuations
                 effectiveRefDurationSec = fetched.referenceDurationSec
+            } else if (!hasPartialResults) {
+                versions = emptyList()
+                continuations = emptyList()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            versions = emptyList()
-            continuations = emptyList()
+            if (!hasPartialResults) {
+                versions = emptyList()
+                continuations = emptyList()
+            }
         } finally {
             loading = false
         }
@@ -243,11 +281,12 @@ fun ChooseVersionSheet(
         }
             .distinctUntilChanged()
             .collect { (lastVisible, canScroll, total) ->
-                if (loadingMore || continuations.isEmpty() || total == 0) return@collect
+                val spec = activeSpec
+                if (loadingMore || continuations.isEmpty() || total == 0 || spec == null) return@collect
                 if (canScroll && lastVisible >= total - 4) {
                     loadingMore = true
                     val batch = withContext(Dispatchers.IO) {
-                        fetchMoreYouTubeVersions(continuations, effectiveRefDurationSec)
+                        fetchMoreYouTubeVersions(continuations, spec, currentId)
                     }
                     val existingIds = versions.mapTo(HashSet()) { it.id }
                     val added = batch.items.filter { it.id !in existingIds }
@@ -339,7 +378,7 @@ fun ChooseVersionSheet(
             Spacer(modifier = Modifier.height(14.dp))
 
             when {
-                loading -> {
+                loading && versions.isEmpty() -> {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -427,7 +466,7 @@ fun ChooseVersionSheet(
                             )
                         }
 
-                        if (loadingMore) {
+                        if (loading || loadingMore) {
                             item(key = "loading_more") {
                                 Box(
                                     modifier = Modifier
@@ -575,326 +614,195 @@ private fun formatDurationDelta(seconds: Int): String {
     return if (rem == 0) "${minutes}m" else "${minutes}m ${rem}s"
 }
 
-private val BRACKET_TAG_REGEX = Regex("""\s*([(\[][^)\]]*[)\]])""")
-private val BRACKET_CAPTURE_REGEX = Regex("""[({\[]\s*([^)\]}]+?)\s*[)}\]]""")
-private val FEAT_SUFFIX_REGEX = Regex("""\s+\b(?:feat|ft|featuring)\b.*$""", RegexOption.IGNORE_CASE)
-private val VERSION_DASH_REGEX = Regex("""\s+-\s+(?:remaster(?:ed)?|live|acoustic|radio\s+edit|single\s+version|original\s+mix|mono|stereo|deluxe|bonus\s+track|from\s+["“].*)$""", RegexOption.IGNORE_CASE)
-private val MULTI_SPACE_REGEX = Regex("""\s+""")
-private val ARTIST_SPLIT_REGEX = Regex("""\s*(?:,|·|\bfeat\.?\b|\bft\.?\b)\s*""", RegexOption.IGNORE_CASE)
-private val VIEW_COUNT_REGEX = Regex("""^\d+(?:[.,]\d+)?\s*[KMBkmb]?\s+views?$""", RegexOption.IGNORE_CASE)
-private val CLOCK_REGEX = Regex("""^\d+(?::\d{2}){1,2}$""")
-private val COVER_HINT_WORDS = setOf("cover", "violin", "piano", "cello", "guitar", "flute", "saxophone", "karaoke", "instrumental", "tribute", "remix", "version", "slowed", "reverb", "sped", "acoustic", "live")
-private val BRACKET_NOISE_WORDS = setOf("official", "video", "audio", "lyrics", "lyric", "visualizer", "mv", "hd", "4k", "explicit", "clean", "remaster", "remastered", "feat", "ft", "featuring", "with", "full", "song")
-
-private fun splitArtistDisplayNames(raw: String): List<String> =
-    raw.split(ARTIST_SPLIT_REGEX)
-        .map { it.trim() }
-        .filter { it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true) }
-
-private fun isBogusArtistToken(token: String): Boolean =
-    VIEW_COUNT_REGEX.matches(token) || CLOCK_REGEX.matches(token) || token.equals("<unknown>", ignoreCase = true)
-
-private fun stripVersionTitle(raw: String): String =
-    raw.trim()
-        .replace(BRACKET_TAG_REGEX, " ")
-        .replace(FEAT_SUFFIX_REGEX, "")
-        .replace(VERSION_DASH_REGEX, "")
-        .replace(MULTI_SPACE_REGEX, " ")
-        .trim()
-        .ifBlank { raw.trim() }
-
-private fun extractBracketHintArtist(rawTitle: String, currentArtist: String): String {
-    val currentCanon = SearchText.canonical(currentArtist)
-    val hints = BRACKET_CAPTURE_REGEX.findAll(rawTitle)
-        .map { it.groupValues[1].trim() }
-        .mapNotNull { inside ->
-            val words = inside.split(MULTI_SPACE_REGEX)
-                .filter { w ->
-                    val low = w.lowercase().replace(Regex("""[^a-z0-9]"""), "")
-                    low.isNotEmpty() && low !in BRACKET_NOISE_WORDS && low !in COVER_HINT_WORDS
-                }
-            words.joinToString(" ").takeIf { it.isNotBlank() }
-        }
-        .filter { SearchText.canonical(it) != currentCanon }
-        .toList()
-    return hints.firstOrNull().orEmpty()
-}
-
-private fun SongItem.isReasonableVersionDuration(referenceSec: Int): Boolean {
-    val d = duration ?: return true
-    if (d <= 0) return true
-    val maxAllowed = if (referenceSec > 0) maxOf(referenceSec * 4, 1800) else 1800
-    val minAllowed = if (referenceSec > 30) 15 else 1
-    return d in minAllowed..maxAllowed
-}
-
-private fun SongItem.mergeRicher(other: SongItem): SongItem {
-    val mergedArtists = if (artists.any { !isBogusArtistToken(it.name) }) artists else other.artists
-    return copy(
-        artists = mergedArtists.ifEmpty { other.artists },
-        album = album ?: other.album,
-        duration = duration ?: other.duration,
-        musicVideoType = musicVideoType ?: other.musicVideoType,
-        thumbnail = thumbnail.ifBlank { other.thumbnail },
-        explicit = explicit || other.explicit,
-        libraryAddToken = libraryAddToken ?: other.libraryAddToken,
-        libraryRemoveToken = libraryRemoveToken ?: other.libraryRemoveToken,
-    )
-}
-
-private fun scoreVersionCandidate(
-    item: SongItem,
-    targetBaseTitle: String,
-    targetArtist: String,
-    secondaryArtist: String,
-    referenceDurationSec: Int,
-    currentId: String,
-    originalOrder: Int,
-): Double {
-    val targetTitleCanon = SearchText.canonical(targetBaseTitle)
-    val targetTitleTokens = SearchText.tokens(targetTitleCanon).filter { it !in SearchText.STOP && it !in SearchText.NOISE }
-    val itemTitleCanon = SearchText.canonical(item.title)
-    val itemCoreCanon = SearchText.canonical(stripVersionTitle(item.title))
-    val itemTitleTokens = SearchText.tokens(itemTitleCanon).toSet()
-
-    val titleScore = when {
-        targetTitleCanon.isNotEmpty() && itemCoreCanon == targetTitleCanon -> 42.0
-        targetTitleCanon.isNotEmpty() && itemTitleCanon.contains(targetTitleCanon) -> 34.0
-        targetTitleTokens.isNotEmpty() -> {
-            val hits = targetTitleTokens.count { it in itemTitleTokens }.toDouble() / targetTitleTokens.size
-            if (hits >= 0.5) 28.0 * hits else -24.0
-        }
-        else -> 0.0
-    }
-
-    val artistCanon = SearchText.canonical(targetArtist)
-    val secondaryCanon = SearchText.canonical(secondaryArtist)
-    val itemArtistsCanon = item.artists
-        .map { SearchText.canonical(it.name.replace("VEVO", "", ignoreCase = true).replace(" - Topic", "", ignoreCase = true)) }
-        .filter { it.isNotBlank() }
-
-    fun matchesArtistInList(target: String): Boolean {
-        if (target.isBlank()) return false
-        val targetWords = SearchText.tokens(target).filter { it.length >= 2 }
-        return itemArtistsCanon.any { cand ->
-            cand == target || cand.contains(target) || target.contains(cand) ||
-                (targetWords.isNotEmpty() && targetWords.all { it in cand })
-        }
-    }
-
-    val artistScore = when {
-        matchesArtistInList(artistCanon) -> 36.0
-        artistCanon.isNotBlank() && itemTitleCanon.contains(artistCanon) -> 28.0
-        matchesArtistInList(secondaryCanon) -> 16.0
-        secondaryCanon.isNotBlank() && itemTitleCanon.contains(secondaryCanon) -> 12.0
-        else -> 0.0
-    }
-
-    val durationScore = if (referenceDurationSec > 0 && item.duration != null && item.duration!! > 0) {
-        val diff = abs(item.duration!! - referenceDurationSec)
-        when {
-            diff <= 5 -> 16.0
-            diff <= 15 -> 10.0
-            diff <= 30 -> 4.0
-            else -> 0.0
-        }
-    } else {
-        0.0
-    }
-
-    val kindScore = when (item.searchKind()) {
-        SearchKind.Song -> 8.0
-        SearchKind.MusicVideo -> 5.0
-        SearchKind.Video -> 3.0
-        else -> 0.0
-    }
-
-    val currentBonus = if (item.id == currentId && titleScore >= 0.0) 6.0 else 0.0
-    val orderTieBreak = -originalOrder * 0.02
-    return titleScore + artistScore + durationScore + kindScore + currentBonus + orderTieBreak
-}
-
 private suspend fun fetchYouTubeVersions(
-    title: String,
-    artist: String,
-    durationSec: Int,
-    origin: SpotifyTrackMeta?,
+    spec: VersionQuerySpec,
     currentItem: SongItem?,
+    onPrimaryResults: suspend (VersionFetchResult) -> Unit,
 ): VersionFetchResult = coroutineScope {
-    val rawTitle = title.trim()
-    val currentArtistsList = splitArtistDisplayNames(artist)
-    val currentPrimaryArtist = currentArtistsList.firstOrNull().orEmpty()
-
-    val refTitle = origin?.title?.takeIf { it.isNotBlank() } ?: rawTitle
-    val refArtistRaw = origin?.artist?.takeIf { it.isNotBlank() } ?: artist
-    val refArtistsList = splitArtistDisplayNames(refArtistRaw)
-    val refPrimaryArtist = refArtistsList.firstOrNull().orEmpty()
-    val refDurationSec = (origin?.durationMs?.div(1000))?.takeIf { it > 0 } ?: durationSec
-
-    val baseRefTitle = stripVersionTitle(refTitle)
-    val bracketHint = extractBracketHintArtist(rawTitle, currentPrimaryArtist)
-    val primaryQuery = listOf(baseRefTitle, refPrimaryArtist).filter { it.isNotBlank() }.joinToString(" ").trim()
-    val rawRefQuery = listOf(refTitle, refPrimaryArtist).filter { it.isNotBlank() }.joinToString(" ").trim()
-    val hintQuery = if (bracketHint.isNotBlank()) "$baseRefTitle $bracketHint".trim() else ""
-    val currentQuery = if (origin != null) {
-        listOf(stripVersionTitle(rawTitle), currentPrimaryArtist).filter { it.isNotBlank() }.joinToString(" ").trim()
-    } else {
-        ""
-    }
-    val lookslikeCoverOrAlt = COVER_HINT_WORDS.any { rawTitle.contains(it, ignoreCase = true) }
-    val shouldRunBroadTitle = baseRefTitle.isNotBlank() &&
-        baseRefTitle != primaryQuery &&
-        hintQuery.isBlank() &&
-        (lookslikeCoverOrAlt || (baseRefTitle.contains(" ") && baseRefTitle.length >= 12))
-
-    if (primaryQuery.isBlank() && rawRefQuery.isBlank()) {
+    if (spec.primaryQuery.isBlank() && spec.rawRefQuery.isBlank()) {
         return@coroutineScope VersionFetchResult(
             items = emptyList(),
             continuations = emptyList(),
-            referenceDurationSec = refDurationSec,
+            referenceDurationSec = spec.referenceDurationSec,
             failed = true,
         )
     }
 
-    var anySucceeded = false
     suspend fun runSearch(q: String, filter: YouTube.SearchFilter): com.music.innertube.pages.SearchResult? =
-        YouTube.search(q, filter)
-            .onSuccess { anySucceeded = true }
-            .getOrNull()
+        YouTube.search(q, filter).getOrNull()
 
     suspend fun runSummary(q: String): com.music.innertube.pages.SearchSummaryPage? =
-        YouTube.searchSummary(q)
-            .onSuccess { anySucceeded = true }
-            .getOrNull()
+        YouTube.searchSummary(q).getOrNull()
 
-    val songsPrimaryDeferred = async { runSearch(primaryQuery, YouTube.SearchFilter.FILTER_SONG) }
-    val videosPrimaryDeferred = async { runSearch(primaryQuery, YouTube.SearchFilter.FILTER_VIDEO) }
-    val summaryDeferred = async { runSummary(primaryQuery) }
+    val songsPrimaryDeferred = async { runSearch(spec.primaryQuery, YouTube.SearchFilter.FILTER_SONG) }
+    val videosPrimaryDeferred = async { runSearch(spec.primaryQuery, YouTube.SearchFilter.FILTER_VIDEO) }
+    val summaryDeferred = async { runSummary(spec.primaryQuery) }
 
-    val rawSongsDeferred = if (rawRefQuery != primaryQuery && rawRefQuery.isNotBlank()) {
-        async { runSearch(rawRefQuery, YouTube.SearchFilter.FILTER_SONG) }
+    val rawSongsDeferred = if (spec.rawRefQuery != spec.primaryQuery && spec.rawRefQuery.isNotBlank()) {
+        async { runSearch(spec.rawRefQuery, YouTube.SearchFilter.FILTER_SONG) }
     } else {
         null
     }
-    val hintSongsDeferred = if (hintQuery.isNotBlank() && hintQuery != primaryQuery) {
-        async { runSearch(hintQuery, YouTube.SearchFilter.FILTER_SONG) }
+    val hintSongsDeferred = if (spec.hintQuery.isNotBlank() && spec.hintQuery != spec.primaryQuery) {
+        async { runSearch(spec.hintQuery, YouTube.SearchFilter.FILTER_SONG) }
     } else {
         null
     }
-    val hintVideosDeferred = if (hintQuery.isNotBlank() && hintQuery != primaryQuery) {
-        async { runSearch(hintQuery, YouTube.SearchFilter.FILTER_VIDEO) }
+    val hintVideosDeferred = if (spec.hintQuery.isNotBlank() && spec.hintQuery != spec.primaryQuery) {
+        async { runSearch(spec.hintQuery, YouTube.SearchFilter.FILTER_VIDEO) }
     } else {
         null
     }
-    val currentSongsDeferred = if (currentQuery.isNotBlank() && currentQuery != primaryQuery) {
-        async { runSearch(currentQuery, YouTube.SearchFilter.FILTER_SONG) }
+    val currentSongsDeferred = if (spec.currentQuery.isNotBlank() && spec.currentQuery != spec.primaryQuery) {
+        async { runSearch(spec.currentQuery, YouTube.SearchFilter.FILTER_SONG) }
     } else {
         null
     }
-    val broadSongsDeferred = if (shouldRunBroadTitle) {
-        async { runSearch(baseRefTitle, YouTube.SearchFilter.FILTER_SONG) }
+    val altArtistSongsDeferred = spec.altArtistQueries.map { q ->
+        async { runSearch(q, YouTube.SearchFilter.FILTER_SONG) }
+    }
+    val broadSongsDeferred = if (spec.shouldRunBroadUpfront) {
+        async { runSearch(spec.broadTitleQuery, YouTube.SearchFilter.FILTER_SONG) }
     } else {
         null
     }
 
-    val songsPrimary = songsPrimaryDeferred.await()
-    val videosPrimary = videosPrimaryDeferred.await()
-    val summary = summaryDeferred.await()
+    var songsPrimary: com.music.innertube.pages.SearchResult? = null
+    var videosPrimary: com.music.innertube.pages.SearchResult? = null
+    var summary: com.music.innertube.pages.SearchSummaryPage? = null
+    var songsPrimaryPending = true
+    var videosPrimaryPending = true
+    var summaryPending = true
+    var emittedPartial = false
+
+    while (songsPrimaryPending || videosPrimaryPending || summaryPending) {
+        val completedSource = select<Int> {
+            if (songsPrimaryPending) {
+                songsPrimaryDeferred.onAwait {
+                    songsPrimary = it
+                    0
+                }
+            }
+            if (videosPrimaryPending) {
+                videosPrimaryDeferred.onAwait {
+                    videosPrimary = it
+                    1
+                }
+            }
+            if (summaryPending) {
+                summaryDeferred.onAwait {
+                    summary = it
+                    2
+                }
+            }
+        }
+        when (completedSource) {
+            0 -> songsPrimaryPending = false
+            1 -> videosPrimaryPending = false
+            2 -> summaryPending = false
+        }
+        if (!emittedPartial && (songsPrimary != null || videosPrimary != null || summary != null)) {
+            val partial = buildVersionFetchResult(
+                spec = spec,
+                currentItem = currentItem,
+                songsPrimary = songsPrimary,
+                videosPrimary = videosPrimary,
+                summary = summary,
+            )
+            if (!partial.failed && partial.items.any { it.id != currentItem?.id }) {
+                emittedPartial = true
+                onPrimaryResults(partial)
+            }
+        }
+    }
+
     val rawSongs = rawSongsDeferred?.await()
     val hintSongs = hintSongsDeferred?.await()
     val hintVideos = hintVideosDeferred?.await()
     val currentSongs = currentSongsDeferred?.await()
-    val broadSongs = broadSongsDeferred?.await()
+    val altArtistSongs = altArtistSongsDeferred.awaitAll().filterNotNull()
+    var broadSongs = broadSongsDeferred?.await()
 
-    if (!anySucceeded) {
-        return@coroutineScope VersionFetchResult(
-            items = emptyList(),
-            continuations = emptyList(),
-            referenceDurationSec = refDurationSec,
-            failed = true,
-        )
+    val initialResult = buildVersionFetchResult(
+        spec = spec,
+        currentItem = currentItem,
+        songsPrimary = songsPrimary,
+        videosPrimary = videosPrimary,
+        summary = summary,
+        rawSongs = rawSongs,
+        hintSongs = hintSongs,
+        hintVideos = hintVideos,
+        currentSongs = currentSongs,
+        altArtistSongs = altArtistSongs,
+        broadSongs = broadSongs,
+        allowUnmatchedConsensusFallback = false,
+    )
+
+    // If scoped queries found no other versions (for example when the current item was credited to a
+    // label/uploader channel and origin was unavailable), run a broad title search to recover singles.
+    val otherVersionsCount = initialResult.items.count { it.id != currentItem?.id }
+    val primaryMissedArtist = otherVersionsCount == 0 &&
+        spec.broadTitleQuery.isNotBlank() &&
+        (currentItem?.isVideoSong == true || spec.expectedArtists.isNotEmpty())
+    if (!primaryMissedArtist) {
+        return@coroutineScope initialResult
     }
 
-    val byId = LinkedHashMap<String, SongItem>()
-    fun collectCandidate(candidate: SongItem) {
-        if (candidate.searchKind() == SearchKind.Unsupported) return
-        if (!candidate.isReasonableVersionDuration(refDurationSec)) return
-        val prev = byId[candidate.id]
-        byId[candidate.id] = prev?.mergeRicher(candidate) ?: candidate
+    if (broadSongs == null && spec.broadTitleQuery != spec.primaryQuery) {
+        broadSongs = runSearch(spec.broadTitleQuery, YouTube.SearchFilter.FILTER_SONG)
     }
-
-    summary?.summaries.orEmpty().flatMap { it.items }.filterIsInstance<SongItem>().forEach(::collectCandidate)
-    val songsList = songsPrimary?.items.orEmpty().filterIsInstance<SongItem>()
-    val videosList = videosPrimary?.items.orEmpty().filterIsInstance<SongItem>()
-    val maxPrimary = maxOf(songsList.size, videosList.size)
-    for (i in 0 until maxPrimary) {
-        songsList.getOrNull(i)?.let(::collectCandidate)
-        videosList.getOrNull(i)?.let(::collectCandidate)
-    }
-    rawSongs?.items.orEmpty().filterIsInstance<SongItem>().forEach(::collectCandidate)
-    hintSongs?.items.orEmpty().filterIsInstance<SongItem>().forEach(::collectCandidate)
-    hintVideos?.items.orEmpty().filterIsInstance<SongItem>().forEach(::collectCandidate)
-    currentSongs?.items.orEmpty().filterIsInstance<SongItem>().forEach(::collectCandidate)
-    broadSongs?.items.orEmpty().filterIsInstance<SongItem>().forEach(::collectCandidate)
-
-    if (currentItem != null) {
-        val prev = byId[currentItem.id]
-        if (prev == null) {
-            byId[currentItem.id] = currentItem
-        } else {
-            byId[currentItem.id] = prev.mergeRicher(currentItem)
-        }
-    }
-
-    val effectiveArtistForScoring = if (bracketHint.isNotBlank() && origin == null) bracketHint else refPrimaryArtist
-    val secondaryArtistForScoring = if (bracketHint.isNotBlank() && origin == null) currentPrimaryArtist else currentPrimaryArtist
-
-    val sorted = byId.values.mapIndexed { index, item ->
-        item to scoreVersionCandidate(
-            item = item,
-            targetBaseTitle = baseRefTitle,
-            targetArtist = effectiveArtistForScoring,
-            secondaryArtist = secondaryArtistForScoring,
-            referenceDurationSec = refDurationSec,
-            currentId = currentItem?.id.orEmpty(),
-            originalOrder = index,
-        )
-    }.sortedByDescending { it.second }.map { it.first }
-
-    val nextContinuations = listOfNotNull(
-        songsPrimary?.continuation,
-        videosPrimary?.continuation,
-        hintSongs?.continuation,
-        hintVideos?.continuation,
-    ).distinct()
-
-    VersionFetchResult(
-        items = sorted,
-        continuations = nextContinuations,
-        referenceDurationSec = refDurationSec,
-        failed = false,
+    buildVersionFetchResult(
+        spec = spec,
+        currentItem = currentItem,
+        songsPrimary = songsPrimary,
+        videosPrimary = videosPrimary,
+        summary = summary,
+        rawSongs = rawSongs,
+        hintSongs = hintSongs,
+        hintVideos = hintVideos,
+        currentSongs = currentSongs,
+        altArtistSongs = altArtistSongs,
+        broadSongs = broadSongs,
+        allowUnmatchedConsensusFallback = true,
     )
 }
 
 private suspend fun fetchMoreYouTubeVersions(
     continuations: List<String>,
-    durationSec: Int,
+    spec: VersionQuerySpec,
+    currentId: String,
 ): VersionFetchResult = coroutineScope {
     val results = continuations.take(2).map { token ->
         async { YouTube.searchContinuation(token).getOrNull() }
     }.awaitAll().filterNotNull()
 
-    val items = results
+    val filtered = results
         .flatMap { it.items }
         .filterIsInstance<SongItem>()
-        .filter { it.searchKind() != SearchKind.Unsupported && it.isReasonableVersionDuration(durationSec) }
         .distinctBy { it.id }
+        .filter { item ->
+            item.isSameSongVersion(
+                spec = spec,
+                currentId = currentId,
+                fromArtistScopedQuery = true,
+            )
+        }
+        .mapIndexed { index, item ->
+            item to scoreVersionCandidate(
+                item = item,
+                spec = spec,
+                currentId = currentId,
+                originalOrder = index,
+            )
+        }
+        .sortedByDescending { it.second }
+        .map { it.first }
 
     val remaining = continuations.drop(2) + results.mapNotNull { it.continuation }
     VersionFetchResult(
-        items = items,
+        items = filtered,
         continuations = remaining.distinct(),
-        referenceDurationSec = durationSec,
+        referenceDurationSec = spec.referenceDurationSec,
     )
 }
 
@@ -906,27 +814,58 @@ suspend fun applyChosenSongVersion(
     isLocal: Boolean,
     picked: SongItem,
     forcePlay: Boolean,
+    oldTitle: String = "",
+    oldArtist: String = "",
+    oldDurationSec: Int = -1,
 ) {
-    val metadata = picked.toMediaMetadata()
+    val cleanPickedArtists = sanitizeArtists(picked.artists)
+    val sanitizedPicked = if (cleanPickedArtists.size != picked.artists.size) {
+        picked.copy(artists = cleanPickedArtists)
+    } else {
+        picked
+    }
+    val metadata = sanitizedPicked.toMediaMetadata()
+
     if (isLocal) {
         withContext(Dispatchers.IO) {
             database.insert(metadata)
+            VersionOriginStore.recordSwitch(
+                context = context.applicationContext,
+                oldSongId = oldSongId,
+                newSongId = sanitizedPicked.id,
+                oldTitle = oldTitle,
+                oldArtist = oldArtist,
+                oldDurationSec = oldDurationSec,
+                newTitle = sanitizedPicked.title,
+            )
         }
         playerConnection?.playQueue(
             YouTubeQueue(
-                endpoint = picked.endpoint ?: WatchEndpoint(videoId = picked.id),
+                endpoint = sanitizedPicked.endpoint ?: WatchEndpoint(videoId = sanitizedPicked.id),
                 preloadItem = metadata,
             )
         )
         return
     }
 
+    var shouldSyncRemote = false
+    var wasLiked = false
+    var wasInLibrary = false
+    var remotePlaylistEdits: List<Triple<String, String, String>> = emptyList()
+
     withContext(Dispatchers.IO) {
         val existingOld = database.getSongById(oldSongId)
+        val resolvedOldTitle = oldTitle.ifBlank { existingOld?.song?.title.orEmpty() }
+        val resolvedOldArtist = oldArtist.ifBlank {
+            existingOld?.artists?.joinToString(", ") { it.name }.orEmpty()
+        }
+        val resolvedOldDuration = if (oldDurationSec > 0) oldDurationSec else (existingOld?.song?.duration ?: -1)
+
         val wasDownloaded = existingOld?.song?.isDownloaded == true
-        val wasLiked = existingOld?.song?.liked == true
-        val wasInLibrary = existingOld?.song?.inLibrary != null
-        val remotePlaylistEdits = if (oldSongId != picked.id) {
+        wasLiked = existingOld?.song?.liked == true
+        wasInLibrary = existingOld?.song?.inLibrary != null
+        shouldSyncRemote = oldSongId != sanitizedPicked.id && existingOld != null
+        remotePlaylistEdits = if (oldSongId != sanitizedPicked.id) {
             database.playlistSongMaps(oldSongId).mapNotNull { map ->
                 val setVideoId = map.setVideoId ?: return@mapNotNull null
                 val browseId = database.getPlaylistByIdBlocking(map.playlistId)?.playlist?.browseId ?: return@mapNotNull null
@@ -943,38 +882,31 @@ suspend fun applyChosenSongVersion(
         }
 
         val wasPinned = database.speedDialDao.isPinned(oldSongId).first()
-        if (wasPinned && oldSongId != picked.id) {
+        if (wasPinned && oldSongId != sanitizedPicked.id) {
             database.speedDialDao.delete(oldSongId)
-            database.speedDialDao.insert(SpeedDialItem.fromYTItem(picked))
+            database.speedDialDao.insert(SpeedDialItem.fromYTItem(sanitizedPicked))
+        }
+
+        runCatching {
+            VersionOriginStore.recordSwitch(
+                context = context.applicationContext,
+                oldSongId = oldSongId,
+                newSongId = sanitizedPicked.id,
+                oldTitle = resolvedOldTitle,
+                oldArtist = resolvedOldArtist,
+                oldDurationSec = resolvedOldDuration,
+                newTitle = sanitizedPicked.title,
+            )
         }
 
         runCatching {
             EntryPointAccessors
                 .fromApplication(context.applicationContext, VersionPickerEntryPoint::class.java)
                 .spotifyImportRepository()
-                .remapMatchedVideo(oldSongId, picked.id)
+                .remapMatchedVideo(oldSongId, sanitizedPicked.id)
         }
 
-        if (oldSongId != picked.id && existingOld != null) {
-            if (wasLiked) {
-                runCatching { YouTube.likeVideo(picked.id, true) }
-            }
-            if (wasInLibrary) {
-                if (picked.libraryAddToken != null) {
-                    runCatching { YouTube.feedback(listOf(picked.libraryAddToken!!)) }
-                } else {
-                    runCatching { YouTube.toggleSongLibrary(picked.id, true) }
-                }
-            }
-            remotePlaylistEdits.forEach { (browseId, oldId, setVideoId) ->
-                runCatching {
-                    YouTube.removeFromPlaylist(browseId, oldId, setVideoId)
-                    YouTube.addToPlaylist(browseId, picked.id)
-                }
-            }
-        }
-
-        if (wasDownloaded && oldSongId != picked.id) {
+        if (wasDownloaded && oldSongId != sanitizedPicked.id) {
             DownloadService.sendRemoveDownload(
                 context,
                 ExoDownloadService::class.java,
@@ -982,9 +914,9 @@ suspend fun applyChosenSongVersion(
                 false,
             )
             val downloadRequest = DownloadRequest
-                .Builder(picked.id, picked.id.toUri())
-                .setCustomCacheKey(picked.id)
-                .setData(picked.title.toByteArray())
+                .Builder(sanitizedPicked.id, sanitizedPicked.id.toUri())
+                .setCustomCacheKey(sanitizedPicked.id)
+                .setData(sanitizedPicked.title.toByteArray())
                 .build()
             DownloadService.sendAddDownload(
                 context,
@@ -995,7 +927,7 @@ suspend fun applyChosenSongVersion(
         }
     }
 
-    val mediaItem = picked.copy(thumbnail = picked.thumbnail.resize(1200, 1200)).toMediaItem()
+    val mediaItem = sanitizedPicked.copy(thumbnail = sanitizedPicked.thumbnail.resize(1200, 1200)).toMediaItem()
     val replacedInQueue = playerConnection?.replaceQueueItem(
         oldId = oldSongId,
         newItem = mediaItem,
@@ -1004,9 +936,30 @@ suspend fun applyChosenSongVersion(
     if (!replacedInQueue && forcePlay) {
         playerConnection?.playQueue(
             YouTubeQueue(
-                endpoint = picked.endpoint ?: WatchEndpoint(videoId = picked.id),
+                endpoint = sanitizedPicked.endpoint ?: WatchEndpoint(videoId = sanitizedPicked.id),
                 preloadItem = metadata,
             )
         )
+    }
+
+    if (shouldSyncRemote) {
+        versionRemoteSyncScope.launch {
+            if (wasLiked) {
+                runCatching { YouTube.likeVideo(sanitizedPicked.id, true) }
+            }
+            if (wasInLibrary) {
+                if (sanitizedPicked.libraryAddToken != null) {
+                    runCatching { YouTube.feedback(listOf(sanitizedPicked.libraryAddToken!!)) }
+                } else {
+                    runCatching { YouTube.toggleSongLibrary(sanitizedPicked.id, true) }
+                }
+            }
+            remotePlaylistEdits.forEach { (browseId, oldId, setVideoId) ->
+                runCatching {
+                    YouTube.removeFromPlaylist(browseId, oldId, setVideoId)
+                    YouTube.addToPlaylist(browseId, sanitizedPicked.id)
+                }
+            }
+        }
     }
 }

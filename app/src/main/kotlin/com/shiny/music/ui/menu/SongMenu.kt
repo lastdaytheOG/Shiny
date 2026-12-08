@@ -279,6 +279,9 @@ fun SongMenu(
                     isLocal = isLocal,
                     picked = picked,
                     forcePlay = false,
+                    oldTitle = song.song.title,
+                    oldArtist = song.artists.joinToString(", ") { it.name },
+                    oldDurationSec = song.song.duration,
                 )
                 if (!isLocal) {
                     activeSongId = picked.id

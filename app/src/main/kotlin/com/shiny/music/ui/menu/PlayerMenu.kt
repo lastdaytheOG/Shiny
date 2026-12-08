@@ -216,6 +216,9 @@ fun PlayerMenu(
                     isLocal = isLocal,
                     picked = picked,
                     forcePlay = true,
+                    oldTitle = mediaMetadata.title,
+                    oldArtist = mediaMetadata.artists.joinToString(", ") { it.name },
+                    oldDurationSec = mediaMetadata.duration,
                 )
                 onDismiss()
             }

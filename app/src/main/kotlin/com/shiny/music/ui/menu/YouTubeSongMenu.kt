@@ -161,6 +161,9 @@ fun YouTubeSongMenu(
                     isLocal = false,
                     picked = picked,
                     forcePlay = true,
+                    oldTitle = song.title,
+                    oldArtist = song.artists.joinToString(", ") { it.name },
+                    oldDurationSec = song.duration ?: -1,
                 )
                 onDismiss()
             }
