@@ -76,7 +76,7 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount !in 1..2) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+            return AudioProcessor.AudioFormat.NOT_SET
         }
         synchronized(this) {
             sampleRate = inputAudioFormat.sampleRate
@@ -108,7 +108,8 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
         val abTarget = if (SoundFxEngine.original.value) 1.0 else 0.0
         val chain = current
         if (chain.isFlat && fadeLeft == 0) {
-            // Flat and not fading: the input as it is. (A/B has nothing to blend to.)
+            // Flat and not fading: release scratch buffer and pass the input through cleanly.
+            if (samples.isNotEmpty()) samples = ShortArray(0)
             abMix = abTarget
             out.put(inputBuffer)
             out.flip()
@@ -171,6 +172,7 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
         previous = null
         pending = null
         fadeLeft = 0
+        samples = ShortArray(0)
     }
 
     private fun runLeft(chain: Chain, x: Double): Double {

@@ -37,10 +37,10 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
     private var sampleRate = 0
     private var inChannels = 0
 
-    // DSP state, built for the sample rate in onConfigure.
+    // DSP state, allocated lazily only when effects are active and freed on idle/reset.
     private var reverb: Reverb? = null
-    private var preDelay = DelayLine(4)
-    private var itd = DelayLine(4)
+    private var preDelay: DelayLine? = null
+    private var itd: DelayLine? = null
     private val sendLowCut = StereoBiquad()
     private val wetToneL = OnePole()
     private val wetToneR = OnePole()
@@ -52,8 +52,8 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
     private val clarityShelf = StereoBiquad()
     private val crossfeedL = OnePole()
     private val crossfeedR = OnePole()
-    private var crossfeedDelayL = DelayLine(4)
-    private var crossfeedDelayR = DelayLine(4)
+    private var crossfeedDelayL: DelayLine? = null
+    private var crossfeedDelayR: DelayLine? = null
     private val limiter = Limiter()
 
     // Smoothed parameters: every one glides, so nothing clicks.
@@ -114,11 +114,6 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         }
         sampleRate = inputAudioFormat.sampleRate
         inChannels = inputAudioFormat.channelCount
-        reverb = Reverb(sampleRate)
-        preDelay = DelayLine((0.2 * sampleRate).toInt() + 4)
-        itd = DelayLine((0.002 * sampleRate).toInt() + 4)
-        crossfeedDelayL = DelayLine((0.002 * sampleRate).toInt() + 4)
-        crossfeedDelayR = DelayLine((0.002 * sampleRate).toInt() + 4)
         sendLowCut.setHighPass(sampleRate, 180.0)
         limiter.configure(sampleRate)
         itdMaxSamples = (ITD_MAX_SECONDS * sampleRate).toFloat()
@@ -195,7 +190,7 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
     private var outSamples = ShortArray(0)
 
     private fun process(input: ByteBuffer, out: ByteBuffer, frames: Int) {
-        val reverb = reverb ?: return copyThrough(input, out, frames)
+        if (sampleRate <= 0) return copyThrough(input, out, frames)
         val inCount = frames * inChannels
         if (inSamples.size < inCount) inSamples = ShortArray(inCount)
         if (outSamples.size < frames * 2) outSamples = ShortArray(frames * 2)
@@ -222,22 +217,27 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
             rotCos = c
             rotSin = s
 
-            // Constant-power pan with a floor: neither ear ever goes silent.
-            val pan = (s * i * MAX_PAN).toFloat()
-            val gainL = sqrt(1f - pan)
-            val gainR = sqrt(1f + pan)
-            // The far ear hears the mid a little later and a little darker.
-            itd.push(mid)
-            val farL = max(0f, pan)
-            val farR = max(0f, -pan)
-            var earL = shadowL.process(itd.read(farL * itdMaxSamples), farL * shadowMaxCoef) * gainL
-            var earR = shadowR.process(itd.read(farR * itdMaxSamples), farR * shadowMaxCoef) * gainR
-            // Behind the head: further away, darker.
-            val behind = (max(0.0, -c) * i * d).toFloat()
-            if (behind > 0f || i > 0f) {
-                val distance = 1f - 0.28f * behind
-                earL = behindL.process(earL, behind * behindMaxCoef) * distance
-                earR = behindR.process(earR, behind * behindMaxCoef) * distance
+            var earL = mid
+            var earR = mid
+            if (i > 0f || intensity.target > 0f) {
+                val itdLine = itd ?: DelayLine((0.002 * sampleRate).toInt() + 4).also { itd = it }
+                // Constant-power pan with a floor: neither ear ever goes silent.
+                val pan = (s * i * MAX_PAN).toFloat()
+                val gainL = sqrt(1f - pan)
+                val gainR = sqrt(1f + pan)
+                // The far ear hears the mid a little later and a little darker.
+                itdLine.push(mid)
+                val farL = max(0f, pan)
+                val farR = max(0f, -pan)
+                earL = shadowL.process(itdLine.read(farL * itdMaxSamples), farL * shadowMaxCoef) * gainL
+                earR = shadowR.process(itdLine.read(farR * itdMaxSamples), farR * shadowMaxCoef) * gainR
+                // Behind the head: further away, darker.
+                val behind = (max(0.0, -c) * i * d).toFloat()
+                if (behind > 0f || i > 0f) {
+                    val distance = 1f - 0.28f * behind
+                    earL = behindL.process(earL, behind * behindMaxCoef) * distance
+                    earR = behindR.process(earR, behind * behindMaxCoef) * distance
+                }
             }
             var l = earL + side
             var r = earR - side
@@ -247,10 +247,12 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
             val spFeed = spatialFeedGain.next()
             val spDelay = spatialDelaySamples.next()
             if (spMix > 0.001f || spFeed > 0.001f) {
-                crossfeedDelayL.push(l)
-                crossfeedDelayR.push(r)
-                val bleedsToR = crossfeedL.process(crossfeedDelayL.read(spDelay), crossfeedCoef)
-                val bleedsToL = crossfeedR.process(crossfeedDelayR.read(spDelay), crossfeedCoef)
+                val dl = crossfeedDelayL ?: DelayLine((0.002 * sampleRate).toInt() + 4).also { crossfeedDelayL = it }
+                val dr = crossfeedDelayR ?: DelayLine((0.002 * sampleRate).toInt() + 4).also { crossfeedDelayR = it }
+                dl.push(l)
+                dr.push(r)
+                val bleedsToR = crossfeedL.process(dl.read(spDelay), crossfeedCoef)
+                val bleedsToL = crossfeedR.process(dr.read(spDelay), crossfeedCoef)
                 val effFeed = spMix * spFeed
                 val norm = 1f / (1f + effFeed * 0.65f)
                 val nl = (l + bleedsToL * effFeed) * norm
@@ -260,17 +262,20 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
             }
 
             // Reverb: a mono send, pre-delayed and cleared of low end, into the room.
+            val behind = (max(0.0, -c) * i * d).toFloat()
             val sendLevel = send.next() * (1f + 0.35f * behind)
             val dry = dryGain.next()
             val wet = wetGain.next()
             if (reverbRunning) {
-                preDelay.push((l + r) * 0.5f * sendLevel)
-                val sent = sendLowCut.left(preDelay.read(preDelaySamples.next()))
-                reverb.feedback = feedback.next()
-                reverb.damping = damping.next()
-                reverb.process(sent)
-                val wetL = wetToneL.process(reverb.outL, toneCoef) * wet
-                val wetR = wetToneR.process(reverb.outR, toneCoef) * wet
+                val rev = reverb ?: Reverb(sampleRate).also { reverb = it }
+                val pre = preDelay ?: DelayLine((0.2 * sampleRate).toInt() + 4).also { preDelay = it }
+                pre.push((l + r) * 0.5f * sendLevel)
+                val sent = sendLowCut.left(pre.read(preDelaySamples.next()))
+                rev.feedback = feedback.next()
+                rev.damping = damping.next()
+                rev.process(sent)
+                val wetL = wetToneL.process(rev.outL, toneCoef) * wet
+                val wetR = wetToneR.process(rev.outR, toneCoef) * wet
                 l = l * dry + wetL
                 r = r * dry + wetR
                 if (abs(wetL) + abs(wetR) < 1e-5f) quietWetSamples++ else quietWetSamples = 0
@@ -374,8 +379,8 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
             reverbRunning = false
             ringingWet = 0f
             wetGain.reset(0f)
-            reverb?.clear()
-            preDelay.clear()
+            reverb = null
+            preDelay = null
             sendLowCut.clear()
             wetToneL.clear()
             wetToneR.clear()
@@ -443,10 +448,13 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         reverbRunning = false
         ringingWet = 0f
         quietWetSamples = 0
-        reverb?.clear()
-        preDelay.clear()
-        itd.clear()
-        crossfeedDelayL.clear(); crossfeedDelayR.clear()
+        reverb = null
+        preDelay = null
+        itd = null
+        crossfeedDelayL = null
+        crossfeedDelayR = null
+        inSamples = ShortArray(0)
+        outSamples = ShortArray(0)
         crossfeedL.clear(); crossfeedR.clear()
         sendLowCut.clear()
         wetToneL.clear(); wetToneR.clear()
@@ -481,9 +489,9 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         // A seek or a new stream: the old tail and delays belong to where playback was.
         if (!idle) {
             reverb?.clear()
-            preDelay.clear()
-            itd.clear()
-            crossfeedDelayL.clear(); crossfeedDelayR.clear()
+            preDelay?.clear()
+            itd?.clear()
+            crossfeedDelayL?.clear(); crossfeedDelayR?.clear()
             crossfeedL.clear(); crossfeedR.clear()
             sendLowCut.clear()
             wetToneL.clear(); wetToneR.clear()
@@ -500,10 +508,12 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         sampleRate = 0
         inChannels = 0
         reverb = null
-        preDelay = DelayLine(4)
-        itd = DelayLine(4)
-        crossfeedDelayL = DelayLine(4)
-        crossfeedDelayR = DelayLine(4)
+        preDelay = null
+        itd = null
+        crossfeedDelayL = null
+        crossfeedDelayR = null
+        inSamples = ShortArray(0)
+        outSamples = ShortArray(0)
         idle = true
     }
 
