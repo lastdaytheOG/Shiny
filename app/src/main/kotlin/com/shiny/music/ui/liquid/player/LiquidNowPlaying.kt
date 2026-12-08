@@ -188,6 +188,12 @@ enum class NowPlayingMode { Stage, Lyrics, Queue }
 
 private const val TopCloseZone = 0.45f
 
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext?.findActivity()
+    else -> null
+}
+
 /**
  * The full-screen player, riding [state]: a card that rises from the mini player, follows
  * the finger when pulled down, and dims the app behind it as it comes up.
@@ -206,22 +212,31 @@ fun LiquidPlayerSheet(
     )
     val statusBarShown by rememberPreference(com.shiny.music.ui.liquid.customize.CustomizePrefs.PlayerStatusBar, true)
     val navBarShown by rememberPreference(com.shiny.music.ui.liquid.customize.CustomizePrefs.PlayerNavBar, true)
-    val hostView = androidx.compose.ui.platform.LocalView.current
     val hostContext = androidx.compose.ui.platform.LocalContext.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val barsHiddenZone = state.progress > 0.5f
-    DisposableEffect(barsHiddenZone, statusBarShown, navBarShown) {
-        val window = (hostContext as? android.app.Activity)?.window
-        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, hostView) }
+    DisposableEffect(barsHiddenZone, statusBarShown, navBarShown, lifecycleOwner) {
+        val window = hostContext.findActivity()?.window
+        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView) }
         val hideTop = barsHiddenZone && !statusBarShown && controller != null
         val hideBottom = barsHiddenZone && !navBarShown && controller != null
-        if (hideTop || hideBottom) {
-            controller!!.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        fun applyHiddenBars() {
+            if (!hideTop && !hideBottom) return
+            controller.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (hideTop) controller.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars())
             if (hideBottom) controller.hide(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
         }
+        applyHiddenBars()
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                applyHiddenBars()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            if (hideTop) controller?.show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
-            if (hideBottom) controller?.show(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (hideTop) controller.show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+            if (hideBottom) controller.show(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
         }
     }
 
