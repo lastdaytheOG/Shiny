@@ -78,9 +78,13 @@ import com.shiny.music.constants.AudioQualityKey
 import com.shiny.music.constants.AutoDownloadOnLikeKey
 import com.shiny.music.constants.AutoLoadMoreKey
 import com.shiny.music.constants.AutoSkipNextOnErrorKey
+import com.shiny.music.constants.CrossfadeCurveStyle
+import com.shiny.music.constants.CrossfadeCurveStyleKey
 import com.shiny.music.constants.CrossfadeDurationKey
 import com.shiny.music.constants.CrossfadeEnabledKey
 import com.shiny.music.constants.CrossfadeGaplessKey
+import com.shiny.music.constants.CrossfadeTransitionMode
+import com.shiny.music.constants.CrossfadeTransitionModeKey
 import com.shiny.music.constants.DisableLoadMoreWhenRepeatAllKey
 import android.os.Handler
 import android.os.Looper
@@ -266,6 +270,9 @@ class MusicService :
     lateinit var equalizerService: EqualizerService
 
     @Inject
+    lateinit var shinyEqStore: com.shiny.music.eq.ShinyEqStore
+
+    @Inject
     lateinit var eqProfileRepository: EQProfileRepository
 
     @Inject
@@ -306,6 +313,7 @@ class MusicService :
     private var crossfadeEnabled = false
     private var crossfadeDuration = 5000f
     private var crossfadeGapless = true
+    private var crossfadeCurveStyle = CrossfadeCurveStyle.EqualPower
     private var crossfadeTriggerJob: Job? = null
 
     /** A secondary player buffered ahead of the trigger so the blend doesn't cold-start. */
@@ -643,7 +651,8 @@ class MusicService :
         cachedSkipSilence = read(SkipSilenceKey, false)
         cachedSkipSilenceInstant = read(SkipSilenceInstantKey, false)
         cachedAudioOffload = read(AudioOffload, false)
-        cachedCrossfadeEnabled = read(CrossfadeEnabledKey, false)
+        cachedCrossfadeEnabled = read(CrossfadeEnabledKey, false) ||
+            runCatching { prefs[CrossfadeTransitionModeKey] }.getOrNull().toEnum(CrossfadeTransitionMode.Off) != CrossfadeTransitionMode.Off
         cachedPersistentQueue = read(PersistentQueueKey, true)
         cachedAutoLoadMore = read(AutoLoadMoreKey, true)
         cachedDisableLoadMoreWhenRepeatAll = read(DisableLoadMoreWhenRepeatAllKey, false)
@@ -683,7 +692,8 @@ class MusicService :
             cachedSkipSilence = read(SkipSilenceKey, false)
             cachedSkipSilenceInstant = read(SkipSilenceInstantKey, false)
             cachedAudioOffload = read(AudioOffload, false)
-            cachedCrossfadeEnabled = read(CrossfadeEnabledKey, false)
+            cachedCrossfadeEnabled = read(CrossfadeEnabledKey, false) ||
+                runCatching { prefs[CrossfadeTransitionModeKey] }.getOrNull().toEnum(CrossfadeTransitionMode.Off) != CrossfadeTransitionMode.Off
             cachedPersistentQueue = read(PersistentQueueKey, true)
             updateAutoplayEnabled(read(AutoLoadMoreKey, true))
             cachedDisableLoadMoreWhenRepeatAll = read(DisableLoadMoreWhenRepeatAllKey, false)
@@ -870,14 +880,13 @@ class MusicService :
 
 
         
-        // The EQ bands follow the Equaliser's master switch. A change is crossfaded inside the
-        // processor, so nothing here has to seek: the old seek-to-apply put a gap in the audio
-        // on every slider move.
+        // Keep EqualizerService driven by ShinyEqStore cleanly, independent of legacy activeProfile
+        // or the Sound FX master toggle so EQ and Effects never override each other.
         scope.launch {
-            combine(eqProfileRepository.activeProfile, com.shiny.music.eq.fx.SoundFxEngine.enabled) { profile, on ->
-                profile.takeIf { on }
-            }.collect { profile ->
-                if (profile != null) equalizerService.applyProfile(profile) else equalizerService.disable()
+            shinyEqStore.eq.collect { eqSettings ->
+                val parametric = shinyEqStore.design(eqSettings)
+                com.shiny.music.eq.fx.SoundFxEngine.setEqActive(parametric != null)
+                equalizerService.applyParametric(parametric)
             }
         }
 
@@ -1086,11 +1095,19 @@ class MusicService :
 
         combine(
             dataStore.data.map { it.getOrNull(AudioOffload) ?: false },
-            dataStore.data.map { it.getOrNull(CrossfadeEnabledKey) ?: false },
-            // Offloaded audio goes straight to the hardware, past every processor: while a
+            dataStore.data.map { prefs ->
+                val mode = prefs[CrossfadeTransitionModeKey].toEnum(CrossfadeTransitionMode.Off)
+                val legacyOn = prefs[CrossfadeEnabledKey] ?: false
+                mode != CrossfadeTransitionMode.Off || legacyOn
+            },
+            // Offloaded audio goes straight to the hardware, past every processor: while EQ or a
             // sound effect is on, it would simply not be heard.
-            combine(com.shiny.music.eq.fx.SoundFxEngine.settings, com.shiny.music.eq.fx.SoundFxEngine.enabled) { fx, on ->
-                on && fxNeedsProcessing(fx)
+            combine(
+                com.shiny.music.eq.fx.SoundFxEngine.settings,
+                com.shiny.music.eq.fx.SoundFxEngine.enabled,
+                com.shiny.music.eq.fx.SoundFxEngine.eqActive,
+            ) { fx, on, eqOn ->
+                eqOn || (on && fxNeedsProcessing(fx))
             }.distinctUntilChanged(),
         ) { offloadPref, crossfadeEnabled, fxOn ->
              if (crossfadeEnabled || fxOn) false else offloadPref
@@ -1104,21 +1121,37 @@ class MusicService :
 
         combine(
             dataStore.data.map { prefs ->
+                val legacyEnabled = prefs[CrossfadeEnabledKey] ?: false
+                val storedMode = prefs[CrossfadeTransitionModeKey].toEnum(CrossfadeTransitionMode.Off)
+                val effectiveMode = if (storedMode == CrossfadeTransitionMode.Off && legacyEnabled) {
+                    CrossfadeTransitionMode.Manual
+                } else {
+                    storedMode
+                }
+                val curve = prefs[CrossfadeCurveStyleKey].toEnum(CrossfadeCurveStyle.EqualPower)
+                val rawDuration = prefs[CrossfadeDurationKey] ?: 5f
+                val seconds = when (effectiveMode) {
+                    CrossfadeTransitionMode.Off -> 0f
+                    CrossfadeTransitionMode.Auto -> 5f
+                    CrossfadeTransitionMode.Manual, CrossfadeTransitionMode.SmartBlend -> rawDuration.coerceIn(1f, 20f)
+                }
                 Triple(
-                    prefs[CrossfadeEnabledKey] ?: false,
-                    prefs[CrossfadeDurationKey] ?: 5f,
-                    prefs[CrossfadeGaplessKey] ?: true
+                    effectiveMode != CrossfadeTransitionMode.Off,
+                    seconds to curve,
+                    prefs[CrossfadeGaplessKey] ?: true,
                 )
             },
             together.state.map { it.active }.distinctUntilChanged()
-        ) { (enabled, duration, gapless), inSession ->
+        ) { (enabled, durationAndCurve, gapless), inSession ->
             // A crossfade would put this phone a few seconds off everyone else's.
-            Triple(enabled && !inSession, duration, gapless)
+            Triple(enabled && !inSession, durationAndCurve, gapless)
         }
             .distinctUntilChanged()
-            .collect(scope) { (enabled, duration, gapless) ->
+            .collect(scope) { (enabled, durationAndCurve, gapless) ->
+                val (durationSec, curve) = durationAndCurve
                 crossfadeEnabled = enabled
-                crossfadeDuration = duration * 1000f
+                crossfadeDuration = (durationSec * 1000f).coerceAtLeast(1000f)
+                crossfadeCurveStyle = curve
                 crossfadeGapless = gapless
                 if (enabled) {
                     scheduleCrossfade()
@@ -1282,6 +1315,7 @@ class MusicService :
         player.apply {
             setOffloadEnabled(
                 if (cachedCrossfadeEnabled ||
+                    com.shiny.music.eq.fx.SoundFxEngine.eqActive.value ||
                     (com.shiny.music.eq.fx.SoundFxEngine.enabled.value && fxNeedsProcessing(com.shiny.music.eq.fx.SoundFxEngine.settings.value))
                 ) false
                 else cachedAudioOffload
@@ -4814,8 +4848,29 @@ class MusicService :
              * one position restores the property the sin/cos pair was chosen for, and
              * both curves are still eased, so there is no step or click at either end.
              */
-            fun gainIn(x: Float): Float = kotlin.math.sin(x.coerceIn(0f, 1f) * (Math.PI / 2.0).toFloat())
-            fun gainOut(x: Float): Float = kotlin.math.cos(x.coerceIn(0f, 1f) * (Math.PI / 2.0).toFloat())
+            val activeCurve = crossfadeCurveStyle
+            fun gainIn(x: Float): Float {
+                val t = x.coerceIn(0f, 1f)
+                return when (activeCurve) {
+                    CrossfadeCurveStyle.EqualPower -> kotlin.math.sin(t * (Math.PI / 2.0).toFloat())
+                    CrossfadeCurveStyle.SmoothDip -> (0.5f * (1f - kotlin.math.cos(t * Math.PI.toFloat()))).coerceIn(0f, 1f)
+                    CrossfadeCurveStyle.QuickDrop -> {
+                        val s = ((t - 0.3f) / 0.7f).coerceIn(0f, 1f)
+                        kotlin.math.sin(s * (Math.PI / 2.0).toFloat())
+                    }
+                }
+            }
+            fun gainOut(x: Float): Float {
+                val t = x.coerceIn(0f, 1f)
+                return when (activeCurve) {
+                    CrossfadeCurveStyle.EqualPower -> kotlin.math.cos(t * (Math.PI / 2.0).toFloat())
+                    CrossfadeCurveStyle.SmoothDip -> (0.5f * (1f + kotlin.math.cos(t * Math.PI.toFloat()))).coerceIn(0f, 1f)
+                    CrossfadeCurveStyle.QuickDrop -> {
+                        val s = ((t - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                        kotlin.math.cos(s * (Math.PI / 2.0).toFloat())
+                    }
+                }
+            }
 
             // True when something other than this fade has taken over playback: the user
             // skipped, went back, or another transition repointed the current player.
