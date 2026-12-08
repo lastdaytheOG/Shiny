@@ -131,6 +131,21 @@ val PreventDuplicateTracksInQueueKey = booleanPreferencesKey("preventDuplicateTr
 val CrossfadeEnabledKey = booleanPreferencesKey("crossfadeEnabled")
 val CrossfadeDurationKey = floatPreferencesKey("crossfadeDuration")
 val CrossfadeGaplessKey = booleanPreferencesKey("crossfadeGapless")
+val CrossfadeTransitionModeKey = stringPreferencesKey("crossfadeTransitionMode")
+val CrossfadeCurveStyleKey = stringPreferencesKey("crossfadeCurveStyle")
+
+enum class CrossfadeTransitionMode {
+    Off,
+    Auto,
+    Manual,
+    SmartBlend,
+}
+
+enum class CrossfadeCurveStyle(val label: String, val blurb: String) {
+    EqualPower("Constant Power", "Steady combined loudness through the overlap"),
+    SmoothDip("Silk S-Curve", "Soft eased entry and exit with zero abrupt steps"),
+    QuickDrop("Punch Cut", "Holds the outgoing groove before dropping the next track in"),
+}
 
 
 val MaxImageCacheSizeKey = intPreferencesKey("maxImageCacheSize")
