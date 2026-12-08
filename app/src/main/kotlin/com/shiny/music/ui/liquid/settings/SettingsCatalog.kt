@@ -40,8 +40,10 @@ fun settingsCatalog(): List<SettingsEntry> = listOf(
     SettingsEntry("Pause when muted", "Playback", "settings/player", "mute volume"),
     SettingsEntry("Resume when Bluetooth connects", "Playback", "settings/player", "bluetooth headphones"),
     SettingsEntry("Stop when Shiny is swiped away", "Playback", "settings/player", "task clear close recents"),
-    SettingsEntry("Equaliser", "Playback", "settings/equalizer", "eq bass treble bands presets preamp"),
-    SettingsEntry("Sound effects", "Equaliser", "settings/equalizer", "8d audio reverb slowed nightcore speed pitch effects spatial"),
+    SettingsEntry("Audio", "Audio", "settings/audio", "audio eq equaliser equalizer sound effects crossfade transition"),
+    SettingsEntry("Equaliser", "Audio", "settings/equalizer", "eq equalizer bass treble bands parametric presets preamp headroom"),
+    SettingsEntry("Audio effects", "Audio", "settings/audio/effects", "8d audio reverb loudness boost punch spatial crossfeed mono slowed nightcore speed pitch"),
+    SettingsEntry("Crossfade transition", "Audio", "settings/audio/transition", "crossfade transition blend overlap gapless curve auto smart"),
 
     // Customise
     SettingsEntry("Customise", "Customise", "settings/customize", "customize customise personalise cover rounding animation gestures swipe player bars"),

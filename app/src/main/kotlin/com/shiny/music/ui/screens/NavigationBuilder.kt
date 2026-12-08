@@ -498,8 +498,20 @@ fun NavGraphBuilder.navigationBuilder(
         StorageSettingsScreen(navController = navController)
     }
 
+    screen("settings/audio") {
+        com.shiny.music.ui.liquid.settings.audio.AudioSettingsScreen(navController)
+    }
+
     screen("settings/equalizer") {
-        AxionEqScreen(onBackClick = { navController.navigateUp() })
+        com.shiny.music.ui.liquid.settings.audio.ShinyEqualizerScreen(navController)
+    }
+
+    screen("settings/audio/effects") {
+        com.shiny.music.ui.liquid.settings.audio.ShinyAudioEffectsScreen(navController)
+    }
+
+    screen("settings/audio/transition") {
+        com.shiny.music.ui.liquid.settings.audio.ShinyTransitionScreen(navController)
     }
 
     screen("settings/backup_restore") {

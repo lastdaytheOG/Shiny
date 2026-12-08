@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
@@ -138,6 +139,7 @@ fun ShinyHubScreen(navController: NavController) {
     val accountName by rememberPreference(AccountNameKey, "")
     val first = accountName.trim().substringBefore(' ')
     val places = listOf(
+        Category("Audio", "settings/audio", rememberVectorPainter(Icons.Rounded.GraphicEq)),
         Category("Customisation", "settings/customize", painterResource(R.drawable.palette)),
         Category(stringResource(R.string.settings), "settings", painterResource(R.drawable.settings)),
         Category("Integrations", "settings/integrations", painterResource(R.drawable.link)),
@@ -234,7 +236,7 @@ private val BehaviourTitles = setOf(
 private val BehaviourNames = mapOf("Count a listen after" to "Count songs after", "Content country" to "Default country", "Stop when Shiny is swiped away" to "Stop when SHINY is swiped away")
 
 private val VisibleRoutes = setOf(
-    "settings/social", "settings/appearance", "settings/customize", "settings/youtube", "settings/integrations", "settings/spotify_import", "settings/storage", "settings/backup_restore", "settings/discord", "settings/together",
+    "settings/social", "settings/appearance", "settings/audio", "settings/equalizer", "settings/audio/effects", "settings/audio/transition", "settings/customize", "settings/youtube", "settings/integrations", "settings/spotify_import", "settings/storage", "settings/backup_restore", "settings/discord", "settings/together",
     "settings/integrations/listen_together", "settings/supported_links", "settings/about", "settings/changelog", "settings/update",
 )
 
