@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -330,6 +331,8 @@ private fun TransitionEnvelopeStage(
             .background(Color.Black.copy(alpha = 0.48f))
             .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp)),
     ) {
+        val outPath = remember { Path() }
+        val inPath = remember { Path() }
         Canvas(Modifier.fillMaxSize()) {
             val padX = 18.dp.toPx()
             val top = 18.dp.toPx()
@@ -359,8 +362,8 @@ private fun TransitionEnvelopeStage(
             val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
             drawLine(Color.White.copy(alpha = 0.14f), Offset(midX, top), Offset(midX, bottom), 1.dp.toPx(), pathEffect = dash)
 
-            val outPath = Path()
-            val inPath = Path()
+            outPath.reset()
+            inPath.reset()
             val steps = 80
             for (i in 0..steps) {
                 val x = padX + usableW * i / steps

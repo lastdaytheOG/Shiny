@@ -667,13 +667,14 @@ private fun SpeedPitchToneCard(
     inListenTogether: Boolean,
 ) {
     val modified = abs(fx.speed - 1f) > 0.01f || abs(fx.pitchSemitones) > 0.05f || fx.bassDb != 0f || fx.clarityDb != 0f
+    val path = remember { Path() }
     GlassFxCard(
         highlighted = modified,
         expanded = true,
         picture = {
             Canvas(Modifier.fillMaxSize()) {
                 val midY = size.height / 2f
-                val path = Path()
+                path.reset()
                 val freq = 3.5f * fx.speed.coerceIn(0.35f, 1.8f)
                 val steps = 80
                 for (i in 0..steps) {

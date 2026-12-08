@@ -95,14 +95,16 @@ private val GridLabels = listOf("20", "50", "100", "200", "500", "1k", "2k", "5k
 private class EqPlot(
     val left: Float,
     val top: Float,
-    val right: Float,
-    val bottom: Float,
+    right: Float,
+    bottom: Float,
     val rangeDb: Double = GraphRangeDb,
 ) {
-    fun x(f: Double): Float = left + ((log10(f) - MinLog) / (MaxLog - MinLog)).toFloat() * (right - left)
-    fun frequencyAt(x: Float): Double = 10.0.pow(MinLog + ((x - left) / (right - left)).coerceIn(0f, 1f) * (MaxLog - MinLog))
-    fun y(db: Double): Float = top + ((rangeDb - db) / (2 * rangeDb)).toFloat() * (bottom - top)
-    fun gainAt(y: Float): Double = rangeDb - ((y - top) / (bottom - top)).coerceIn(0f, 1f) * 2 * rangeDb
+    val right: Float = right.coerceAtLeast(left + 1f)
+    val bottom: Float = bottom.coerceAtLeast(top + 1f)
+    fun x(f: Double): Float = left + ((log10(f.coerceIn(20.0, 20_000.0)) - MinLog) / (MaxLog - MinLog)).toFloat() * (this.right - left)
+    fun frequencyAt(x: Float): Double = 10.0.pow(MinLog + ((x - left) / (this.right - left)).coerceIn(0f, 1f) * (MaxLog - MinLog))
+    fun y(db: Double): Float = top + ((rangeDb - db) / (2 * rangeDb)).toFloat() * (this.bottom - top)
+    fun gainAt(y: Float): Double = rangeDb - ((y - top) / (this.bottom - top)).coerceIn(0f, 1f) * 2 * rangeDb
 }
 
 @Composable

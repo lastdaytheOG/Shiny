@@ -587,7 +587,7 @@ internal fun AudioGlassSlider(
                         .background(accentColor.copy(alpha = 0.9f)),
                 )
             }
-            val thumbOffset = (maxWidth - 18.dp) * fraction
+            val thumbOffset = (maxWidth - 18.dp).coerceAtLeast(0.dp) * fraction
             Box(
                 Modifier
                     .offset(x = thumbOffset)
@@ -747,13 +747,15 @@ internal fun rememberAcousticPulse(): Float {
     var phase by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         while (isActive) {
-            delay(33L)
-            val live = if (System.nanoTime() - SoundFxEngine.lastAudioNanos < 250_000_000L) {
-                SoundFxEngine.liveLevel.coerceIn(0f, 1f)
+            val playing = System.nanoTime() - SoundFxEngine.lastAudioNanos < 250_000_000L
+            if (playing) {
+                delay(33L)
+                val live = SoundFxEngine.liveLevel.coerceIn(0f, 1f)
+                phase = (phase + 0.045f + live * 0.06f) % 62.83185f
             } else {
-                0f
+                // Idle pause: poll gently without churning 30fps recompositions/allocations.
+                delay(160L)
             }
-            phase = (phase + 0.045f + live * 0.06f) % 62.83185f
         }
     }
     return phase
