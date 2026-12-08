@@ -50,6 +50,10 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
     private val behindR = OnePole()
     private val bassShelf = StereoBiquad()
     private val clarityShelf = StereoBiquad()
+    private val crossfeedL = OnePole()
+    private val crossfeedR = OnePole()
+    private var crossfeedDelayL = DelayLine(4)
+    private var crossfeedDelayR = DelayLine(4)
     private val limiter = Limiter()
 
     // Smoothed parameters: every one glides, so nothing clicks.
@@ -66,6 +70,13 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
     private val rotationHz = Smoothed(0.12f)
     private val bassDb = Smoothed(0f)
     private val clarityDb = Smoothed(0f)
+    private val loudBoostDb = Smoothed(0f)
+    private val loudComp = Smoothed(0f)
+    private val spatialMix = Smoothed(0f)
+    private val spatialFeedGain = Smoothed(0f)
+    private val spatialCutoffHz = Smoothed(700f)
+    private val spatialDelaySamples = Smoothed(0f)
+    private val monoMix = Smoothed(0f)
     private val makeup = Smoothed(1f)
     private val abMix = Smoothed(0f)
 
@@ -84,6 +95,12 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
     private var appliedBassDb = Float.NaN
     private var appliedClarityDb = Float.NaN
     private var toneCoef = 0f
+    private var crossfeedCoef = 0f
+    private var loudEnv = 0f
+    private var loudAttack = 0f
+    private var loudRelease = 0f
+    private var currentReductionDb = 0f
+    private var liveEnv = 0f
 
     // Per-block 8D values.
     private var itdMaxSamples = 0f
@@ -100,12 +117,17 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         reverb = Reverb(sampleRate)
         preDelay = DelayLine((0.2 * sampleRate).toInt() + 4)
         itd = DelayLine((0.002 * sampleRate).toInt() + 4)
+        crossfeedDelayL = DelayLine((0.002 * sampleRate).toInt() + 4)
+        crossfeedDelayR = DelayLine((0.002 * sampleRate).toInt() + 4)
         sendLowCut.setHighPass(sampleRate, 180.0)
         limiter.configure(sampleRate)
         itdMaxSamples = (ITD_MAX_SECONDS * sampleRate).toFloat()
         shadowMaxCoef = OnePole.coefFor(2_800f, sampleRate)
         behindMaxCoef = OnePole.coefFor(5_500f, sampleRate)
-        for (s in listOf(intensity, width, depth, send, dryGain, wetGain, bassDb, clarityDb, makeup)) s.setTime(0.045f, sampleRate)
+        loudAttack = kotlin.math.exp(-1.0 / (0.005 * sampleRate)).toFloat()
+        loudRelease = kotlin.math.exp(-1.0 / (0.120 * sampleRate)).toFloat()
+        for (s in listOf(intensity, width, depth, send, dryGain, wetGain, bassDb, clarityDb, loudBoostDb, loudComp, spatialMix, spatialFeedGain, spatialDelaySamples, monoMix, makeup)) s.setTime(0.045f, sampleRate)
+        spatialCutoffHz.setTime(0.15f, sampleRate)
         rotationHz.setTime(0.35f, sampleRate)
         preDelaySamples.setTime(0.3f, sampleRate)
         feedback.setTime(0.25f, sampleRate)
@@ -125,11 +147,12 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         // With the Equaliser off, every target is the neutral one and this glides to a copy.
         val on = SoundFxEngine.enabled.value
         val settings = if (on) SoundFxEngine.settings.value else NEUTRAL
-        val original = on && SoundFxEngine.original.value
+        val original = SoundFxEngine.original.value
         setTargets(settings, original)
 
         if (idle && restingAtNeutral()) {
             copyThrough(inputBuffer, out, frames)
+            SoundFxEngine.loudnessReductionDb = 0f
         } else {
             idle = false
             process(inputBuffer, out, frames)
@@ -140,6 +163,21 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
 
     private fun copyThrough(input: ByteBuffer, out: ByteBuffer, frames: Int) {
         if (inChannels == 2) {
+            val sb = input.asShortBuffer()
+            val n = frames * 2
+            if (inSamples.size < n) inSamples = ShortArray(n)
+            sb.get(inSamples, 0, n)
+            var peak = 0f
+            val step = max(1, frames / 16)
+            var idx = 0
+            while (idx < n) {
+                val p = max(abs(inSamples[idx].toInt()), abs(inSamples[idx + 1].toInt())) * FROM_PCM
+                if (p > peak) peak = p
+                idx += step * 2
+            }
+            liveEnv = peak + (liveEnv - peak) * 0.72f
+            SoundFxEngine.liveLevel = liveEnv
+            input.rewind()
             out.put(input)
             return
         }
@@ -148,6 +186,7 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
             out.putShort(v)
             out.putShort(v)
         }
+        SoundFxEngine.liveLevel = 0.25f
     }
 
     // Samples move in and out in bulk: a ByteBuffer getShort/putShort per sample, with its
@@ -170,9 +209,10 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
             val inL = inSamples[readAt++] * FROM_PCM
             val inR = if (inChannels == 2) inSamples[readAt++] * FROM_PCM else inL
 
-            // Mid/side: the width works on the side, 8D moves the mid.
+            // Mid/side: width + mono downmix, 8D moves the mid.
             val mid = (inL + inR) * 0.5f
-            val side = (inL - inR) * 0.5f * width.next()
+            val monoFactor = 1f - monoMix.next()
+            val side = (inL - inR) * 0.5f * width.next() * monoFactor
             val i = intensity.next()
             val d = depth.next()
 
@@ -201,6 +241,23 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
             }
             var l = earL + side
             var r = earR - side
+
+            // Spatial Crossfeed / Virtual Speakers (inter-aural delayed low-passed blend).
+            val spMix = spatialMix.next()
+            val spFeed = spatialFeedGain.next()
+            val spDelay = spatialDelaySamples.next()
+            if (spMix > 0.001f || spFeed > 0.001f) {
+                crossfeedDelayL.push(l)
+                crossfeedDelayR.push(r)
+                val bleedsToR = crossfeedL.process(crossfeedDelayL.read(spDelay), crossfeedCoef)
+                val bleedsToL = crossfeedR.process(crossfeedDelayR.read(spDelay), crossfeedCoef)
+                val effFeed = spMix * spFeed
+                val norm = 1f / (1f + effFeed * 0.65f)
+                val nl = (l + bleedsToL * effFeed) * norm
+                val nr = (r + bleedsToR * effFeed) * norm
+                l = nl
+                r = nr
+            }
 
             // Reverb: a mono send, pre-delayed and cleared of low end, into the room.
             val sendLevel = send.next() * (1f + 0.35f * behind)
@@ -232,6 +289,26 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
                 r = clarityShelf.right(r)
             }
 
+            // Loudness boost & upward/downward soft compressor.
+            val lBoost = loudBoostDb.next()
+            val lComp = loudComp.next()
+            val peak = max(abs(l), abs(r))
+            val envCoef = if (peak > loudEnv) loudAttack else loudRelease
+            loudEnv = peak + (loudEnv - peak) * envCoef
+            if (lBoost > 0.001f || lComp > 0.001f) {
+                val threshold = -10f - 22f * lComp
+                val slope = 1f - 1f / (1f + 3f * lComp)
+                val inDb = 20f * kotlin.math.log10(max(loudEnv, 1e-4f))
+                val reductionDb = if (inDb > threshold) (threshold - inDb) * slope else 0f
+                val makeupDb = lBoost + (if (lComp > 0.01f) -threshold * slope * 0.45f else 0f)
+                currentReductionDb = reductionDb
+                val gain = 10f.pow(((makeupDb + reductionDb).coerceIn(-12f, 18f)) / 20f)
+                l *= gain
+                r *= gain
+            } else {
+                currentReductionDb = 0f
+            }
+
             // Gain back what the equaliser gave up for headroom, then keep it all under 0 dBFS.
             val g = makeup.next()
             l *= g
@@ -239,6 +316,7 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
             val limit = limiter.gainFor(max(abs(l), abs(r)))
             l = Limiter.softClip(l * limit)
             r = Limiter.softClip(r * limit)
+            liveEnv = max(abs(l), abs(r)) * 0.25f + liveEnv * 0.75f
 
             // A/B: blend to the untouched input.
             val a = abMix.next()
@@ -252,6 +330,8 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         }
         out.asShortBuffer().put(outSamples, 0, writeAt)
         out.position(out.position() + writeAt * 2)
+        SoundFxEngine.loudnessReductionDb = currentReductionDb
+        SoundFxEngine.liveLevel = liveEnv.coerceIn(0f, 1f)
     }
 
     /** Work done every [BLOCK] frames: rotation step, reverb tone, shelves, reverb lifecycle. */
@@ -268,6 +348,8 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
 
         toneCoef = OnePole.coefFor(toneHz.value, sampleRate)
         repeat(BLOCK) { toneHz.next() }
+        crossfeedCoef = OnePole.coefFor(spatialCutoffHz.value, sampleRate)
+        repeat(BLOCK) { spatialCutoffHz.next() }
 
         val bass = bassDb.value
         if (abs(bass - appliedBassDb) > 0.01f || appliedBassDb.isNaN()) {
@@ -324,6 +406,16 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         toneHz.target = s.reverbPreset.toneHz
         bassDb.target = s.bassDb.coerceIn(-12f, 12f)
         clarityDb.target = s.clarityDb.coerceIn(-12f, 12f)
+        loudBoostDb.target = if (s.loudnessEnabled) s.loudnessBoostDb.coerceIn(0f, 12f) else 0f
+        loudComp.target = if (s.loudnessEnabled) s.loudnessCompression.coerceIn(0f, 1f) else 0f
+        val spatialOn = s.spatialEnabled && s.spatialAmount > 0f
+        spatialMix.target = if (spatialOn) s.spatialAmount.coerceIn(0f, 1f) else 0f
+        spatialFeedGain.target = if (spatialOn) 10f.pow(-s.spatialFeedDb.coerceIn(1f, 15f) / 20f) else 0f
+        spatialCutoffHz.target = s.spatialCutoffHz.coerceIn(300f, 1200f)
+        val angleNorm = ((s.spatialAngleDeg - 15f) / 45f).coerceIn(0f, 1f)
+        val delayMs = if (s.spatialSpeakers) 0.14f + 0.16f * angleNorm else 0.18f + 0.06f * angleNorm
+        spatialDelaySamples.target = delayMs / 1000f * sampleRate
+        monoMix.target = if (s.mono) 1f else 0f
         makeup.target = 10f.pow(SoundFxEngine.eqHeadroomDb.coerceIn(0f, 24f) * 0.5f / 20f)
         abMix.target = if (original) 1f else 0f
     }
@@ -337,6 +429,10 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
             dryGain.target == 1f && dryGain.settled() &&
             bassDb.target == 0f && bassDb.settled(0.01f) &&
             clarityDb.target == 0f && clarityDb.settled(0.01f) &&
+            loudBoostDb.target == 0f && loudBoostDb.settled(0.01f) &&
+            loudComp.target == 0f && loudComp.settled() &&
+            spatialMix.target == 0f && spatialMix.settled() &&
+            monoMix.target == 0f && monoMix.settled() &&
             makeup.target == 1f && makeup.settled() &&
             abResting
     }
@@ -350,6 +446,8 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         reverb?.clear()
         preDelay.clear()
         itd.clear()
+        crossfeedDelayL.clear(); crossfeedDelayR.clear()
+        crossfeedL.clear(); crossfeedR.clear()
         sendLowCut.clear()
         wetToneL.clear(); wetToneR.clear()
         shadowL.clear(); shadowR.clear()
@@ -364,9 +462,17 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         wetGain.reset(0f)
         bassDb.reset(0f)
         clarityDb.reset(0f)
+        loudBoostDb.reset(0f)
+        loudComp.reset(0f)
+        spatialMix.reset(0f)
+        spatialFeedGain.reset(0f)
+        spatialDelaySamples.reset(0f)
+        monoMix.reset(0f)
         makeup.reset(1f)
         appliedBassDb = 0f
         appliedClarityDb = 0f
+        loudEnv = 0f
+        currentReductionDb = 0f
         // The A/B blend keeps its value: idle only when it rests at one end anyway.
         blockCounter = 0
     }
@@ -377,12 +483,15 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
             reverb?.clear()
             preDelay.clear()
             itd.clear()
+            crossfeedDelayL.clear(); crossfeedDelayR.clear()
+            crossfeedL.clear(); crossfeedR.clear()
             sendLowCut.clear()
             wetToneL.clear(); wetToneR.clear()
             shadowL.clear(); shadowR.clear()
             behindL.clear(); behindR.clear()
             bassShelf.clear(); clarityShelf.clear()
             limiter.clear()
+            loudEnv = 0f
             quietWetSamples = 0
         }
     }
@@ -393,6 +502,8 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         reverb = null
         preDelay = DelayLine(4)
         itd = DelayLine(4)
+        crossfeedDelayL = DelayLine(4)
+        crossfeedDelayR = DelayLine(4)
         idle = true
     }
 

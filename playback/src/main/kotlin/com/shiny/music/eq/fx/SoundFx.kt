@@ -5,6 +5,10 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import kotlin.math.pow
 
 /** A reverb space: how long it rings, how dark the tail is, and how far the first reflection is. */
@@ -27,10 +31,18 @@ enum class ReverbPreset(
     Huge("Huge", 0.95f, 0.24f, 80f, 6_000f),
 }
 
+@Serializable
+data class SoundFxPreset(
+    val id: String,
+    val name: String,
+    val settings: SoundFxSettings,
+)
+
 /**
  * Every sound effect setting. Speed and pitch are applied by the player (its Sonic
  * time-stretcher); everything else by [SoundFxAudioProcessor]. All of it can be combined.
  */
+@Serializable
 data class SoundFxSettings(
     val preset: EffectPreset = EffectPreset.Normal,
 
@@ -60,6 +72,20 @@ data class SoundFxSettings(
     /** Wet against dry, equal-power. 0.5 is an even blend. */
     val reverbMix: Float = 0.35f,
 
+    // Loudness & Punch.
+    val loudnessEnabled: Boolean = false,
+    val loudnessBoostDb: Float = 4f,
+    val loudnessCompression: Float = 0.3f,
+
+    // Spatial & Crossfeed.
+    val spatialEnabled: Boolean = false,
+    val spatialSpeakers: Boolean = false,
+    val spatialAmount: Float = 1f,
+    val spatialCutoffHz: Float = 700f,
+    val spatialFeedDb: Float = 4.5f,
+    val spatialAngleDeg: Float = 30f,
+    val mono: Boolean = false,
+
     // Tone, after everything else.
     val bassDb: Float = 0f,
     /** A high shelf: the brightness Nightcore gets, or a darker Dreamy. */
@@ -71,7 +97,14 @@ data class SoundFxSettings(
 
     /** Whether the processor has any work to do (speed alone is the player's). */
     val needsDsp: Boolean
-        get() = eightD || (reverb && reverbAmount > 0f) || stereoWidth != 1f || bassDb != 0f || clarityDb != 0f
+        get() = eightD ||
+            (reverb && reverbAmount > 0f) ||
+            (loudnessEnabled && (loudnessBoostDb > 0f || loudnessCompression > 0f)) ||
+            (spatialEnabled && spatialAmount > 0f) ||
+            mono ||
+            stereoWidth != 1f ||
+            bassDb != 0f ||
+            clarityDb != 0f
 
     companion object {
         const val MIN_SPEED = 0.25f
@@ -171,7 +204,28 @@ object SoundFxEngine {
     @Volatile
     var eqHeadroomDb: Float = 0f
 
+    private val _eqActive = MutableStateFlow(false)
+    /** True when the parametric Equaliser has an active non-flat curve; disables hardware offload. */
+    val eqActive: StateFlow<Boolean> = _eqActive.asStateFlow()
+
+    /** Live gain reduction reported by the Loudness processor (0 or negative dB). */
+    @Volatile
+    var loudnessReductionDb: Float = 0f
+
+    /** Live smoothed output envelope (0..1) for real-time audio-reactive UI visuals. */
+    @Volatile
+    var liveLevel: Float = 0f
+
+    private val _customPresets = MutableStateFlow<List<SoundFxPreset>>(emptyList())
+    val customPresets: StateFlow<List<SoundFxPreset>> = _customPresets.asStateFlow()
+
+    private val _activeCustomPresetId = MutableStateFlow<String?>(null)
+    val activeCustomPresetId: StateFlow<String?> = _activeCustomPresetId.asStateFlow()
+
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
     private var prefs: SharedPreferences? = null
+    @Volatile private var dirtyBeforeInit = false
 
     /** Loads the saved settings once; later calls do nothing. */
     @Synchronized
@@ -179,7 +233,19 @@ object SoundFxEngine {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = p
-        _settings.value = load(p)
+        if (dirtyBeforeInit) {
+            save(p, _settings.value)
+            dirtyBeforeInit = false
+        } else {
+            _settings.value = load(p)
+        }
+        _customPresets.value = loadCustomPresets(p)
+        _activeCustomPresetId.value = p.getString("activeCustomPresetId", null)
+            ?.takeIf { id -> _customPresets.value.any { it.id == id } }
+    }
+
+    fun setEqActive(active: Boolean) {
+        _eqActive.value = active
     }
 
     fun update(transform: (SoundFxSettings) -> SoundFxSettings) {
@@ -190,8 +256,85 @@ object SoundFxEngine {
         // untouched song), would hide the change.
         _enabled.value = true
         _original.value = false
-        prefs?.let { save(it, next) }
+        if (next.preset != EffectPreset.Custom && _activeCustomPresetId.value != null) {
+            _activeCustomPresetId.value = null
+            saveCustomPresets()
+        } else {
+            syncActiveCustomPreset(next)
+        }
+        val p = prefs
+        if (p != null) save(p, next) else dirtyBeforeInit = true
     }
+
+    fun resetAll() {
+        _activeCustomPresetId.value = null
+        val normal = SoundFxSettings(preset = EffectPreset.Normal)
+        _settings.value = normal
+        _enabled.value = false
+        _original.value = false
+        saveCustomPresets()
+        prefs?.let { save(it, normal) }
+    }
+
+    fun saveCustomPreset(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        val preset = SoundFxPreset(
+            id = "fx_${System.currentTimeMillis()}",
+            name = clean,
+            settings = _settings.value,
+        )
+        _customPresets.update { it + preset }
+        _activeCustomPresetId.value = preset.id
+        saveCustomPresets()
+    }
+
+    fun applyCustomPreset(id: String) {
+        val preset = _customPresets.value.firstOrNull { it.id == id } ?: return
+        _settings.value = preset.settings
+        _enabled.value = true
+        _original.value = false
+        _activeCustomPresetId.value = id
+        prefs?.let {
+            save(it, preset.settings)
+            it.edit().putString("activeCustomPresetId", id).apply()
+        }
+    }
+
+    fun renameCustomPreset(id: String, name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        _customPresets.update { list -> list.map { if (it.id == id) it.copy(name = clean) else it } }
+        saveCustomPresets()
+    }
+
+    fun deleteCustomPreset(id: String) {
+        _customPresets.update { list -> list.filterNot { it.id == id } }
+        if (_activeCustomPresetId.value == id) _activeCustomPresetId.value = null
+        saveCustomPresets()
+    }
+
+    private fun syncActiveCustomPreset(next: SoundFxSettings) {
+        val id = _activeCustomPresetId.value ?: return
+        _customPresets.update { list -> list.map { if (it.id == id) it.copy(settings = next) else it } }
+        saveCustomPresets()
+    }
+
+    private fun saveCustomPresets() {
+        val p = prefs ?: return
+        p.edit()
+            .putString("customPresets", json.encodeToString(ListSerializer(SoundFxPreset.serializer()), _customPresets.value))
+            .apply {
+                val id = _activeCustomPresetId.value
+                if (id != null) putString("activeCustomPresetId", id) else remove("activeCustomPresetId")
+            }
+            .apply()
+    }
+
+    private fun loadCustomPresets(p: SharedPreferences): List<SoundFxPreset> =
+        p.getString("customPresets", null)?.let { raw ->
+            runCatching { json.decodeFromString(ListSerializer(SoundFxPreset.serializer()), raw) }.getOrNull()
+        } ?: emptyList()
 
     fun setEnabled(on: Boolean) {
         _enabled.value = on
@@ -232,6 +375,16 @@ object SoundFxEngine {
             reverbDecay = p.getFloat("reverbDecay", d.reverbDecay),
             reverbPreDelayMs = p.getFloat("reverbPreDelay", d.reverbPreDelayMs),
             reverbMix = p.getFloat("reverbMix", d.reverbMix),
+            loudnessEnabled = p.getBoolean("loudnessEnabled", d.loudnessEnabled),
+            loudnessBoostDb = p.getFloat("loudnessBoostDb", d.loudnessBoostDb),
+            loudnessCompression = p.getFloat("loudnessCompression", d.loudnessCompression),
+            spatialEnabled = p.getBoolean("spatialEnabled", d.spatialEnabled),
+            spatialSpeakers = p.getBoolean("spatialSpeakers", d.spatialSpeakers),
+            spatialAmount = p.getFloat("spatialAmount", d.spatialAmount),
+            spatialCutoffHz = p.getFloat("spatialCutoffHz", d.spatialCutoffHz),
+            spatialFeedDb = p.getFloat("spatialFeedDb", d.spatialFeedDb),
+            spatialAngleDeg = p.getFloat("spatialAngleDeg", d.spatialAngleDeg),
+            mono = p.getBoolean("mono", d.mono),
             bassDb = p.getFloat("bassDb", d.bassDb),
             clarityDb = p.getFloat("clarityDb", d.clarityDb),
         )
@@ -254,6 +407,16 @@ object SoundFxEngine {
             .putFloat("reverbDecay", s.reverbDecay)
             .putFloat("reverbPreDelay", s.reverbPreDelayMs)
             .putFloat("reverbMix", s.reverbMix)
+            .putBoolean("loudnessEnabled", s.loudnessEnabled)
+            .putFloat("loudnessBoostDb", s.loudnessBoostDb)
+            .putFloat("loudnessCompression", s.loudnessCompression)
+            .putBoolean("spatialEnabled", s.spatialEnabled)
+            .putBoolean("spatialSpeakers", s.spatialSpeakers)
+            .putFloat("spatialAmount", s.spatialAmount)
+            .putFloat("spatialCutoffHz", s.spatialCutoffHz)
+            .putFloat("spatialFeedDb", s.spatialFeedDb)
+            .putFloat("spatialAngleDeg", s.spatialAngleDeg)
+            .putBoolean("mono", s.mono)
             .putFloat("bassDb", s.bassDb)
             .putFloat("clarityDb", s.clarityDb)
             .apply()
