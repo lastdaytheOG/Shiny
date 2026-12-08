@@ -10,6 +10,8 @@ import com.shiny.music.constants.AutoSkipNextOnErrorKey
 import com.shiny.music.constants.CrossfadeDurationKey
 import com.shiny.music.constants.CrossfadeEnabledKey
 import com.shiny.music.constants.CrossfadeGaplessKey
+import com.shiny.music.constants.CrossfadeTransitionMode
+import com.shiny.music.constants.CrossfadeTransitionModeKey
 import com.shiny.music.constants.DataSaverEnabledKey
 import com.shiny.music.constants.DisableLoadMoreWhenRepeatAllKey
 import com.shiny.music.constants.PauseOnMute
@@ -38,8 +40,10 @@ fun PlaybackSettingsScreen(navController: NavController) {
     var offload by rememberPreference(AudioOffload, false)
 
     var crossfade by rememberPreference(CrossfadeEnabledKey, false)
+    var crossfadeMode by rememberPreference(CrossfadeTransitionModeKey, CrossfadeTransitionMode.Off.name)
     var crossfadeDuration by rememberPreference(CrossfadeDurationKey, 5f)
     var crossfadeGapless by rememberPreference(CrossfadeGaplessKey, true)
+    val effectiveCrossfade = crossfade || crossfadeMode != CrossfadeTransitionMode.Off.name
 
     var preload by rememberPreference(PreloadNextSongEnabledKey, true)
     var preloadLyrics by rememberPreference(PreloadLyricsEnabledKey, true)
@@ -101,16 +105,19 @@ fun PlaybackSettingsScreen(navController: NavController) {
             SettingsSection(title = "Transitions") {
                 SettingsToggleRow(
                     title = "Crossfade",
-                    checked = crossfade,
-                    onCheckedChange = { crossfade = it },
+                    checked = effectiveCrossfade,
+                    onCheckedChange = { on ->
+                        crossfade = on
+                        crossfadeMode = if (on) CrossfadeTransitionMode.Manual.name else CrossfadeTransitionMode.Off.name
+                    },
                 )
-                if (crossfade) {
+                if (effectiveCrossfade) {
                     SettingsSliderRow(
                         title = "Crossfade length",
                         value = crossfadeDuration,
                         onValueChange = { crossfadeDuration = it },
-                        valueRange = 1f..15f,
-                        steps = 13,
+                        valueRange = 1f..20f,
+                        steps = 18,
                         valueLabel = "${crossfadeDuration.roundToInt()}s",
                     )
                     SettingsToggleRow(
@@ -121,9 +128,9 @@ fun PlaybackSettingsScreen(navController: NavController) {
                 }
                 SettingsToggleRow(
                     title = "Audio offload",
-                    subtitle = if (crossfade) "Off during crossfade" else "Saves battery",
-                    checked = offload && !crossfade,
-                    enabled = !crossfade,
+                    subtitle = if (effectiveCrossfade) "Off during crossfade" else "Saves battery",
+                    checked = offload && !effectiveCrossfade,
+                    enabled = !effectiveCrossfade,
                     onCheckedChange = { offload = it },
                     divider = false,
                 )
