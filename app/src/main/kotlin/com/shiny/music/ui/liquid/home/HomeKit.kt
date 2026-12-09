@@ -121,6 +121,7 @@ internal fun HomePage(
     state: LazyListState,
     heroHeightPx: Float,
     navController: NavController,
+    heroOverlay: Boolean = false,
     avatar: @Composable () -> Unit,
     behind: @Composable BoxScope.() -> Unit,
     content: LazyListScope.() -> Unit,
@@ -174,10 +175,11 @@ internal fun HomePage(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val iconTint = if (heroOverlay) androidx.compose.ui.graphics.lerp(Color.White, colors.label, progress) else colors.label
             Icon(
                 painter = painterResource(R.drawable.ic_launcher_nobg),
                 contentDescription = stringResource(R.string.liquid_home),
-                tint = colors.label,
+                tint = iconTint,
                 modifier = Modifier
                     .offset(x = (-8).dp)
                     .size(34.dp),

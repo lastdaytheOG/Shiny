@@ -95,6 +95,13 @@
     <string name="similar_empty">Nothing to show here yet</string>
     <string name="home_jump_back_in">Jump Back In</string>
     <string name="home_hero_view">View</string>
+    <string name="home_hero_open">Open</string>
+    <string name="home_hero_roll">Roll</string>
+    <string name="home_hero_rolling">Rolling…</string>
+    <string name="home_hero_from_playlists">From your playlists</string>
+    <string name="home_hero_pinned_recent">Pinned &amp; recent</string>
+    <string name="home_hero_popular">Popular right now</string>
+    <string name="home_jump_random">Shuffle mix</string>
     <string name="stats_title">Listening Stats</string>
     <string name="stats_today">Today</string>
     <string name="stats_yesterday">Yesterday</string>
