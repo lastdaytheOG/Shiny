@@ -160,32 +160,13 @@ internal fun AudioGlassPage(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val backdrop = rememberLayerBackdrop()
-    val ambientWash = remember {
-        Brush.verticalGradient(
-            listOf(
-                Color(0xFF141820),
-                Color(0xFF0A0B0E),
-                Color.Black,
-            ),
-        )
-    }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
             Modifier
                 .fillMaxSize()
                 .layerBackdrop(backdrop)
-                .drawWithCache {
-                    val radial = Brush.radialGradient(
-                        colors = listOf(Color(0xFF1F2A38).copy(alpha = 0.55f), Color.Transparent),
-                        center = Offset(size.width * 0.78f, size.height * 0.14f),
-                        radius = size.maxDimension * 0.65f,
-                    )
-                    onDrawBehind {
-                        drawRect(ambientWash)
-                        drawRect(radial)
-                    }
-                },
+                .background(Color.Black),
         )
 
         CompositionLocalProvider(LocalAudioGlassBackdrop provides backdrop) {

@@ -207,38 +207,6 @@ private fun AudioFeatureCard(
                 .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp)),
         ) {
             visual()
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(10.dp)
-                    .clip(CircleShape)
-                    .background(if (active) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f))
-                    .border(
-                        width = 1.dp,
-                        color = if (active) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
-                        shape = CircleShape,
-                    )
-                    .padding(horizontal = 9.dp, vertical = 3.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(if (active) accent else Color.White.copy(alpha = 0.40f)),
-                    )
-                    Text(
-                        text = if (active) "Active" else "Standby",
-                        fontFamily = InterText,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (active) Color.White else Color.White.copy(alpha = 0.65f),
-                    )
-                }
-            }
         }
 
         Spacer(Modifier.height(14.dp))
@@ -248,15 +216,40 @@ private fun AudioFeatureCard(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontFamily = InterText,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 19.sp,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = title,
+                        fontFamily = InterText,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(if (active) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+                            .border(
+                                width = 1.dp,
+                                color = if (active) accent.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.16f),
+                                shape = CircleShape,
+                            ),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (active) accent else Color.White.copy(alpha = 0.30f)),
+                        )
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
