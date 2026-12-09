@@ -174,6 +174,10 @@ import com.shiny.music.playback.queues.YouTubeQueue
 import com.shiny.music.playback.queues.filterExplicit
 import com.shiny.music.playback.queues.filterVideoSongs
 import com.shiny.music.playback.scrobble.ListenBrainzScrobbler
+import coil3.imageLoader
+import coil3.request.ImageRequest
+import com.shiny.music.artwork.Artworks
+import com.shiny.music.ui.utils.resize
 import com.shiny.music.utils.CoilBitmapLoader
 import com.shiny.music.ui.screens.settings.DiscordPresenceManager
 import com.shiny.music.utils.NetworkConnectivityObserver
@@ -5321,11 +5325,14 @@ class MusicService :
 
         val repeat = if (player.repeatMode == REPEAT_MODE_ALL) REPEAT_MODE_ALL else REPEAT_MODE_OFF
         val upcomingMediaIds = mutableListOf<String>()
+        var firstNextMeta: com.shiny.music.models.MediaMetadata? = null
         var index = currentIndex
         while (upcomingMediaIds.size < preloadLimit) {
             index = timeline.getNextWindowIndex(index, repeat, player.shuffleModeEnabled)
             if (index == C.INDEX_UNSET || index == currentIndex) break
-            upcomingMediaIds.add(player.getMediaItemAt(index).mediaId)
+            val item = player.getMediaItemAt(index)
+            if (firstNextMeta == null) firstNextMeta = item.metadata
+            upcomingMediaIds.add(item.mediaId)
         }
         if (upcomingMediaIds.isEmpty()) return
 
@@ -5365,6 +5372,24 @@ class MusicService :
                             // a full resolve (~900 ms instead of ~260 ms).
                             Timber.tag(TAG).d("Preloading stream for $mediaId")
                             resolveStream(mediaId, quality, source = "prefetch")
+                        }
+                    }
+                }
+
+                if (mediaId == upcomingMediaIds.first() && !cachedDataSaver && !isWeakNetwork()) {
+                    val nextMeta = firstNextMeta
+                    val thumb = nextMeta?.thumbnailUrl
+                    if (!thumb.isNullOrBlank()) {
+                        val loader = applicationContext.imageLoader
+                        loader.enqueue(ImageRequest.Builder(applicationContext).data(thumb).build())
+                        val hi = thumb.resize(1080, 1080)
+                        if (hi != thumb) {
+                            loader.enqueue(ImageRequest.Builder(applicationContext).data(hi).build())
+                        }
+                    }
+                    if (nextMeta != null && !connectivityManager.isActiveNetworkMetered) {
+                        kotlin.runCatching {
+                            Artworks.resolver(applicationContext).resolve(Artworks.query(nextMeta), withMotion = true)
                         }
                     }
                 }

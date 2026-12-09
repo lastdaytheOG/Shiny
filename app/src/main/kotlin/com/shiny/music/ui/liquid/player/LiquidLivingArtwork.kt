@@ -119,6 +119,7 @@ fun LivingArtwork(
                 shape = androidx.compose.foundation.shape.RoundedCornerShape(0),
                 hairline = false,
                 dissolve = dissolve,
+                fallbackModel = metadata?.thumbnailUrl,
                 modifier = Modifier.fillMaxSize(),
             )
         }

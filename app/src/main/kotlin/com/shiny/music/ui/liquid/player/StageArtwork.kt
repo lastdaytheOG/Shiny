@@ -19,6 +19,8 @@ import com.shiny.music.constants.DataSaverEnabledKey
 import com.shiny.music.models.MediaMetadata
 import com.shiny.music.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -54,13 +56,23 @@ private suspend fun loaded(context: Context, address: String): Boolean {
  * none does. This is the check that a picture exists at the size and quality asked for: an
  * address is only ever shown after it has loaded, and the next best is tried when it has not.
  */
-private suspend fun warmUp(context: Context, candidates: List<StageCover>): StageCover? {
+private suspend fun warmUp(context: Context, candidates: List<StageCover>): StageCover? = coroutineScope {
+    val smallPreload = candidates.firstOrNull()?.small?.let { small ->
+        async { loaded(context, small) }
+    }
     val cover = candidates.firstOrNull { it.large in warm }
         ?: candidates.firstOrNull { loaded(context, it.large) }
-        ?: return null
+    if (cover == null) {
+        smallPreload?.cancel()
+        return@coroutineScope null
+    }
     // The small one too: the stage's colours are read from it, and should turn with the cover.
-    loaded(context, cover.small)
-    return cover
+    if (cover.small == candidates.firstOrNull()?.small) {
+        smallPreload?.await()
+    } else {
+        loaded(context, cover.small)
+    }
+    cover
 }
 
 private fun appleCovers(address: String, sizePx: Int): List<StageCover> {
@@ -105,9 +117,14 @@ internal fun rememberAppleCover(
             resolver.appleCover(Artworks.query(song))?.let { warmUp(context, appleCovers(it, sizePx)) }
         }
         if (cover == null) cover = find(metadata)
-        // The queue fills in a moment after a song starts; by then what follows is known.
-        delay(2_500)
-        next()?.let { find(it) }
+        // Wait briefly so the playing track finishes settling before pre-warming what follows.
+        delay(1_000)
+        next()?.let { upcoming ->
+            find(upcoming)
+            withContext(Dispatchers.IO) {
+                resolver.motion(Artworks.query(upcoming))
+            }
+        }
     }
     return cover
 }

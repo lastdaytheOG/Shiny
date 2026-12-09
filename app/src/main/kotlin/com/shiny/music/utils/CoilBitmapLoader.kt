@@ -69,6 +69,11 @@ class CoilBitmapLoader(
 
             var result = context.imageLoader.execute(request)
 
+            if (result is ErrorResult && uri.toString().contains("maxresdefault.jpg")) {
+                val hqUri = Uri.parse(uri.toString().replace("maxresdefault.jpg", "hqdefault.jpg"))
+                result = context.imageLoader.execute(request.newBuilder().data(hqUri).build())
+            }
+
             if (result is ErrorResult) {
                 val cacheRequest = request.newBuilder()
                     .networkCachePolicy(coil3.request.CachePolicy.READ_ONLY)

@@ -9,6 +9,10 @@ import com.shiny.music.models.MediaMetadata
 import com.shiny.music.ui.player.normalizeCanvasArtistName
 import com.shiny.music.ui.player.normalizeCanvasSongTitle
 import com.shiny.music.utils.isLocalMediaId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -21,6 +25,7 @@ import java.util.Locale
 object Artworks {
     @Volatile
     private var instance: ArtworkResolver? = null
+    private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun resolver(context: Context): ArtworkResolver =
         instance ?: synchronized(this) {
@@ -33,7 +38,10 @@ object Artworks {
                 motionProvider = DefaultAppleMotionArtworkProvider,
                 countries = { listOf(storefront(), "us").distinct() },
                 log = ::log,
-            ).also { instance = it }
+            ).also { created ->
+                instance = created
+                loadScope.launch { created.load() }
+            }
         }
 
     /**

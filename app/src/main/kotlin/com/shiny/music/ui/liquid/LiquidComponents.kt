@@ -100,6 +100,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Modifier.Node
 import coil3.compose.AsyncImage
+import coil3.imageLoader
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.shiny.music.ui.utils.resize
@@ -221,6 +223,7 @@ fun Artwork(
     dissolve: Boolean = false,
     // false only where the caller already applied the cover rounding itself
     scaleCorners: Boolean = true,
+    fallbackModel: Any? = null,
     placeholderContent: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     val coverShape = if (scaleCorners) shape.withCoverRounding() else shape
@@ -238,13 +241,21 @@ fun Artwork(
     // as the placeholder the new one fades up over. Off everywhere a slot is reused for a
     // different thing (a list row), where the old picture would be the wrong one to show.
     val shown = remember { arrayOfNulls<coil3.memory.MemoryCache.Key>(1) }
-    val request = remember(resolved) {
+    val request = remember(resolved, fallbackModel) {
+        val memCache = context.imageLoader.memoryCache
         val previous = if (dissolve) shown[0] else null
-        if (previous != null) {
-            ImageRequest.Builder(context).data(resolved).placeholderMemoryCacheKey(previous).crossfade(420).build()
+        val cachedKey = previous ?: if (memCache != null) {
+            findWarmMemoryKey(memCache, resolved as? String, fallbackModel as? String)
         } else {
-            ImageRequest.Builder(context).data(resolved).crossfade(220).build()
+            null
         }
+        val builder = ImageRequest.Builder(context).data(resolved)
+        if (cachedKey != null) {
+            builder.placeholderMemoryCacheKey(cachedKey).crossfade(if (previous != null) 420 else 180)
+        } else {
+            builder.crossfade(220)
+        }
+        builder.build()
     }
     // Covers on the first screen of a process are noted for the next cold start (see CoverWarmup).
     val warmupNote = remember(resolved) {
@@ -303,6 +314,22 @@ fun Artwork(
             )
         }
     }
+}
+
+private fun findWarmMemoryKey(memCache: MemoryCache, url: String?, fallbackUrl: String?): MemoryCache.Key? {
+    fun hit(candidate: String?): MemoryCache.Key? {
+        if (candidate.isNullOrBlank()) return null
+        val key = MemoryCache.Key(candidate)
+        return if (memCache[key] != null) key else null
+    }
+    hit(fallbackUrl)?.let { return it }
+    if (url.isNullOrBlank()) return null
+    hit(url.resize(544, 544))?.let { return it }
+    hit(url.resize(240, 240))?.let { return it }
+    if ("maxresdefault.jpg" in url) {
+        hit(url.replace("maxresdefault.jpg", "hqdefault.jpg"))?.let { return it }
+    }
+    return null
 }
 
 @OptIn(ExperimentalFoundationApi::class)
