@@ -153,20 +153,29 @@ class HomeSources(private val database: MusicDatabase) {
 
     fun forgetPages() = pages.clear()
 
-    suspend fun local(into: HomeLive): HomeLive {
-        val history = database.libraryDao.recentHistory(15).first()
-        val mostPlayed = database.mostPlayedSongs(fromTimeStamp = daysAgo(30), limit = 20).first().distinctBy { it.id }.take(20)
-        val forgotten = database.forgottenFavorites().first().distinctBy { it.id }.shuffled().take(20)
-        val keep = database.mostPlayedSongs(fromTimeStamp = daysAgo(14), limit = 15, offset = 5).first().shuffled().take(10)
-        val playlists = database.playlistsByUpdatedDateAsc().first().distinctBy { it.id }
-        // pins first, then what you've had on these two weeks, topped up with your most played
+    suspend fun local(into: HomeLive): HomeLive = coroutineScope {
         val since = daysAgo(14)
-        val albums = database.mostPlayedAlbums(fromTimeStamp = since, limit = 8, offset = 2).first().filter { it.album.thumbnailUrl != null }.shuffled().take(5)
-        val artists = database.mostPlayedArtists(fromTimeStamp = since).first().filter { it.artist.isYouTubeArtist && it.artist.thumbnailUrl != null }.shuffled().take(5)
-        val pinned = runCatching { database.speedDialDao.getAll().first().map { it.toYTItem() } }.getOrDefault(emptyList())
+        val historyDef = async { database.libraryDao.recentHistory(15).first() }
+        val mostPlayedDef = async { database.mostPlayedSongs(fromTimeStamp = daysAgo(30), limit = 20).first().distinctBy { it.id }.take(20) }
+        val forgottenDef = async { database.forgottenFavorites().first().distinctBy { it.id }.shuffled().take(20) }
+        val keepDef = async { database.mostPlayedSongs(fromTimeStamp = since, limit = 15, offset = 5).first().shuffled().take(10) }
+        val playlistsDef = async { database.playlistsByUpdatedDateAsc().first().distinctBy { it.id } }
+        val albumsDef = async { database.mostPlayedAlbums(fromTimeStamp = since, limit = 8, offset = 2).first().filter { it.album.thumbnailUrl != null }.shuffled().take(5) }
+        val artistsDef = async { database.mostPlayedArtists(fromTimeStamp = since).first().filter { it.artist.isYouTubeArtist && it.artist.thumbnailUrl != null }.shuffled().take(5) }
+        val pinnedDef = async { runCatching { database.speedDialDao.getAll().first().map { it.toYTItem() } }.getOrDefault(emptyList()) }
+
+        val history = historyDef.await()
+        val mostPlayed = mostPlayedDef.await()
+        val forgotten = forgottenDef.await()
+        val keep = keepDef.await()
+        val playlists = playlistsDef.await()
+        val albums = albumsDef.await()
+        val artists = artistsDef.await()
+        val pinned = pinnedDef.await()
+        // pins first, then what you've had on these two weeks, topped up with your most played
         val keepItems = (keep.map { it.asItem() } + albums.map { it.asItem() } + artists.map { it.asItem() }).shuffled()
         val jump = (pinned + keepItems + mostPlayed.map { it.asItem() }).distinctBy { it.id }.take(27)
-        return into.copy(
+        into.copy(
             jumpBackIn = jump,
             lastPlayed = history.firstOrNull(),
             history = history,
@@ -325,7 +334,7 @@ class HomeSources(private val database: MusicDatabase) {
         android.util.Log.d("HomeFeed", "youtube home: ${first.sections.size} then ${sections.size} sections")
         return sections.mapNotNull { s ->
             val t = s.title.lowercase()
-            if ("trending" in t || "community" in t) return@mapNotNull null
+            if ("trending" in t || "community" in t || "music video" in t) return@mapNotNull null
             val items = s.items.distinctBy { it.id }
             if (items.isEmpty()) null else HomeShelf(s.title, items, s.endpoint?.browseId, s.endpoint?.params, s.label?.takeIf { it.isNotBlank() })
         }
@@ -335,16 +344,25 @@ class HomeSources(private val database: MusicDatabase) {
         YouTube.library("FEmusic_liked_playlists").getOrNull()?.items.orEmpty()
             .filterIsInstance<PlaylistItem>().distinctBy { it.id }.filterNot { it.id == "SE" }
 
-    suspend fun starter(): List<StarterPick> {
+    suspend fun starter(seedArtistIds: List<String> = emptyList()): List<StarterPick> {
         if (database.eventCount().first() > 0) return emptyList()
-        val picked = database.artists(ArtistSortType.CREATE_DATE, true).first().filter { it.artist.isYouTubeArtist }.take(5)
+        val dbArtists = database.artists(ArtistSortType.CREATE_DATE, true).first()
+            .filter { it.artist.isYouTubeArtist }
+            .associateBy { it.id }
+        val targetIds = (seedArtistIds + dbArtists.keys).distinct().take(5)
+        if (targetIds.isEmpty()) return emptyList()
         return coroutineScope {
-            picked.map { artist ->
+            targetIds.map { artistId ->
                 async(Dispatchers.IO) {
-                    val top = artistPage(artist.id)?.sections.orEmpty().firstNotNullOfOrNull { s ->
-                        s.items.filterIsInstance<SongItem>().takeIf { it.isNotEmpty() }
+                    val page = artistPage(artistId) ?: return@async null
+                    val top = page.sections.orEmpty().firstNotNullOfOrNull { s ->
+                        s.items.filterIsInstance<SongItem>().filter { !it.thumbnail.isNullOrEmpty() }.takeIf { it.isNotEmpty() }
+                            ?: s.items.filterIsInstance<SongItem>().takeIf { it.isNotEmpty() }
                     } ?: return@async null
-                    StarterPick(top.take(3).random(), artist.artist.name, artist.artist.thumbnailUrl)
+                    val known = dbArtists[artistId]
+                    val name = known?.artist?.name?.takeIf { it.isNotBlank() } ?: page.artist.title
+                    val photo = known?.artist?.thumbnailUrl ?: page.artist.thumbnail
+                    StarterPick(top.take(3).random(), name, photo)
                 }
             }.awaitAll().filterNotNull()
         }

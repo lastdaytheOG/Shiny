@@ -323,10 +323,12 @@ class HomeViewModel @Inject constructor(
                         store.saveHits(v)
                     }
                 }
-                launchSafely { loadVideos() }
                 launchSafely { loadCategories() }
                 launchSafely {
-                    val v = sources.starter()
+                    val seeds = intelligence.feedback().first()
+                        .filter { it.kind == com.shiny.music.intelligence.FeedbackKind.SeedArtist.name }
+                        .map { it.targetId }
+                    val v = sources.starter(seeds)
                     live.update { it.copy(starter = v) }
                 }
                 if (YouTube.cookie != null) {
@@ -440,7 +442,6 @@ class HomeViewModel @Inject constructor(
             supervisorScope {
                 launchSafely { loadDiscover() }
                 launchSafely { loadCategories() }
-                launchSafely { loadVideos() }
             }
         } finally {
             listeningRefresh.unlock()
@@ -583,7 +584,6 @@ class HomeViewModel @Inject constructor(
             live.update {
                 it.copy(
                     community = it.community.ifEmpty { restored.community },
-                    musicVideos = it.musicVideos.ifEmpty { restored.musicVideos },
                     categories = it.categories.ifEmpty { restored.categories },
                     shelves = it.shelves.ifEmpty { restored.shelves },
                     hits = it.hits.ifEmpty { restored.hits },
@@ -593,6 +593,17 @@ class HomeViewModel @Inject constructor(
         }
         viewModelScope.launch { remote.restore() }
         viewModelScope.launch { spotifyMixes.restore() }
+        viewModelScope.launch(Dispatchers.IO) {
+            intelligence.feedback()
+                .map { rows -> rows.filter { it.kind == com.shiny.music.intelligence.FeedbackKind.SeedArtist.name }.map { it.targetId }.sorted() }
+                .distinctUntilChanged()
+                .collect { seeds ->
+                    if (seeds.isNotEmpty() && online.value && live.value.history.isEmpty()) {
+                        val starter = runCatching { sources.starter(seeds) }.getOrNull()
+                        if (!starter.isNullOrEmpty()) live.update { it.copy(starter = starter) }
+                    }
+                }
+        }
         // The screen subscribes to the feed only after the first frame, about a second after
         // this ViewModel exists, and the build (a ~50 ms Room read) used to wait for it. Built
         // now, Home's first composition already has the feed: no skeleton, no second pass.
