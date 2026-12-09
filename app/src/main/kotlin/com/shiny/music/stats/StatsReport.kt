@@ -79,6 +79,7 @@ object StatsReport {
         val ms = HashMap<StatsPeriod, Long>()
         val songs = HashMap<StatsPeriod, HashSet<String>>()
         val days = LinkedHashMap<LocalDate, MutableList<HistoryPlay>>()
+        val seenInDay = HashMap<LocalDate, HashSet<String>>()
         val dayMs = HashMap<LocalDate, Long>()
 
         events.sortedByDescending { it.event.timestamp }.forEach { e ->
@@ -90,7 +91,9 @@ object StatsReport {
                     songs.getOrPut(period) { HashSet() }.add(e.song.id)
                 }
             }
-            days.getOrPut(date) { ArrayList() }.add(HistoryPlay(e.event.id, e.song, e.event.timestamp))
+            if (seenInDay.getOrPut(date) { HashSet() }.add(e.song.id)) {
+                days.getOrPut(date) { ArrayList() }.add(HistoryPlay(e.event.id, e.song, e.event.timestamp))
+            }
             dayMs.merge(date, played, Long::plus)
         }
 

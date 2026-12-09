@@ -101,4 +101,24 @@ class ListeningStatsTest {
         assertEquals(7L, totals.getValue(StatsPeriod.All).minutes)
         assertEquals(3, totals.getValue(StatsPeriod.All).songs)
     }
+
+    @Test
+    fun repeatedSongOnSameDayShowsOnceInHistory() {
+        val today = LocalDate.of(2026, 11, 22)
+        fun playAt(id: Long, song: String, hour: Int, minute: Int, ms: Long) = EventWithSong(
+            Event(id, song, today.atTime(hour, minute), ms),
+            Song(SongEntity(id = song, title = song), artists = emptyList()),
+        )
+        val events = listOf(
+            playAt(1, "space_song", 2, 48, 120_000),
+            playAt(2, "space_song", 2, 49, 120_000),
+            playAt(3, "him_and_i", 2, 47, 60_000),
+        )
+        val summary = StatsReport.summarise(events, today)
+        assertEquals(1, summary.days.size)
+        val day = summary.days.first()
+        assertEquals(5L, day.minutes)
+        assertEquals(listOf("space_song", "him_and_i"), day.plays.map { it.song.id })
+        assertEquals(49, day.plays.first().at.minute)
+    }
 }
