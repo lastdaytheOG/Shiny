@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.customize
 
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.shiny.music.home.RecRowKind
 
@@ -27,7 +28,6 @@ enum class HomePart(
     Artists("Artist List"),
     Playlists("Your playlists"),
     DontForget("Don't forget these songs"),
-    MusicVideos("Music Videos for You"),
     YouTube("YouTube Music shelves"),
     Hits("All-time hits");
 
@@ -57,4 +57,81 @@ fun RecRowKind.homePart(): HomePart = when (this) {
 
 object HomeLayoutPrefs {
     fun changed(style: HomeStyle) = stringSetPreferencesKey("customizeHomeChanged_${style.name}")
+    fun order(style: HomeStyle) = stringPreferencesKey("customizeHomeOrder_${style.name}")
+
+    fun defaultOrder(style: HomeStyle): List<HomePart> {
+        val all = HomePart.entries
+        val seen = HashSet<HomePart>(all.size)
+        return buildList(all.size) {
+            all.filter { it.parentFor(style) == null }.forEach { parent ->
+                if (seen.add(parent)) add(parent)
+                all.filter { it.parentFor(style) == parent }.forEach { child ->
+                    if (seen.add(child)) add(child)
+                }
+            }
+        }
+    }
+
+    fun decodeOrder(raw: String?, style: HomeStyle): List<HomePart> {
+        val byName = HomePart.entries.associateBy { it.name }
+        val parsed = raw.orEmpty()
+            .split(',')
+            .mapNotNull { token -> byName[token.trim()] }
+            .distinct()
+        val combined = parsed + HomePart.entries.filterNot { it in parsed }
+        val topParts = combined.filter { it.parentFor(style) == null }
+        return buildList(HomePart.entries.size) {
+            topParts.forEach { parent ->
+                add(parent)
+                combined.filter { it.parentFor(style) == parent }.forEach(::add)
+            }
+        }
+    }
+
+    fun encodeOrder(parts: List<HomePart>): String = parts.joinToString(",") { it.name }
+
+    fun topOrder(parts: List<HomePart>, style: HomeStyle): List<HomePart> =
+        parts.filter { it.parentFor(style) == null }
+
+    fun childOrder(parts: List<HomePart>, parent: HomePart, style: HomeStyle): List<HomePart> =
+        parts.filter { it.parentFor(style) == parent }
+
+    /**
+     * Reorders [moving] onto [target]'s slot when both share the same parent level for [style].
+     * Moving a parent section carries its attached child rows with it.
+     */
+    fun movePart(parts: List<HomePart>, moving: HomePart, target: HomePart, style: HomeStyle): List<HomePart> {
+        if (moving == target) return parts
+        val parent = moving.parentFor(style)
+        if (parent != target.parentFor(style)) return parts
+        val normalized = decodeOrder(encodeOrder(parts), style)
+        if (parent != null) {
+            val siblings = normalized.filter { it.parentFor(style) == parent }.toMutableList()
+            val from = siblings.indexOf(moving)
+            val to = siblings.indexOf(target)
+            if (from < 0 || to < 0 || from == to) return normalized
+            siblings.add(to, siblings.removeAt(from))
+            val out = ArrayList<HomePart>(normalized.size)
+            var insertedChildren = false
+            normalized.forEach { item ->
+                if (item.parentFor(style) == parent) {
+                    if (!insertedChildren) {
+                        out.addAll(siblings)
+                        insertedChildren = true
+                    }
+                } else {
+                    out.add(item)
+                }
+            }
+            return out
+        }
+        val blocks = normalized.filter { it.parentFor(style) == null }.map { top ->
+            listOf(top) + normalized.filter { it.parentFor(style) == top }
+        }.toMutableList()
+        val from = blocks.indexOfFirst { it.first() == moving }
+        val to = blocks.indexOfFirst { it.first() == target }
+        if (from < 0 || to < 0 || from == to) return normalized
+        blocks.add(to, blocks.removeAt(from))
+        return blocks.flatten()
+    }
 }

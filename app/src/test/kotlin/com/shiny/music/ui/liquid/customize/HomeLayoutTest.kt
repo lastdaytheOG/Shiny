@@ -46,4 +46,32 @@ class HomeLayoutTest {
         assertEquals(HomePart.NewFromArtists, RecRowKind.NewReleases.homePart())
         assertEquals(HomePart.TrySomethingNew, RecRowKind.NewGenre.homePart())
     }
+
+    @Test
+    fun `reordering top-level part moves it cleanly and carries children with parent`() {
+        val initial = HomeLayoutPrefs.defaultOrder(HomeStyle.Hero)
+        val movedDownloads = HomeLayoutPrefs.movePart(initial, HomePart.Downloads, HomePart.Top, HomeStyle.Hero)
+        assertEquals(HomePart.Downloads, HomeLayoutPrefs.topOrder(movedDownloads, HomeStyle.Hero).first())
+
+        val movedPicks = HomeLayoutPrefs.movePart(movedDownloads, HomePart.Picks, HomePart.LikedSongs, HomeStyle.Hero)
+        val picksIdx = movedPicks.indexOf(HomePart.Picks)
+        assertTrue(picksIdx >= 0)
+        assertEquals(HomePart.BecauseYouLike, movedPicks[picksIdx + 1])
+
+        val decoded = HomeLayoutPrefs.decodeOrder(HomeLayoutPrefs.encodeOrder(movedPicks) + ",RemovedLegacyPart", HomeStyle.Hero)
+        assertEquals(movedPicks, decoded)
+    }
+
+    @Test
+    fun `reordering child parts stays scoped within parent group`() {
+        val initial = HomeLayoutPrefs.defaultOrder(HomeStyle.Hero)
+        val reordered = HomeLayoutPrefs.movePart(initial, HomePart.TrySomethingNew, HomePart.BecauseYouLike, HomeStyle.Hero)
+        val children = HomeLayoutPrefs.childOrder(reordered, HomePart.Picks, HomeStyle.Hero)
+        assertEquals(HomePart.TrySomethingNew, children.first())
+        assertEquals(HomePart.Picks, reordered[reordered.indexOf(HomePart.TrySomethingNew) - 1])
+
+        // Moving across different parents is ignored cleanly.
+        val crossParent = HomeLayoutPrefs.movePart(reordered, HomePart.TrySomethingNew, HomePart.Downloads, HomeStyle.Hero)
+        assertEquals(reordered, crossParent)
+    }
 }

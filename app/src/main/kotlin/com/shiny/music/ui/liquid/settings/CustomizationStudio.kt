@@ -29,7 +29,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -63,6 +65,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -71,8 +75,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -122,6 +128,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.navigation.NavController
 import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.R
@@ -229,7 +236,7 @@ private enum class CustomiseSection(val title: String, val words: String) {
     Rounding("Cover rounding", "cover rounding corner radius square rounded art"),
     Playlist("Playlist styles", "playlist styles flow classic minimal header"),
     Player("Player styles", "player styles shiny turntable poster timeline lyrics video bedside clock editor customize"),
-    Home("Home styles", "home styles poster hop in showcase quick play shortcuts custom home screen sections shelves show hide liked songs downloads on this device recently added recently played most played frequently listened recommendations because you like more like because you listen to new from your artists try something new community jump back in history listening history artists playlists forget music videos youtube hits"),
+    Home("Home styles", "home styles poster hop in showcase quick play shortcuts custom home screen sections shelves show hide liked songs downloads on this device recently added recently played most played frequently listened recommendations because you like more like because you listen to new from your artists try something new community jump back in history listening history artists playlists forget youtube hits"),
     SongList("Song lists", "song lists songs recently added liked history downloaded stack carousel posters cards records spiral ribbon pills 3d pinch fan list rows"),
     Blur("Blur", "blur glass frosted progressive flat quality low high strength px"),
     ElementBlur("Element blur", "element blur lyrics lines cover zoom titles menus page swipes"),
@@ -1258,17 +1265,95 @@ private fun MiniSegmented(options: List<String>, selectedIndex: Int, onSelect: (
 
 @Composable
 private fun HomeScreenSection(style: HomeStyle, inUse: Boolean) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val key = HomeLayoutPrefs.changed(style)
-    val changed by rememberPreference(key, emptySet())
-    fun write(change: (Set<String>) -> Set<String>) {
-        scope.launch { context.dataStore.edit { it[key] = change(it[key].orEmpty()) } }
+    val changedKey = HomeLayoutPrefs.changed(style)
+    val orderKey = HomeLayoutPrefs.order(style)
+    val changed by rememberPreference(changedKey, emptySet())
+    val rawOrder by rememberPreference(orderKey, "")
+    val savedOrder = remember(rawOrder, style) { HomeLayoutPrefs.decodeOrder(rawOrder, style) }
+
+    fun writeChanged(change: (Set<String>) -> Set<String>) {
+        scope.launch { context.dataStore.edit { it[changedKey] = change(it[changedKey].orEmpty()) } }
     }
+    fun writeOrder(parts: List<HomePart>) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                val encoded = HomeLayoutPrefs.encodeOrder(parts)
+                if (parts == HomeLayoutPrefs.defaultOrder(style)) {
+                    prefs.remove(orderKey)
+                } else {
+                    prefs[orderKey] = encoded
+                }
+            }
+        }
+    }
+
+    var draggingPart by remember(style) { mutableStateOf<HomePart?>(null) }
+    var dragOffsetY by remember(style) { mutableFloatStateOf(0f) }
+    var liveOrder by remember(style, savedOrder) { mutableStateOf(savedOrder) }
+    val blockHeights = remember(style) { mutableStateMapOf<HomePart, Float>() }
+    val rowHeights = remember(style) { mutableStateMapOf<HomePart, Float>() }
+
+    fun beginDrag(part: HomePart) {
+        draggingPart = part
+        dragOffsetY = 0f
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
+    fun stepDrag(part: HomePart, dy: Float) {
+        if (draggingPart != part) return
+        dragOffsetY += dy
+        val parent = part.parentFor(style)
+        val siblings = if (parent == null) {
+            HomeLayoutPrefs.topOrder(liveOrder, style)
+        } else {
+            HomeLayoutPrefs.childOrder(liveOrder, parent, style)
+        }
+        val heights = if (parent == null) blockHeights else rowHeights
+        var index = siblings.indexOf(part)
+        while (index > 0 && dragOffsetY < 0f) {
+            val prev = siblings[index - 1]
+            val prevH = heights[prev]?.coerceAtLeast(1f) ?: break
+            if (-dragOffsetY < prevH * 0.52f) break
+            liveOrder = HomeLayoutPrefs.movePart(liveOrder, part, prev, style)
+            dragOffsetY += prevH
+            index--
+            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        }
+        val currentSiblings = if (parent == null) {
+            HomeLayoutPrefs.topOrder(liveOrder, style)
+        } else {
+            HomeLayoutPrefs.childOrder(liveOrder, parent, style)
+        }
+        index = currentSiblings.indexOf(part)
+        while (index >= 0 && index < currentSiblings.lastIndex && dragOffsetY > 0f) {
+            val next = currentSiblings[index + 1]
+            val nextH = heights[next]?.coerceAtLeast(1f) ?: break
+            if (dragOffsetY < nextH * 0.52f) break
+            liveOrder = HomeLayoutPrefs.movePart(liveOrder, part, next, style)
+            dragOffsetY -= nextH
+            index++
+            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        }
+    }
+
+    fun finishDrag() {
+        val dropped = draggingPart ?: return
+        draggingPart = null
+        dragOffsetY = 0f
+        val committed = liveOrder
+        if (dropped in committed) {
+            writeOrder(committed)
+        }
+    }
+
+    val hasEdits = changed.isNotEmpty() || rawOrder.isNotBlank()
     Column {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(34.dp)) {
             Text(text = "Home screen", style = SectionTitleStyle, color = Color.White, modifier = Modifier.weight(1f))
-            AnimatedVisibility(visible = changed.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(visible = hasEdits, enter = fadeIn(), exit = fadeOut()) {
                 Text(
                     text = "Reset",
                     style = PillTextStyle.copy(fontSize = 13.sp),
@@ -1276,7 +1361,17 @@ private fun HomeScreenSection(style: HomeStyle, inUse: Boolean) {
                     modifier = Modifier
                         .clip(PillShape)
                         .background(Color.White)
-                        .clickable { write { emptySet() } }
+                        .clickable {
+                            draggingPart = null
+                            dragOffsetY = 0f
+                            liveOrder = HomeLayoutPrefs.defaultOrder(style)
+                            scope.launch {
+                                context.dataStore.edit {
+                                    it.remove(changedKey)
+                                    it.remove(orderKey)
+                                }
+                            }
+                        }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 )
             }
@@ -1287,22 +1382,76 @@ private fun HomeScreenSection(style: HomeStyle, inUse: Boolean) {
             label = "homeScreenStyle",
         ) { (shownStyle, used) ->
             Text(
-                text = if (used) "For ${shownStyle.title} · in use" else "For ${shownStyle.title}",
+                text = if (used) "For ${shownStyle.title} · in use · Hold or drag handle to reorder" else "For ${shownStyle.title} · Hold or drag handle to reorder",
                 style = SwipeSubtitleStyle,
                 color = Color.White.copy(alpha = 0.5f),
                 modifier = Modifier.padding(top = 2.dp, bottom = 14.dp),
             )
         }
         LabCard {
-            HomePart.entries.forEach { part ->
-                val enabled = part.parentFor(style)?.shownWith(changed, style) ?: true
-                HomePartRow(
-                    title = part.label(style),
-                    shown = part.shownWith(changed, style),
-                    enabled = enabled,
-                    indented = part.parent != null,
-                    onShownChange = { _ -> write { if (part.name in it) it - part.name else it + part.name } },
-                )
+            val topParts = HomeLayoutPrefs.topOrder(liveOrder, style)
+            topParts.forEach { topPart ->
+                val isGroupDragged = draggingPart == topPart
+                val childParts = HomeLayoutPrefs.childOrder(liveOrder, topPart, style)
+                key(topPart) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zIndex(if (isGroupDragged) 2f else 0f)
+                            .onSizeChanged { blockHeights[topPart] = it.height.toFloat() }
+                            .graphicsLayer {
+                                if (isGroupDragged) {
+                                    translationY = dragOffsetY
+                                    scaleX = 1.02f
+                                    scaleY = 1.02f
+                                }
+                            }
+                            .then(
+                                if (isGroupDragged) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                    ) {
+                        val topEnabled = topPart.parentFor(style)?.shownWith(changed, style) ?: true
+                        HomePartRow(
+                            part = topPart,
+                            title = topPart.label(style),
+                            shown = topPart.shownWith(changed, style),
+                            enabled = topEnabled,
+                            indented = false,
+                            dragging = isGroupDragged,
+                            dragOffsetY = 0f,
+                            onGrabStart = { beginDrag(topPart) },
+                            onGrabDelta = { dy -> stepDrag(topPart, dy) },
+                            onGrabEnd = { finishDrag() },
+                            onShownChange = { _ -> writeChanged { if (topPart.name in it) it - topPart.name else it + topPart.name } },
+                        )
+                        childParts.forEach { childPart ->
+                            val isChildDragged = draggingPart == childPart
+                            key(childPart) {
+                                val childEnabled = childPart.parentFor(style)?.shownWith(changed, style) ?: true
+                                HomePartRow(
+                                    part = childPart,
+                                    title = childPart.label(style),
+                                    shown = childPart.shownWith(changed, style),
+                                    enabled = childEnabled,
+                                    indented = true,
+                                    dragging = isChildDragged,
+                                    dragOffsetY = if (isChildDragged) dragOffsetY else 0f,
+                                    onMeasuredHeight = { h -> rowHeights[childPart] = h },
+                                    onGrabStart = { beginDrag(childPart) },
+                                    onGrabDelta = { dy -> stepDrag(childPart, dy) },
+                                    onGrabEnd = { finishDrag() },
+                                    onShownChange = { _ -> writeChanged { if (childPart.name in it) it - childPart.name else it + childPart.name } },
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1310,10 +1459,17 @@ private fun HomeScreenSection(style: HomeStyle, inUse: Boolean) {
 
 @Composable
 private fun HomePartRow(
+    part: HomePart,
     title: String,
     shown: Boolean,
     enabled: Boolean = true,
     indented: Boolean = false,
+    dragging: Boolean = false,
+    dragOffsetY: Float = 0f,
+    onMeasuredHeight: ((Float) -> Unit)? = null,
+    onGrabStart: () -> Unit,
+    onGrabDelta: (Float) -> Unit,
+    onGrabEnd: () -> Unit,
     onShownChange: (Boolean) -> Unit,
 ) {
     val fade by animateFloatAsState(
@@ -1325,14 +1481,75 @@ private fun HomePartRow(
         tween(220),
         label = "homePart",
     )
+    val latestStart by rememberUpdatedState(onGrabStart)
+    val latestDelta by rememberUpdatedState(onGrabDelta)
+    val latestEnd by rememberUpdatedState(onGrabEnd)
     val interaction = remember { MutableInteractionSource() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .zIndex(if (dragging) 2f else 0f)
+            .then(
+                if (onMeasuredHeight != null) {
+                    Modifier.onSizeChanged { onMeasuredHeight(it.height.toFloat()) }
+                } else {
+                    Modifier
+                }
+            )
+            .graphicsLayer {
+                if (dragOffsetY != 0f) {
+                    translationY = dragOffsetY
+                    scaleX = 1.02f
+                    scaleY = 1.02f
+                }
+            }
+            .then(
+                if (dragging && indented) {
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                } else {
+                    Modifier
+                }
+            )
+            .pointerInput(part) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { latestStart() },
+                    onDragEnd = { latestEnd() },
+                    onDragCancel = { latestEnd() },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        latestDelta(dragAmount.y)
+                    },
+                )
+            }
             .clickable(interaction, indication = null, enabled = enabled) { onShownChange(!shown) }
-            .padding(start = if (indented) 16.dp else 0.dp, top = 9.dp, bottom = 9.dp),
+            .padding(start = if (indented) 16.dp else 0.dp, top = 7.dp, bottom = 7.dp),
     ) {
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier
+                .size(width = 28.dp, height = 32.dp)
+                .pointerInput(part) {
+                    detectVerticalDragGestures(
+                        onDragStart = { latestStart() },
+                        onDragEnd = { latestEnd() },
+                        onDragCancel = { latestEnd() },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            latestDelta(dragAmount)
+                        },
+                    )
+                },
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DragHandle,
+                contentDescription = "Reorder $title",
+                tint = Color.White.copy(alpha = if (dragging) 0.92f else 0.36f * fade),
+                modifier = Modifier.size(18.dp),
+            )
+        }
         Text(
             text = title,
             style = SwipeSubtitleStyle.copy(
