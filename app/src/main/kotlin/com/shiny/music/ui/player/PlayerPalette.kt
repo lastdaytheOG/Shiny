@@ -82,6 +82,9 @@ data class PlayerBackdrop(
      * nothing to use, in which case no glow is drawn at all.
      */
     val halo: Color? = null,
+    /** Four jewel-toned colours for the multi-orb stage: [deepBase, primaryOrb, secondaryOrb, accentOrb]. */
+    val stageColors: List<Color> = emptyList(),
+    val isMonochrome: Boolean = false,
 ) {
     companion object {
         val Empty = PlayerBackdrop(
@@ -148,20 +151,26 @@ fun rememberPlayerBackdrop(
             val source = cachedSource(thumbnailUrl) ?: withContext(Dispatchers.Default) {
                 ArtworkSource(
                     palette = Palette.from(bitmap)
-                        .maximumColorCount(8)
+                        .maximumColorCount(12)
                         .resizeBitmapArea(100 * 100)
                         .generate(),
                     field = runCatching { blurField(bitmap) }.getOrNull(),
                 ).also { putSource(thumbnailUrl, it) }
             }
 
+            val swatches = source.palette.swatches.map { it.rgb to it.population }
+            val tones = AppearanceColor.stageTonesOf(swatches, fallbackColor)
+            val stageColors = listOf(
+                Color(tones.deepBase),
+                Color(tones.primaryOrb),
+                Color(tones.secondaryOrb),
+                Color(tones.accentOrb),
+            )
+
             PlayerBackdrop(
                 key = thumbnailUrl,
                 field = source.field,
-                gradient = PlayerColorExtractor.extractGradientColors(
-                    palette = source.palette,
-                    fallbackColor = fallbackColor,
-                ),
+                gradient = listOf(stageColors[1], stageColors[2], stageColors[0]),
                 glow = listOfNotNull(
                     Color(source.palette.getVibrantColor(fallbackColor)),
                     Color(source.palette.getLightVibrantColor(fallbackColor)),
@@ -171,9 +180,13 @@ fun rememberPlayerBackdrop(
                     Color(source.palette.getDarkMutedColor(fallbackColor)),
                 ).distinct(),
                 phase = phaseOf(thumbnailUrl),
-                halo = (source.palette.vibrantSwatch ?: source.palette.lightVibrantSwatch ?: source.palette.dominantSwatch)
-                    ?.rgb
-                    ?.let { Color(AppearanceColor.glowTone(it)) },
+                halo = if (tones.monochrome) {
+                    (source.palette.dominantSwatch)?.rgb?.let { Color(AppearanceColor.glowTone(it)) }
+                } else {
+                    Color(AppearanceColor.glowTone(tones.accentOrb))
+                },
+                stageColors = stageColors,
+                isMonochrome = tones.monochrome,
             ).also { put(key, it) }
         } ?: return@LaunchedEffect
 
@@ -223,8 +236,8 @@ private const val FieldSize = 64
  * so r = 10 gives sigma ~= 10.4 on a 64px field: about a sixth of the image, or roughly
  * 175px once magnified to a phone screen.
  */
-private const val FieldBlurRadius = 10
-private const val FieldBlurPasses = 3
+private const val FieldBlurRadius = 7
+private const val FieldBlurPasses = 2
 
 private val sourceCache = LruMap<String, ArtworkSource>(maxSize = 8)
 private val backdropCache = LruMap<BackdropKey, PlayerBackdrop>(maxSize = 16)
@@ -282,6 +295,10 @@ private fun blurField(source: Bitmap): ImageBitmap {
     val pixels = IntArray(FieldSize * FieldSize)
     scaled.getPixels(pixels, 0, FieldSize, 0, 0, FieldSize, FieldSize)
     if (scaled !== source) scaled.recycle()
+
+    for (i in pixels.indices) {
+        pixels[i] = AppearanceColor.enrichFieldPixel(pixels[i])
+    }
 
     val scratch = IntArray(pixels.size)
     repeat(FieldBlurPasses) {
