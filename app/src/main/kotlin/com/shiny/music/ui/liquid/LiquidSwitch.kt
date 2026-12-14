@@ -2,7 +2,8 @@ package com.shiny.music.ui.liquid
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -20,12 +21,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
+import com.shiny.music.ui.theme.AppMotion
 
 /**
- * The iOS switch: a 51x31 capsule that turns green, a white knob that springs across and
- * stretches while it is held. Signature-compatible with Material's `Switch`, so screens
- * switch over with an import alias; `thumbContent` and `colors` are accepted and ignored
- * because the iOS control carries neither.
+ * The iOS switch: a 51x31 capsule that turns accent, a white knob that glides across and
+ * stretches gently while held. Signature-compatible with Material's `Switch`.
  */
 @Composable
 fun LiquidSwitch(
@@ -39,21 +40,21 @@ fun LiquidSwitch(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    val reduceMotion = rememberReducedMotion()
     val c = Liquid.colors
     val position by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+        animationSpec = if (reduceMotion) snap() else AppMotion.Control,
         label = "switchPosition",
     )
     val stretch by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 900f),
+        targetValue = if (!reduceMotion && pressed) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else AppMotion.Snappy,
         label = "switchStretch",
     )
     val track by animateColorAsState(
-        // Shiny's accent, not the platform green: a switch that is on should say Shiny.
         targetValue = if (checked) c.accent else c.fill,
-        animationSpec = spring(stiffness = 500f),
+        animationSpec = if (reduceMotion) snap() else tween(160),
         label = "switchTrack",
     )
     Canvas(
