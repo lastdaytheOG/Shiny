@@ -84,6 +84,7 @@ fun BehaviourSettingsScreen(navController: NavController) {
                     subtitle = "Clearing it from recents stops the music",
                     checked = stopOnTaskClear,
                     onCheckedChange = { stopOnTaskClear = it },
+                    divider = false,
                 )
             }
         }
@@ -100,6 +101,7 @@ fun BehaviourSettingsScreen(navController: NavController) {
                     subtitle = "The screen stays awake with the player open",
                     checked = keepScreenOn,
                     onCheckedChange = { keepScreenOn = it },
+                    divider = false,
                 )
             }
         }
@@ -121,6 +123,7 @@ fun BehaviourSettingsScreen(navController: NavController) {
                         onClick = {
                             context.startActivity(Intent(Settings.ACTION_APP_LOCALE_SETTINGS, "package:${context.packageName}".toUri()))
                         },
+                        divider = false,
                     )
                 } else {
                     SettingsChoiceRow(
@@ -129,6 +132,7 @@ fun BehaviourSettingsScreen(navController: NavController) {
                         selected = if (appLanguage in LanguageCodeToName) appLanguage else SYSTEM_DEFAULT,
                         label = { LanguageCodeToName[it] ?: systemDefault },
                         onSelect = { appLanguage = it },
+                        divider = false,
                     )
                 }
             }
