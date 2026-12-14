@@ -43,6 +43,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -87,9 +88,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -1250,19 +1254,50 @@ private fun MoodCard(
 ) {
     val colors = Liquid.colors
     val interaction = remember { MutableInteractionSource() }
-    val top = lerp(colors.secondaryBackground, color, if (colors.isDark) 0.52f else 0.26f)
-    val bottom = lerp(colors.secondaryBackground, color, if (colors.isDark) 0.22f else 0.12f)
+    val cardShape = RoundedCornerShape(18.dp)
+    val base = if (colors.isDark) Color(0xFF0E0E11) else colors.secondaryBackground
+    val top = lerp(base, color, if (colors.isDark) 0.78f else 0.34f)
+    val bottom = lerp(base, color, if (colors.isDark) 0.46f else 0.16f)
+    val rim = remember(colors.isDark) {
+        Brush.verticalGradient(
+            0f to (if (colors.isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.06f)),
+            0.6f to Color.Transparent,
+        )
+    }
     Box(
         modifier = modifier
             .height(86.dp)
             .pressScale(interaction, 0.96f)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Brush.linearGradient(listOf(top, bottom)))
+            .clip(cardShape)
+            .drawBehind {
+                drawRect(Brush.linearGradient(listOf(top, bottom)))
+                val sheenCenter = Offset(size.width * 0.15f, 0f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0f to color.copy(alpha = if (colors.isDark) 0.34f else 0.18f),
+                        1f to Color.Transparent,
+                        center = sheenCenter,
+                        radius = size.width * 0.72f,
+                    ),
+                    radius = size.width * 0.72f,
+                    center = sheenCenter,
+                )
+                if (colors.isDark && color.luminance() > 0.42f) {
+                    drawRect(
+                        Brush.horizontalGradient(
+                            0f to Color.Black.copy(alpha = 0.34f),
+                            0.72f to Color.Black.copy(alpha = 0.12f),
+                            1f to Color.Transparent,
+                        )
+                    )
+                }
+            }
+            .border(0.5.dp, rim, cardShape)
             .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         Text(
             text = title,
-            color = colors.label,
+            color = if (colors.isDark) Color.White else colors.label,
             fontSize = 19.sp,
             lineHeight = 22.sp,
             fontWeight = FontWeight.Bold,
