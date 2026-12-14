@@ -40,6 +40,8 @@ import com.shiny.music.ui.component.backdrop.highlight.HighlightStyle
 import com.shiny.music.ui.component.backdrop.shadow.Shadow
 import com.shiny.music.ui.liquid.appearance.GlassFinish
 import com.shiny.music.ui.liquid.appearance.LocalShinyAppearance
+import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
+import com.shiny.music.ui.theme.AppMotion
 import kotlinx.coroutines.launch
 
 /**
@@ -249,21 +251,29 @@ class GlassPress internal constructor(internal val animatable: Animatable<Float,
 
 @Composable
 fun rememberGlassPress(interactionSource: InteractionSource): GlassPress {
+    val reduceMotion = rememberReducedMotion()
     val animatable = remember { Animatable(0f) }
-    LaunchedEffect(interactionSource) {
+    LaunchedEffect(interactionSource, reduceMotion) {
         var held = 0
         interactionSource.interactions.collect { interaction ->
             when (interaction) {
                 is PressInteraction.Press -> {
                     held++
-                    launch { animatable.animateTo(1f, spring(dampingRatio = 1f, stiffness = 1500f)) }
+                    launch {
+                        if (reduceMotion) animatable.snapTo(1f)
+                        else animatable.animateTo(1f, AppMotion.PressIn)
+                    }
                 }
                 is PressInteraction.Release, is PressInteraction.Cancel -> {
                     held = (held - 1).coerceAtLeast(0)
                     if (held == 0) {
                         launch {
-                            if (animatable.value < 0.65f) animatable.animateTo(1f, tween(70))
-                            animatable.animateTo(0f, spring(dampingRatio = 0.42f, stiffness = 480f))
+                            if (reduceMotion) {
+                                animatable.snapTo(0f)
+                            } else {
+                                if (animatable.value < 0.65f) animatable.animateTo(1f, tween(60))
+                                animatable.animateTo(0f, AppMotion.PressOut)
+                            }
                         }
                     }
                 }
@@ -273,11 +283,11 @@ fun rememberGlassPress(interactionSource: InteractionSource): GlassPress {
     return remember(animatable) { GlassPress(animatable) }
 }
 
-/** Scales a glass element up slightly while pressed, like iOS 26 controls. */
-// every glass control squishes in under the finger and springs back past its size a little
-fun Modifier.glassPressScale(press: GlassPress, amount: Float = 0.08f): Modifier =
+/** Scales a glass element gently while pressed, aligned with [AppMotion]. */
+fun Modifier.glassPressScale(press: GlassPress, amount: Float = 0.045f): Modifier =
     graphicsLayer {
-        val s = 1f - kotlin.math.abs(amount) * 1.5f * press.raw
+        val shrink = kotlin.math.abs(amount).coerceAtMost(0.055f)
+        val s = 1f - shrink * press.value
         scaleX = s
         scaleY = s
     }
