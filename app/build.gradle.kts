@@ -347,6 +347,7 @@ dependencies {
 
     implementation(libs.activity)
     implementation(libs.hilt.navigation)
+    implementation(libs.navigation.compose)
     implementation(libs.datastore)
 
     implementation(libs.compose.runtime)

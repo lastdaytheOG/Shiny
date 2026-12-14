@@ -1,8 +1,10 @@
 package com.shiny.music.ui.liquid.settings
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
@@ -81,6 +83,15 @@ fun MusicSourcesSettingsScreen(
         }
     }
 
+    fun chooseFolder(forIncluded: Boolean) {
+        pickingForIncluded = forIncluded
+        try {
+            folderPicker.launch(null)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, "No folder picker on this device.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     fun setSkipped(source: SkippedSource, skip: Boolean) {
         skippedKeys = if (skip) skippedKeys + source.key else skippedKeys - source.key
     }
@@ -121,10 +132,7 @@ fun MusicSourcesSettingsScreen(
                 FolderRows(folders = included, onRemove = { included = included - it })
                 SettingsActionRow(
                     title = stringResource(R.string.local_sources_add_folder),
-                    onClick = {
-                        pickingForIncluded = true
-                        folderPicker.launch(null)
-                    },
+                    onClick = { chooseFolder(forIncluded = true) },
                     divider = false,
                 )
             }
@@ -138,10 +146,7 @@ fun MusicSourcesSettingsScreen(
                 FolderRows(folders = excluded, onRemove = { excluded = excluded - it })
                 SettingsActionRow(
                     title = stringResource(R.string.local_sources_add_folder),
-                    onClick = {
-                        pickingForIncluded = false
-                        folderPicker.launch(null)
-                    },
+                    onClick = { chooseFolder(forIncluded = false) },
                     divider = false,
                 )
             }

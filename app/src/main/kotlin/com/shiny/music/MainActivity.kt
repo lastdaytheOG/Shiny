@@ -258,7 +258,7 @@ import com.shiny.music.utils.getOrNull
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     companion object {
-        /** Once per process: the library check is not worth repeating on recreation. */
+
         @Volatile
         private var localLibraryChecked = false
         private const val LOCAL_LIBRARY_CHECK_DELAY_MS = 10_000L
@@ -269,35 +269,16 @@ class MainActivity : ComponentActivity() {
         const val ACTION_OPEN_UPDATE = "com.shiny.music.action.OPEN_UPDATE"
         const val EXTRA_AUTO_START_RECOGNITION = "auto_start_recognition"
 
-        /** What a YouTube Music id in a link can be made of: video, playlist, album and channel ids alike. */
         private val LinkIdPattern = Regex("[A-Za-z0-9_.-]+")
 
-        /**
-         * Upper bound on how long the launch waits for the preference snapshot before
-         * giving up and composing against defaults. A DataStore that never emits should
-         * cost the user a slower launch, not a permanently blank screen.
-         */
         private const val SPLASH_MAX_HOLD_MS = 1000L
 
-        /**
-         * Splash cross-fade. Long enough to blend the hand-over, short enough that it
-         * reads as the app appearing rather than as a transition being performed.
-         */
         private const val SPLASH_EXIT_FADE_MS = 180L
 
-        /** The splash's fade when the launch artwork is underneath it. */
         private const val SPLASH_TO_ARTWORK_FADE_MS = 280L
 
-        /**
-         * Longest the splash waits, once the app is ready, for the artwork's decode (tens of
-         * milliseconds on a phone). A slower one skips the artwork rather than hold the app.
-         */
         private const val ARTWORK_DECODE_MAX_WAIT_MS = 250L
 
-        /**
-         * Latest the first service bind waits for an idle main thread. Short, because a tap
-         * on a song before the service is connected has no player to go to.
-         */
         private const val FIRST_BIND_MAX_DELAY_MS = 500L
     }
 
@@ -307,11 +288,6 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var intelligence: com.shiny.music.intelligence.IntelligenceRepository
 
-    /**
-     * Lazy, and started on a background thread from [onCreate]. Its constructor opens both
-     * media caches, builds the DownloadManager and reads the whole download index from SQLite;
-     * as a plain injected field all of that ran on the main thread ahead of the first frame.
-     */
     @Inject
     lateinit var downloadUtil: dagger.Lazy<DownloadUtil>
 
@@ -321,47 +297,26 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var together: com.shiny.music.together.TogetherSession
 
-    /** Lazy: only the delayed library check below uses it. */
     @Inject
     lateinit var localSongScanner: dagger.Lazy<com.shiny.music.localmedia.LocalSongScanner>
     private var pendingIntent: Intent? = null
 
-    /**
-     * Whether a composed handler is currently attached via [addOnNewIntentListener]. While
-     * one is, [onNewIntent] has nothing to do beyond `super`, which dispatches to it.
-     */
     private var newIntentListenerRegistered = false
 
-    /** When the launch began, for the deadline that bounds the splash hold. */
     private var launchStartedAt = 0L
 
-    /**
-     * Set from a [SideEffect] once a composition carrying the resolved preferences has
-     * been applied, which happens before that frame is drawn. Main thread only, so a
-     * plain field is enough — the pre-draw listener that reads it runs there too.
-     */
     private var contentReadyForDisplay = false
 
-    /** When [contentReadyForDisplay] became true, for the bound on the artwork's decode. */
     private var contentReadyAt = 0L
 
-    /** Guards the splash hand-over, which is armed from two places. Main thread only. */
     private var splashHandedOver = false
 
-    /** The launch artwork is up: a cold launch from the launcher, with animations on. */
     private var launchArtVisible by mutableStateOf(false)
 
-    /** The system splash has begun to leave, which is when the launch artwork is composed. */
     private var splashLeaving by mutableStateOf(false)
 
-    /**
-     * The artwork hides the app completely (it is opaque and not yet fading), so the app is
-     * not drawn beneath it: every frame would otherwise paint both. It still composes and
-     * loads as usual, and is drawn again the moment the artwork starts to fade.
-     */
     private var launchArtCoversApp by mutableStateOf(false)
 
-    /** The bar appearance the app last asked for, held back while the artwork owns the bars. */
     private var requestedDarkBars: Boolean? = null
 
     private var playerConnection by mutableStateOf<PlayerConnection?>(null)
@@ -369,7 +324,7 @@ class MainActivity : ComponentActivity() {
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             if (service is MusicBinder) {
-                // The window is back: a service left running without one is the app's again.
+
                 service.service.onUiAttached()
                 try {
                     playerConnection = PlayerConnection(this@MainActivity, service, database, lifecycleScope)
@@ -377,7 +332,7 @@ class MainActivity : ComponentActivity() {
                     together.attach(playerConnection)
                 } catch (e: Exception) {
                     Timber.tag("MainActivity").e(e, "Failed to create PlayerConnection")
-                    
+
                     lifecycleScope.launch {
                         delay(500)
                         try {
@@ -400,25 +355,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Back after a while with nothing playing: the Equaliser goes back to off.
+
         if (!isChangingConfigurations) com.shiny.music.eq.fx.SoundFxEngine.onAppOpened(quietMs = 120_000L)
-        
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1000)
             }
         }
 
-        
-        
-        
         if (hasStartedBefore) {
             bindPlaybackService(requireStarted = false)
         } else {
-            // First start only. Binding creates the service on this thread, and its onCreate —
-            // ExoPlayer, the media session — used to run inside the launch's first frame.
-            // It now waits for the first idle moment after that frame, with a short timer as a
-            // backstop in case the queue stays busy.
+
             android.os.Looper.myQueue().addIdleHandler {
                 bindPlaybackService(requireStarted = true)
                 false
@@ -428,15 +377,13 @@ class MainActivity : ComponentActivity() {
         hasStartedBefore = true
     }
 
-    /** Whether [serviceConnection] is bound. Main thread only. */
     private var serviceBound = false
 
-    /** Whether this activity has been started before; every start after the first binds at once. */
     private var hasStartedBefore = false
 
     private fun bindPlaybackService(requireStarted: Boolean) {
         if (serviceBound) return
-        // A deferred bind can land after the activity has already been stopped again.
+
         if (requireStarted && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
         bindService(
             Intent(this, MusicService::class.java),
@@ -456,27 +403,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        // Recreated (rotation, theme) while the artwork was up: the new instance never shows it.
+
         if (launchArtVisible) {
             launchArtVisible = false
             com.shiny.music.ui.liquid.launch.LaunchArt.release()
         }
-        // "Stop when Shiny is swiped away" is the service's to act on (MusicService.onTaskRemoved):
-        // stopService() from here never ended a service that also holds a binding to itself.
+
     }
 
     override fun onNewIntent(intent: Intent) {
-        // Dispatches to the listener the composition registers below, which is where the
-        // live handlers are. This used to branch on a `lateinit navController` field that
-        // nothing ever assigned — the composable declares a local of the same name that
-        // shadows it — so the branch was always false and every warm-launch intent was
-        // filed as pending instead, to be replayed at some arbitrary later composition.
+
         super.onNewIntent(intent)
-        // Without this, getIntent() keeps returning the intent the Activity was launched
-        // with, and the launch handler below reads getIntent().
+
         setIntent(intent)
-        // Only for the window between this Activity being created and its first
-        // composition, where there is nothing composed to receive the intent yet.
+
         if (!newIntentListenerRegistered) {
             pendingIntent = intent
         }
@@ -500,38 +440,23 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Before super.onCreate, because the post-splash theme has to be applied before
-        // the window is created.
+
         val splashScreen = installSplashScreen()
-        // Opened afresh (not a rotation or theme change): an Equaliser left on last time goes
-        // back to off, unless a song is playing through it right now.
+
         if (savedInstanceState == null) com.shiny.music.eq.fx.SoundFxEngine.onAppOpened()
 
-        // Idempotent, and normally already running from App.onCreate; repeated here so
-        // the gate below can never wait on a collector that was never started. No scope
-        // is passed on purpose — the snapshot must outlive this Activity.
         PreferencesSnapshot.start(this)
-        // The first screen's covers, decoded while the activity starts (once per process).
+
         com.shiny.music.ui.liquid.CoverWarmup.start(this, (application as App).applicationScope)
 
         launchStartedAt = SystemClock.uptimeMillis()
-        // Only a fresh launch from the launcher shows the first-screen artwork: a shared link, a
-        // shortcut or a notification goes straight to what it opens, and "Remove animations"
-        // is honoured. Nothing of it runs here — see the keep-on-screen condition below.
+
         launchArtVisible = savedInstanceState == null &&
             intent?.action == Intent.ACTION_MAIN &&
             intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
             ValueAnimator.areAnimatorsEnabled()
-        // The splash is held until a composed frame carrying the real preferences has
-        // been applied — not merely until the preferences arrived. Those are different
-        // moments: the snapshot lands on the main thread, but the composition that reads
-        // it runs on the next frame, so releasing on the snapshot alone can reveal one
-        // frame of default-themed content before the corrected one draws.
-        //
-        // The first-screen artwork costs the start-up nothing: it is decoded only once that
-        // frame is ready, so it never competes with the app's own work, and the splash covers
-        // the few milliseconds the decode takes. That time comes out of nothing the app does:
-        // the app is ready underneath, and the artwork's time on screen starts after it.
+
         splashScreen.setKeepOnScreenCondition {
             val now = SystemClock.uptimeMillis()
             if (!contentReadyForDisplay) {
@@ -542,61 +467,43 @@ class MainActivity : ComponentActivity() {
                     now - contentReadyAt < ARTWORK_DECODE_MAX_WAIT_MS
             }
         }
-        // A plain cross-fade, and deliberately nothing else. The window underneath is
-        // already painted the colour the content draws, so in the ordinary case there is
-        // nothing to see; the fade exists to soften the hand-over in the cases where the
-        // two cannot match exactly — an appearance preference that overrides the system
-        // configuration the launch theme was chosen from, or pure black.
-        splashScreen.setOnExitAnimationListener { splashProvider ->
-            if (launchArtVisible && com.shiny.music.ui.liquid.launch.LaunchArt.image.value == null) {
-                finishLaunchArt()
-            }
-            splashLeaving = true
-            // Into the artwork, a slightly longer blend: the empty splash is the artwork's sky
-            // colour, so the artwork seems to appear out of it rather than replace it.
-            val fadeMs = if (launchArtVisible) SPLASH_TO_ARTWORK_FADE_MS else SPLASH_EXIT_FADE_MS
-            // `remove()` is what actually hands the window over, and ViewPropertyAnimator
-            // skips `withEndAction` when an animation is cancelled rather than finished.
-            // A fade cancelled by the view being detached mid-launch would therefore
-            // leave the splash sitting on top of a live, interactive app. The hand-over
-            // is made idempotent and also armed on a timer, so it happens whether or not
-            // the animation reaches its end.
-            val handOver = Runnable {
-                if (!splashHandedOver) {
-                    splashHandedOver = true
-                    splashProvider.remove()
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+
+            splashScreen.setOnExitAnimationListener { splashProvider ->
+                if (launchArtVisible && com.shiny.music.ui.liquid.launch.LaunchArt.image.value == null) {
+                    finishLaunchArt()
                 }
+                splashLeaving = true
+
+                val fadeMs = if (launchArtVisible) SPLASH_TO_ARTWORK_FADE_MS else SPLASH_EXIT_FADE_MS
+
+                val handOver = Runnable {
+                    if (!splashHandedOver) {
+                        splashHandedOver = true
+                        splashProvider.remove()
+                    }
+                }
+                splashProvider.view
+                    .animate()
+                    .alpha(0f)
+                    .setDuration(fadeMs)
+                    .setInterpolator(LinearInterpolator())
+                    .withEndAction(handOver)
+                    .start()
+                splashProvider.view.postDelayed(handOver, fadeMs * 2)
             }
-            splashProvider.view
-                .animate()
-                .alpha(0f)
-                .setDuration(fadeMs)
-                .setInterpolator(LinearInterpolator())
-                .withEndAction(handOver)
-                .start()
-            splashProvider.view.postDelayed(handOver, fadeMs * 2)
         }
 
         super.onCreate(savedInstanceState)
-        // Builds DownloadUtil (see the field) while the rest of the launch proceeds; the first
-        // composition's get() then waits only for whatever is left of it, if anything.
+
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { downloadUtil.get() }
         scheduleLocalLibraryCheck()
         window.decorView.layoutDirection = View.LAYOUT_DIRECTION_LTR
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
-
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            // Below Tiramisu there is no per-app locale, so the configuration has to be
-            // updated by hand — and it has to happen before anything resolves a string,
-            // which rules out waiting for the snapshot asynchronously: there is no later
-            // moment to correct it that does not show the wrong language first.
-            //
-            // The snapshot is the normal source. App.onCreate starts the collector well
-            // before this runs, so on a cold launch it has almost always landed by now
-            // and nothing blocks. The blocking read is kept only as the fallback for the
-            // case where it has not, which is the same trade the code made unconditionally
-            // before.
+
             val languageTag =
                 if (PreferencesSnapshot.isLoaded) {
                     PreferencesSnapshot.readString(AppLanguageKey)
@@ -636,8 +543,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
         }
-        
-        // the customise animation switch and speed reach every animation through the window's recomposer
+
         com.shiny.music.ui.liquid.customize.CustomizeLook.followSystemScale(this)
         val motionRecomposer = window.decorView.createLifecycleAwareWindowRecomposer(
             com.shiny.music.ui.liquid.customize.CustomizeLook.durationScale,
@@ -645,20 +551,7 @@ class MainActivity : ComponentActivity() {
         )
         setContent(parent = motionRecomposer) {
             Box(Modifier.fillMaxSize(), propagateMinConstraints = true) {
-                // Nothing composes until the preference snapshot holds a value.
-                //
-                // Several things inside ShinyApp read a preference exactly once and keep the
-                // answer for the life of the process — the NavHost start destination is
-                // captured when the graph is built, and the theme colour is seeded into a
-                // rememberSaveable. Composing before the snapshot lands would latch a
-                // default that no later emission can undo, so a user whose default tab is
-                // Library would still open on Home.
-                //
-                // Waiting costs nothing visible: the splash is covering the window, and in
-                // the ordinary case the snapshot is already loaded by the time the activity
-                // gets here because App.onCreate started the collector well before this.
-                // The same deadline that releases the splash releases this, so a DataStore
-                // that never emits degrades to defaults rather than to a blank screen.
+
                 val preferencesReady = PreferencesSnapshot.hasValue
                 var deadlineElapsed by remember { mutableStateOf(false) }
 
@@ -686,10 +579,6 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Runs while this composition's changes are being applied, which is
-                    // before the frame it belongs to is measured and drawn — so by the time
-                    // the pre-draw listener above checks, the content behind the splash is
-                    // the finished article rather than one that still has a pass to go.
                     SideEffect {
                         if (!contentReadyForDisplay) {
                             if (!PreferencesSnapshot.read(OnboardingCompletedKey, false)) {
@@ -703,9 +592,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Above the app, which composes and loads underneath while it plays. Not before
-                // the splash starts to leave: until then the app's first frame has the main
-                // thread to itself.
                 if (launchArtVisible && splashLeaving) {
                     val art by com.shiny.music.ui.liquid.launch.LaunchArt.image.collectAsState()
                     art?.let { image ->
@@ -720,7 +606,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Takes the launch artwork down and gives its memory and the system bars back. */
     private fun finishLaunchArt() {
         if (!launchArtVisible) return
         launchArtCoversApp = false
@@ -750,7 +635,7 @@ class MainActivity : ComponentActivity() {
             if (getAutoUpdateCheckSetting(context) &&
                 com.shiny.music.shinymusic.updater.claimStartupUpdateCheck(context)
             ) {
-                
+
                 delay(2000L)
                 checkForUpdate(
                     context = context,
@@ -758,7 +643,7 @@ class MainActivity : ComponentActivity() {
                         val currentVersion = BuildConfig.VERSION_NAME
                         Log.d("UpdateCheck", "Startup check success. Latest: $latestVersion, Current: $currentVersion, isAvailable: $isAvailable")
                         saveUpdateAvailableState(context, isAvailable)
-                        
+
                         if (isAvailable) {
                             availableUpdateVersion = latestVersion
                             availableUpdateChangelog = changelog
@@ -780,7 +665,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onError = {
                         Log.e("UpdateCheck", "Startup check failed")
-                        
+
                     }
                 )
             }
@@ -844,9 +729,6 @@ class MainActivity : ComponentActivity() {
                 return@LaunchedEffect
             }
 
-            // Once per artwork, not once per metadata emission (a like or a title fix
-            // re-emits the same cover). Artwork with no usable colour, or that cannot be
-            // read, falls back to Shiny Rose — never to a tint chosen before Artwork was.
             playerConnection.service.currentMediaMetadata
                 .map { it?.thumbnailUrl }
                 .distinctUntilChanged()
@@ -865,28 +747,11 @@ class MainActivity : ComponentActivity() {
             themeColor = themeColor,
         ) {
 
-        // The window sits behind the Compose content and is what the splash fades onto.
-        // Its colour comes from a resource qualifier, which can only follow the *system*
-        // configuration — so when the appearance preferences disagree with it (dark mode
-        // forced on a light system, or pure black), the launch theme guessed wrong.
-        // Repainting the window with the colour the content actually draws settles that
-        // at runtime, without a blocking read and without the resource system needing to
-        // know about a preference it cannot see.
-        // Confined to the hand-over. Once the splash is gone the Compose content covers
-        // the window completely, so repainting it again would be invisible work — and
-        // `surface` moves with the artwork palette, so an unguarded version would swap
-        // the window background on every track change.
         val windowSurface = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface
         SideEffect {
             if (!contentReadyForDisplay) {
                 window.setBackgroundDrawable(ColorDrawable(windowSurface.toArgb()))
-                // Status and navigation bar icons are otherwise driven by a
-                // LaunchedEffect, whose body is dispatched to run *after* the composition
-                // that scheduled it — a frame later than the content it has to contrast
-                // against. That is enough for the first frame revealed by the splash to
-                // carry dark icons over a dark surface. Setting it here puts it in the
-                // same apply pass as that frame; the LaunchedEffect still owns every
-                // later change.
+
                 setSystemBarAppearance(useDarkTheme)
             }
         }
@@ -899,7 +764,7 @@ class MainActivity : ComponentActivity() {
                 onDismiss = { showUpdateDialog = false }
             )
         }
-        // Export as MP3 outlives the menu that starts it, so its dialogs live here.
+
         com.shiny.music.export.AudioExportHost()
             BoxWithConstraints(
                 modifier = Modifier
@@ -988,7 +853,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                
                 val currentRoute by remember {
                     derivedStateOf { navBackStackEntry?.destination?.route }
                 }
@@ -1019,16 +883,11 @@ class MainActivity : ComponentActivity() {
 
                 val playerBottomSheetState = rememberBottomSheetState(
                     dismissedBound = 0.dp,
-                    // The mini player lives in the floating Liquid chrome on every screen, so
-                    // the sheet itself has no visible collapsed state: it rises from nothing.
+
                     collapsedBound = 0.dp,
                     expandedBound = maxHeight,
                 )
 
-                // The mini player and the full player read their shared geometry from
-                // here. It owns nothing and animates nothing — the sheet above is still
-                // the only thing that moves — but it is the one place both ends of the
-                // transition can agree on where the artwork is.
                 val playerExpansionState = rememberPlayerExpansionState(playerBottomSheetState)
 
                 val liveMediaMetadata by (playerConnection?.mediaMetadata?.collectAsState()
@@ -1051,8 +910,6 @@ class MainActivity : ComponentActivity() {
                 val liquidSwipeState = rememberLiquidTabSwipeState(liquidSwipeRoutes.size)
                 val heldPagerIndex = remember { intArrayOf(0) }
 
-                // Everything floating at the bottom of the window: the system bar, the
-                // tab bar and the mini player accessory. Pages end their content above it.
                 val liquidBottomInset = bottomInset + LiquidChromeBottomMargin +
                     chromeReservedHeight(showLiquidTabs, showLiquidAccessory)
 
@@ -1069,7 +926,6 @@ class MainActivity : ComponentActivity() {
                     },
                 )
 
-                
                 LaunchedEffect(navBackStackEntry) {
                     if (inSearchScreen) {
                         val searchQuery = withContext(Dispatchers.IO) {
@@ -1090,7 +946,6 @@ class MainActivity : ComponentActivity() {
                         onQueryChange(TextFieldValue())
                     }
 
-                    
                     if (navigationItems.fastAny { it.route == navBackStackEntry?.destination?.route }) {
                         if (navigationItems.fastAny { it.route == previousTab }) {
                             topAppBarScrollBehavior.state.resetHeightOffset()
@@ -1099,7 +954,6 @@ class MainActivity : ComponentActivity() {
 
                     topAppBarScrollBehavior.state.resetHeightOffset()
 
-                    
                     navController.currentBackStackEntry?.destination?.route?.let {
                         setPreviousTab(it)
                     }
@@ -1145,9 +999,6 @@ class MainActivity : ComponentActivity() {
                 }
                 val snackbarHostState = remember { SnackbarHostState() }
 
-                // A song on the phone that Shiny may not read. The library can hold such songs
-                // without the permission (it was restored, or the permission was taken back),
-                // and every one of them failed: the queue jumped a song or two, then stopped.
                 val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     android.Manifest.permission.READ_MEDIA_AUDIO
                 } else {
@@ -1158,15 +1009,14 @@ class MainActivity : ComponentActivity() {
                     androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
                 ) { granted ->
                     if (granted) {
-                        // The song it stopped on, now that it can be opened.
+
                         playerConnection?.player?.let { player ->
                             player.prepare()
                             player.play()
                         }
                         refreshLocalLibrary()
                     } else {
-                        // Refused, or refused for good (the system then answers without asking):
-                        // only the phone's settings can change it now.
+
                         audioAccessRefused = true
                     }
                 }
@@ -1189,12 +1039,10 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // The service gives up on a song quietly otherwise: the music just stops, or
-                // jumps to the next song with no reason given.
                 LaunchedEffect(snackbarHostState) {
                     com.shiny.music.utils.PlaybackHealth.notices.collect { notice ->
                         if (notice.needsAudioAccess) {
-                            // Asked once Shiny is on screen: from the background the system drops it unseen.
+
                             lifecycle.withResumed { audioAccessLauncher.launch(audioPermission) }
                             return@collect
                         }
@@ -1209,23 +1057,13 @@ class MainActivity : ComponentActivity() {
                             },
                             title,
                         )
-                        // A toast, as everywhere else in Shiny. This was a snackbar, which the
-                        // scaffold lays out above its bottom bar; that bar holds the full-height
-                        // player sheet, so the snackbar landed off screen and was never seen.
+
                         android.widget.Toast.makeText(this@MainActivity, message, android.widget.Toast.LENGTH_LONG).show()
                     }
                 }
 
                 val (onboardingCompleted, setOnboardingCompleted) = rememberPreference(OnboardingCompletedKey, false)
 
-                // Once per launch rather than once per composition. The launch intent
-                // outlives a configuration change, and two of the three handlers do not
-                // consume what they read — a voice search leaves SearchManager.QUERY in
-                // place, and the recognition handler navigates on the action alone — so
-                // without a saved marker, rotating the device or toggling the theme after
-                // one of those launches would navigate back to the launch destination and
-                // discard wherever the user had got to since. Saved rather than
-                // remembered, so it also survives process death and restore.
                 var launchIntentHandled by rememberSaveable { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
                     if (launchIntentHandled) return@LaunchedEffect
@@ -1259,8 +1097,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Only the master switch reaches the Liquid glass; the old per-component and
-                // tuning preferences had no live reader, so they are no longer collected here.
                 val (liquidGlassGlobalEnabled) = rememberPreference(LiquidGlassGlobalEnabledKey, defaultValue = true)
                 val glassEffectConfig = remember(liquidGlassGlobalEnabled, useFloatingNavBar) {
                     GlassEffectConfig(
@@ -1268,7 +1104,7 @@ class MainActivity : ComponentActivity() {
                         glassAvailable = liquidGlassGlobalEnabled,
                     )
                 }
-                
+
                 val baseBg = if (pureBlack) Color.Black else MaterialTheme.colorScheme.background
                 val appBackdrop = rememberLayerBackdrop {
                     drawRect(baseBg)
@@ -1291,20 +1127,6 @@ class MainActivity : ComponentActivity() {
                     LocalLiquidBottomInset provides liquidBottomInset,
                 ) {
 
-                    // The shared-transition ancestor, deliberately inert for now.
-                    //
-                    // The player lives in the Scaffold's bottomBar and the NavHost in its
-                    // content slot, so nothing above them was common to both — and a shared
-                    // element needs a scope that encloses both ends of the transition. That
-                    // was the structural blocker to a mini-player-to-player morph, and to
-                    // list-item-to-player artwork continuity.
-                    //
-                    // Wrapping the whole Scaffold supplies that ancestor without moving
-                    // either half: Scaffold is one layout node beneath this, so both slots
-                    // are inside the scope even though they are measured separately. No
-                    // sharedElement modifiers are applied yet, which is why this changes
-                    // nothing on screen — SharedTransitionLayout with no shared keys is a
-                    // Box.
                     SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
                         CompositionLocalProvider(
                             LocalSharedTransitionScope provides this,
@@ -1349,7 +1171,7 @@ class MainActivity : ComponentActivity() {
 
                             Scaffold(
                                 snackbarHost = { SnackbarHost(snackbarHostState) },
-                                // Every Liquid page draws its own large title or floating bar.
+
                                 topBar = {},
                                 bottomBar = {
                                     if (!chromeHidden) {
@@ -1363,8 +1185,7 @@ class MainActivity : ComponentActivity() {
                                                     LiquidTab(screen.route, tabLabels[index], liquidTabIcon(screen))
                                                 }
                                             }
-                                            // A pushed page (an album opened from Home) keeps its tab lit, as
-                                            // on iOS; only switching tabs moves the selection.
+
                                             var lastTabRoute by rememberSaveable { mutableStateOf(Screens.Home.route) }
                                             val matchedRoute = navigationItems.firstOrNull { screen ->
                                                 currentRoute == screen.route
@@ -1421,14 +1242,13 @@ class MainActivity : ComponentActivity() {
                                                     .padding(horizontal = 14.dp)
                                                     .padding(bottom = bottomInset + LiquidChromeBottomMargin)
                                                     .graphicsLayer {
-                                                        // Read in the layer: the sheet moves every frame of a drag.
+
                                                         val p = playerBottomSheetState.progress.coerceIn(0f, 1f)
                                                         translationY = p * (size.height + (bottomInset + LiquidChromeBottomMargin).toPx())
                                                         alpha = (1f - p * 1.6f).coerceIn(0f, 1f)
                                                     },
                                             )
 
-                                            // The player card rises over the chrome it came from.
                                             LiquidPlayerSheet(
                                                 state = playerBottomSheetState,
                                                 navController = navController,
@@ -1441,8 +1261,7 @@ class MainActivity : ComponentActivity() {
                                     .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection)
                                     .nestedScroll(liquidChromeState.nestedScrollConnection)
                             ) {
-                                // The same condition as the page's alpha below, for the page's own animations: they
-                                // rest while nothing of them is drawn (NowPlayingBars).
+
                                 val pageCovered = remember(playerBottomSheetState, playerConnection) {
                                     derivedStateOf { playerConnection != null && playerBottomSheetState.isExpanded }
                                 }
@@ -1451,11 +1270,7 @@ class MainActivity : ComponentActivity() {
                                         Modifier
                                             .fillMaxSize()
                                             .graphicsLayer {
-                                                // Fully open, the player is opaque edge to edge (its corners
-                                                // are square at rest), so the page beneath cannot be seen.
-                                                // Skipping it spares the RenderThread redrawing the page and
-                                                // its glass on every frame the player animates. Any drag
-                                                // leaves `isExpanded` and brings it straight back.
+
                                                 alpha = if (playerConnection != null && playerBottomSheetState.isExpanded) 0f else 1f
                                             }
                                     ) {
@@ -1499,8 +1314,7 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                         Box(Modifier.weight(1f)) {
-                                            // Read here, not in the transition lambdas, so a change
-                                            // in Appearance re-creates them once.
+
                                             val pageTransitions = LocalShinyAppearance.current.transitions
                                             val rootModifier = Modifier
                                                 .fillMaxSize()
@@ -1539,9 +1353,6 @@ class MainActivity : ComponentActivity() {
                                                             else -> Screens.Home
                                                         }.route,
 
-                                                        // iOS navigation: switching tabs is a quick dissolve, drilling
-                                                        // in pushes the new page over the old one, which slides a third
-                                                        // of the way under it. Predictive back scrubs the same pair.
                                                         enterTransition = {
                                                             LiquidNav.enter(pageTransitions, isTabSwitch(initialState.destination.route, targetState.destination.route, navigationItems))
                                                         },
@@ -1572,15 +1383,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // The artwork in transit between the mini player and the full one.
-                    //
-                    // It sits here, above the shared-transition layout, because there is no
-                    // point inside either player that both ends can be drawn from: the
-                    // sheet clips to its rounded top, the artwork carousel clips to its
-                    // viewport, and in the default configuration the mini player is docked
-                    // in the floating tab bar rather than in the sheet at all. It draws
-                    // nothing unless the sheet is between its two anchors, and it consumes
-                    // no touches at any point.
                     PlayerArtworkFlight()
 
                     BottomSheetMenu(
@@ -1592,8 +1394,6 @@ class MainActivity : ComponentActivity() {
                         state = LocalBottomSheetPageState.current,
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )
-
-
 
                     sharedSong?.let { song ->
                         playerConnection?.let {
@@ -1648,20 +1448,12 @@ class MainActivity : ComponentActivity() {
 
     private fun handleUpdateIntent(intent: Intent, navController: NavHostController) {
         if (intent.action != ACTION_OPEN_UPDATE) return
-        intent.action = null // consume the one-shot notification route on warm launches
+        intent.action = null
         navController.navigate("update?check=true") {
             launchSingleTop = true
         }
     }
 
-    /**
-     * Brings an existing local library in line with the current rules, once per process,
-     * well after launch: a light look at the audio index, and a scan only if it or the
-     * source settings changed since the last one. This is what removes voice notes and
-     * recordings from a library scanned before music-only discovery, without waiting for
-     * the user to open On This Device. It never runs for someone who has not used the
-     * local library, or without the audio permission, and never touches the first frame.
-     */
     private fun scheduleLocalLibraryCheck() {
         if (localLibraryChecked) return
         localLibraryChecked = true
@@ -1683,7 +1475,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Once the audio permission has arrived: what is in the local library is checked against the phone. */
     private fun refreshLocalLibrary() {
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
@@ -1708,14 +1499,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (uri == null) return
-        // shinymusic://together opens Listen Together (the join-request notification sends it).
+
         if (uri.scheme == "shinymusic" && uri.host.equals("together", ignoreCase = true)) {
             intent.data = null
             navController.navigate("together")
             return
         }
-        // shinymusic://watch?v=… (and playlist, channel, u) come from Shiny's web pages: read them as the same
-        // paths on the website. shinymusic://listen keeps its own handling below.
+
         if (uri.scheme == "shinymusic" && uri.host != null && !uri.host.equals("listen", ignoreCase = true)) {
             uri = uri.buildUpon()
                 .scheme("https")
@@ -1728,8 +1518,6 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(Intent.EXTRA_TEXT)
         val coroutineScope = lifecycle.coroutineScope
 
-        // Listen Together invites: shinymusic://listen?code=…, …/listen?code=… and the
-        // Together server's own …/j/CODE pages.
         val listenCode = uri.getQueryParameter("code")
             ?: uri.getQueryParameter("room")
             ?: uri.pathSegments.getOrNull(1)
@@ -1742,8 +1530,6 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // Shared from a service whose links Shiny can't read (Amazon Music, Apple Music): the
-        // share text names the song, so that becomes a search.
         val sharedHost = uri.host.orEmpty().lowercase()
         if (sharedHost.contains("amazon.") || sharedHost.startsWith("amzn.") || sharedHost == "music.apple.com") {
             sharedSongQuery(sharedText)?.let { query ->
@@ -1752,10 +1538,6 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // A link is someone else's text. An id that is missing, or the word "null" (a share
-        // built from a playlist with no YouTube id read "…/playlist?list=null"), reaches
-        // Navigation as a null argument, which it throws on: that crashed the app. Such a
-        // link now opens nothing, and a route Navigation still refuses is reported, not fatal.
         fun String?.linkId(): String? = this?.trim()?.takeIf { LinkIdPattern.matches(it) && !it.equals("null", ignoreCase = true) }
         fun open(route: String) {
             runCatching { navController.navigate(route) }.onFailure { reportException(it) }
@@ -1778,7 +1560,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // A playlist that isn't on YouTube Music, shared as …/p/ID: Shiny's server keeps its songs.
             "p" -> uri.pathSegments.getOrNull(1).linkId()?.let { shareId ->
                 open("shared_playlist/$shareId")
             }
@@ -1787,7 +1568,6 @@ class MainActivity : ComponentActivity() {
                 open("album/$browseId")
             }
 
-            // A Shiny profile link: offer to add them as a friend.
             "u" -> uri.pathSegments.getOrNull(1)?.let { username ->
                 open("friends?add=${android.net.Uri.encode(username)}")
             }
@@ -1810,7 +1590,7 @@ class MainActivity : ComponentActivity() {
                 }.linkId()
 
                 val playlistId = uri.getQueryParameter("list").linkId()
-                // Listen-along and YouTube links can carry a start time: t=83 or t=83s.
+
                 val startPositionMs = uri.getQueryParameter("t")?.removeSuffix("s")?.toLongOrNull()
                     ?.takeIf { it > 0L }?.times(1000L) ?: 0L
 
@@ -1861,7 +1641,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** "Check out “Song” by Artist on Amazon Music https://…" → "Song Artist". */
     private fun sharedSongQuery(text: String?): String? {
         val cleaned = text.orEmpty()
             .replace(Regex("""https?://\S+"""), " ")
@@ -1878,7 +1657,7 @@ class MainActivity : ComponentActivity() {
     private fun setSystemBarAppearance(isDark: Boolean) {
         requestedDarkBars = isDark
         WindowCompat.getInsetsController(window, window.decorView.rootView).apply {
-            // The launch artwork is pale at the top and night at the bottom, whatever the theme.
+
             isAppearanceLightStatusBars = if (launchArtVisible) true else !isDark
             isAppearanceLightNavigationBars = if (launchArtVisible) false else !isDark
         }
@@ -1913,14 +1692,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/**
- * The shared-transition scope that encloses both the NavHost and the player.
- *
- * Provided by the [SharedTransitionLayout] wrapping the app's Scaffold. Nothing consumes
- * it yet; it exists so that the player and the screens beneath it can later name the same
- * shared elements — artwork, in particular — without either having to reach for a scope
- * the other cannot see.
- */
 @OptIn(ExperimentalSharedTransitionApi::class)
 val LocalSharedTransitionScope = staticCompositionLocalOf<SharedTransitionScope?> { null }
 

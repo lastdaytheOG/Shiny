@@ -47,7 +47,7 @@ object UpdateNotificationHelper {
 
         val version = versionName.removePrefix("v")
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_nobg)
+            .setSmallIcon(R.drawable.music_note)
             .setContentTitle(context.getString(R.string.update_notification_title, version))
             .setContentText(context.getString(R.string.update_notification_text))
             .setContentIntent(pending)

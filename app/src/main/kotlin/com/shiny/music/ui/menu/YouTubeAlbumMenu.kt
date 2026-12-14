@@ -5,6 +5,7 @@ package com.shiny.music.ui.menu
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Bundle
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -77,6 +78,12 @@ import com.shiny.music.ui.component.YouTubeListItem
 import com.shiny.music.utils.reportException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+
+private fun NavController.navigateToArtist(artistId: String?) {
+    val validArtistId = artistId?.takeIf(String::isNotBlank) ?: return
+    val destination = graph.findNode("artist/{artistId}") ?: return
+    navigate(destination.id, Bundle().apply { putString("artistId", validArtistId) })
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("MutableCollectionMutableState")
@@ -197,15 +204,15 @@ fun YouTubeAlbumMenu(
             onDismiss = { showSelectArtistDialog = false },
         ) {
             items(
-                items = album?.artists.orEmpty().distinctBy { it.id },
-                key = { it.id },
+                items = album?.artists.orEmpty().filter { !it.id.isNullOrBlank() }.distinctBy { it.id },
+                key = { it.id.orEmpty() },
             ) { artist ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .height(ListItemHeight)
                         .clickable {
-                            navController.navigate("artist/${artist.id}")
+                            navController.navigateToArtist(artist.id)
                             showSelectArtistDialog = false
                             onDismiss()
                         }
@@ -219,7 +226,7 @@ fun YouTubeAlbumMenu(
                             .clickable {
                                 showSelectArtistDialog = false
                                 onDismiss()
-                                navController.navigate("artist/${artist.id}")
+                                navController.navigateToArtist(artist.id)
                             }
                             .padding(horizontal = 24.dp),
                     ) {
@@ -501,7 +508,7 @@ fun YouTubeAlbumMenu(
             )
         }
 
-        albumItem.artists?.let { artists ->
+        albumItem.artists?.filter { !it.id.isNullOrBlank() }?.takeIf { it.isNotEmpty() }?.let { artists ->
             item { Spacer(modifier = Modifier.height(12.dp)) }
             item {
                 Material3MenuGroup(
@@ -517,7 +524,7 @@ fun YouTubeAlbumMenu(
                             },
                             onClick = {
                                 if (artists.size == 1) {
-                                    navController.navigate("artist/${artists[0].id}")
+                                    navController.navigateToArtist(artists[0].id)
                                     onDismiss()
                                 } else {
                                     showSelectArtistDialog = true

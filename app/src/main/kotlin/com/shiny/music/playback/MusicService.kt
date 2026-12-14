@@ -261,7 +261,6 @@ class MusicService :
     @Inject
     lateinit var lyricsHelper: com.shiny.music.lyrics.LyricsHelper
 
-    /** Songs whose hand-timed lyrics were already looked at again this run (see the lyrics fetch). */
     private val lyricsRechecked = HashSet<String>()
 
     @Inject
@@ -290,13 +289,9 @@ class MusicService :
 
     @Inject
     lateinit var intelligence: com.shiny.music.intelligence.IntelligenceRepository
-    
 
     private lateinit var audioManager: AudioManager
-    // Wi-Fi Lock: Prevents modern Wi-Fi 6/7 routers from putting the Wi-Fi chip into
-    // low-power sleep mode while music is actively streaming in the background.
-    // Without this, the router's power-saving protocol (Target Wake Time) causes
-    // packet delays, leading to audio buffering or playback stopping after the screen turns off.
+
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var lastAudioFocusState = AudioManager.AUDIOFOCUS_NONE
@@ -304,13 +299,10 @@ class MusicService :
     private var hasAudioFocus = false
     private var reentrantFocusGain = false
     private var callHoldJob: Job? = null
+    private var audioModeFailureLogged = false
     private var wasPlayingBeforeVolumeMute = false
     private var isPausedByVolumeMute = false
-    /**
-     * The output the listener chose for Shiny's own playback (Android's id for the audio
-     * device), or null while playback follows Android's routing. The audio output sheet
-     * observes this; nothing else decides where Shiny plays.
-     */
+
     private val _preferredDeviceId = MutableStateFlow<Int?>(null)
     val preferredDeviceId: kotlinx.coroutines.flow.StateFlow<Int?> = _preferredDeviceId.asStateFlow()
 
@@ -320,7 +312,6 @@ class MusicService :
     private var crossfadeCurveStyle = CrossfadeCurveStyle.EqualPower
     private var crossfadeTriggerJob: Job? = null
 
-    /** A secondary player buffered ahead of the trigger so the blend doesn't cold-start. */
     private data class PrebufferedTransition(
         val player: ExoPlayer,
         val targetMediaId: String,
@@ -381,40 +372,32 @@ class MusicService :
     fun toggleMute() {
         val newMutedState = !isMuted.value
         isMuted.value = newMutedState
-        
+
         player.volume = if (newMutedState) 0f else playerVolume.value
     }
 
     fun setMuted(muted: Boolean) {
         isMuted.value = muted
-        
-        
+
         player.volume = if (muted) 0f else playerVolume.value
     }
 
-    /**
-     * Plays through the output with this id, or through wherever Android routes music when
-     * [deviceId] is null. Returns false, changing nothing, if there is no such output any more.
-     * Only the route changes: the player, its queue and its position are left as they are.
-     */
     fun setPreferredAudioDevice(deviceId: Int?): Boolean {
         val deviceInfo = deviceId?.let { id ->
             audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == id }
         }
         if (deviceId != null && deviceInfo == null) return false
         player.setPreferredAudioDevice(deviceInfo)
-        // A crossfade's incoming player is the one that will be heard next.
+
         secondaryPlayer?.setPreferredAudioDevice(deviceInfo)
         _preferredDeviceId.value = deviceId
         return true
     }
 
-    /** The chosen output as Android's device, for a player built after the choice was made. */
     private fun preferredAudioDevice(): AudioDeviceInfo? {
         val id = _preferredDeviceId.value ?: return null
         return audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == id }
     }
-
 
     lateinit var sleepTimer: SleepTimer
 
@@ -435,24 +418,16 @@ class MusicService :
     private var fadingPlayer: ExoPlayer? = null
     val isCrossfading = MutableStateFlow(false)
 
-    /** The overlap the running blend was started with, in media milliseconds. */
     private var blendOverlapMs = 0L
 
-    /**
-     * Set when the user seeks the incoming track mid-blend. The blend then ends at once:
-     * the outgoing track stops and the incoming one plays on at full volume from wherever
-     * the user put it, instead of both carrying on as a half-finished mix.
-     */
     @Volatile private var blendInterrupted = false
     private var crossfadeJob: Job? = null
 
     private lateinit var mediaSession: MediaLibrarySession
 
-    
     private val playerInitialized = MutableStateFlow(false)
     val isPlayerReady: kotlinx.coroutines.flow.StateFlow<Boolean> = playerInitialized.asStateFlow()
 
-    
     private val _playerFlow = MutableStateFlow<ExoPlayer?>(null)
     val playerFlow = _playerFlow.asStateFlow()
 
@@ -476,31 +451,19 @@ class MusicService :
         if (!cachedPauseListenHistory && !together.isFollowing) intelligence.record(draft)
     }
 
-
     private val instantSilenceSkipEnabled = MutableStateFlow(false)
 
     private var isAudioEffectSessionOpened = false
     private var loudnessEnhancer: LoudnessEnhancer? = null
-    // Holds the outgoing track's enhancer alive through the crossfade so its normalization
-    // isn't stripped mid-fade (which would make a heavily-cut track jump louder as it fades).
-    private var fadingLoudnessEnhancer: LoudnessEnhancer? = null
 
+    private var fadingLoudnessEnhancer: LoudnessEnhancer? = null
 
     private var lastPlaybackSpeed = 1.0f
     private var discordUpdateJob: kotlinx.coroutines.Job? = null
 
-
     private lateinit var listenBrainz: ListenBrainzScrobbler
     private lateinit var audioscrobbler: com.shiny.music.playback.scrobble.AudioscrobblerScrobbler
 
-    // Cached playback preferences kept in sync with DataStore.
-    //
-    // Every value here is read from a Player.Listener callback, a player factory or a
-    // crossfade step — all of which run on the main thread while audio is playing. The
-    // `dataStore.get` these replace is `runBlocking(Dispatchers.IO)`, so each one parked
-    // the main thread on a coroutine hop (and, cold, a file read) at exactly the moments
-    // where a stall is audible or visible: a track transition, the start of a blend, the
-    // first tap that starts playback.
     private var cachedRepeatMode: Int = REPEAT_MODE_OFF
     private var cachedShuffleEnabled: Boolean = false
     private var cachedPreloadEnabled: Boolean = true
@@ -512,7 +475,7 @@ class MusicService :
     @Volatile private var cachedCrossfadeEnabled: Boolean = false
     @Volatile private var cachedPersistentQueue: Boolean = true
     @Volatile private var cachedAutoLoadMore: Boolean = true
-    /** Changes whenever an autoplay request must no longer be allowed to mutate the queue. */
+
     private var autoplayRequestVersion: Long = 0L
     @Volatile private var cachedDisableLoadMoreWhenRepeatAll: Boolean = false
     @Volatile private var cachedHideExplicit: Boolean = false
@@ -536,16 +499,13 @@ class MusicService :
     private var cachedInitialPlayerVolume: Float = 1f
     private var currentWakeMode: Int = C.WAKE_MODE_LOCAL
 
-    /** Hides videos when either the explicit preference or Data Saver asks for it. */
     private val cachedHideVideoSongsEffective: Boolean
         get() = cachedHideVideoSongs || cachedDataSaver
 
-    /** In-flight debounced persist of the queue; see [saveQueueToDisk]. */
     private var saveQueueJob: Job? = null
 
     val automixItems = MutableStateFlow<List<MediaItem>>(emptyList())
 
-    
     private var originalQueueSize: Int = 0
 
     private var consecutivePlaybackErr = 0
@@ -553,44 +513,28 @@ class MusicService :
     private var retryCount = 0
     private var silenceSkipJob: Job? = null
 
-    // Read and written from the player's loader thread, the preload coroutine and the main
-    // thread. A HashMap here could throw ConcurrentModificationException mid-playback.
     private val songUrlCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
 
-    /** [songUrlCache] on disk, so a song replayed after a restart skips its resolve. */
     private lateinit var urlStore: StreamUrlStore
 
-    /** Drops a cached URL from memory and from disk. */
     private fun forgetStreamUrl(key: String) {
         songUrlCache.remove(key)
         urlStore.remove(key)
     }
 
-    /**
-     * One resolution per song at a time. Without it, skipping to a song whose prefetch was
-     * still resolving started a second full cascade (~600 ms) instead of waiting for the
-     * first one, which was usually almost done. Runs in its own supervisor scope so a
-     * cancelled waiter (a skipped preload, an abandoned load) doesn't cancel the work
-     * another caller is waiting on.
-     */
     private val resolveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inFlightResolves =
         java.util.concurrent.ConcurrentHashMap<String, Deferred<Result<YTPlayerUtils.PlaybackData>>>()
 
-    
     private val bypassCacheForQualityChange = mutableSetOf<String>()
 
-    
     private var currentMediaIdRetryCount = mutableMapOf<String, Int>()
     private val MAX_RETRY_PER_SONG = 3
     private val RETRY_DELAY_MS = 1000L
 
-    
     private val recentlyFailedSongs = mutableSetOf<String>()
     private var failedSongsClearJob: Job? = null
     private var retryBudgetJob: Job? = null
-
-    
 
     private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -616,8 +560,7 @@ class MusicService :
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
             super.onAudioDevicesRemoved(removedDevices)
-            // The chosen output has gone (headphones off, cable out): back to Android's routing,
-            // rather than holding on to an id that would never match a device again.
+
             val chosen = _preferredDeviceId.value ?: return
             if (removedDevices?.any { it.id == chosen } == true) setPreferredAudioDevice(null)
         }
@@ -636,14 +579,6 @@ class MusicService :
         }
     }
 
-    /**
-     * Fills the cached preference fields from one read of the whole preference file.
-     *
-     * Called before anything that depends on them, because the flow collectors that keep
-     * them current below cannot have emitted yet at that point. One blocking read, once,
-     * at service start replaces roughly a dozen scattered `dataStore.get` calls that each
-     * did the same thing — and that kept doing it on every subsequent track change.
-     */
     private fun seedCachedPreferences() {
         val prefs = runCatching {
             runBlocking(Dispatchers.IO) { dataStore.data.first() }
@@ -688,7 +623,6 @@ class MusicService :
         ipVersion = runCatching { prefs[IpVersionKey] }.getOrNull().toEnum(IpVersion.AUTO)
     }
 
-    /** Keeps [seedCachedPreferences]'s fields current for the life of the service. */
     private fun observeCachedPreferences() {
         dataStore.data.distinctUntilChanged().collect(scope) { prefs ->
             fun <T> read(key: androidx.datastore.preferences.core.Preferences.Key<T>, default: T): T =
@@ -734,22 +668,18 @@ class MusicService :
         super.onCreate()
         isRunning = true
 
-        // Before the player is built or any listener can fire: everything downstream reads
-        // these instead of blocking on DataStore from the main thread.
         seedCachedPreferences()
         observeCachedPreferences()
-        // The sound effects every player's processor reads (Equaliser: 8D, reverb, speed…).
+
         com.shiny.music.eq.fx.SoundFxEngine.init(this)
 
-
-        // Workaround for ForegroundServiceStartNotAllowedException
         setListener(object : Listener {
             override fun onForegroundServiceStartNotAllowedException() {
                 Timber.tag(TAG).e("ForegroundServiceStartNotAllowedException caught by MediaSessionService listener")
                 reportException(Exception("ForegroundServiceStartNotAllowedException caught by MediaSessionService listener"))
             }
         })
-        
+
         playerInitialized.value = false
 
         try {
@@ -770,7 +700,7 @@ class MusicService :
             val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle(getString(R.string.music_player))
                 .setContentText("")
-                .setSmallIcon(R.drawable.ic_launcher_nobg)  
+                .setSmallIcon(R.drawable.music_note)
                 .setContentIntent(pending)
                 .setOngoing(true)
                 .build()
@@ -788,20 +718,20 @@ class MusicService :
                 R.string.music_player
             )
                 .apply {
-                    setSmallIcon(R.drawable.ic_launcher_nobg)
+                    setSmallIcon(R.drawable.music_note)
                 },
         )
         player = createExoPlayer()
         _playerFlow.value = player
         player.addListener(this@MusicService)
-        // Closes the benchmark's tap-to-audible trace section; see PlaybackTrace.
+
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onAudioPositionAdvancing(
                 eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
                 playoutStartSystemTimeMs: Long,
             ) {
                 com.shiny.music.utils.PlaybackTrace.audible()
-                // Measurement only (debug builds plant Timber's tree): device-clock mark for skip timing.
+
                 Timber.tag("fix403").d("audio.advancing item=${player.currentMediaItem?.mediaId}")
             }
         })
@@ -811,15 +741,13 @@ class MusicService :
         audioscrobbler = com.shiny.music.playback.scrobble.AudioscrobblerScrobbler(this) { scope }.also { it.attach(player) }
         playerInitialized.value = true
         Timber.tag(TAG).d("Player successfully initialized")
-        // What friends and a public profile see; sampled on the main thread, sent by the publisher.
+
         socialPresencePublisher.attach(::socialPlaybackSnapshot)
         together.state
             .map { it.room?.code }
             .distinctUntilChanged()
             .collect(scope) { socialPresencePublisher.notifyChanged() }
 
-        // Slowed, Nightcore and the tempo dialog: the player's speed and pitch follow the sound
-        // effects, on every player (a crossfade swaps in a new one), glided rather than jumped.
         combine(
             com.shiny.music.eq.fx.SoundFxEngine.settings,
             com.shiny.music.eq.fx.SoundFxEngine.original,
@@ -857,7 +785,6 @@ class MusicService :
             player.shuffleModeEnabled = cachedShuffleEnabled
         }
 
-        
         holdSelfController()
 
         connectivityManager = getSystemService()!!
@@ -875,18 +802,13 @@ class MusicService :
         urlStore = StreamUrlStore(this)
         scope.launch(Dispatchers.IO) {
             val restored = urlStore.restore()
-            // A resolve that finished meanwhile is newer than what was on disk.
+
             restored.forEach { (key, entry) -> songUrlCache.putIfAbsent(key, entry) }
             Timber.tag(TAG).d("Restored ${restored.size} stream URLs from disk")
         }
         PlaybackPrewarm.target = prewarmTarget
         playerVolume = MutableStateFlow(restorePlayerVolume(cachedInitialPlayerVolume))
 
-
-
-        
-        // Keep EqualizerService driven by ShinyEqStore cleanly, independent of legacy activeProfile
-        // or the Sound FX master toggle so EQ and Effects never override each other.
         scope.launch {
             shinyEqStore.eq.collect { eqSettings ->
                 val parametric = shinyEqStore.design(eqSettings)
@@ -901,12 +823,11 @@ class MusicService :
                 if (isConnected && waitingForNetworkConnection.value) {
                     triggerRetry()
                 }
-                
+
                 if (isConnected) scheduleDiscordPresenceSync()
             }
         }
 
-        // Connecting, reconnecting or disconnecting Discord, and its settings, apply right away.
         scope.launch {
             dataStore.data
                 .map { prefs ->
@@ -921,7 +842,6 @@ class MusicService :
                 .collect { scheduleDiscordPresenceSync(delayMs = 0L) }
         }
 
-        
         var isFirstQualityEmit = true
         scope.launch {
             dataStore.data
@@ -938,7 +858,6 @@ class MusicService :
                     val oldQuality = audioQuality
                     audioQuality = newQuality
 
-                    
                     if (isFirstQualityEmit) {
                         isFirstQualityEmit = false
                         Timber.tag("MusicService").i("QUALITY INIT: $newQuality")
@@ -949,7 +868,6 @@ class MusicService :
 
                     Timber.tag("MusicService").i("QUALITY CHANGED: $oldQuality -> $newQuality. Will take effect starting from the next song.")
 
-                    // Clear cache for upcoming songs so they fetch the new quality, keeping the currently playing track's URL cache entry intact.
                     val currentMediaId = player.currentMediaItem?.mediaId
                     val currentCachedEntry = currentMediaId?.let { mediaId ->
                         songUrlCache.filter { it.key.startsWith("${mediaId}_") }
@@ -960,14 +878,11 @@ class MusicService :
                         songUrlCache.putAll(currentCachedEntry)
                     }
 
-                    // Re-trigger prefetch to fetch the next songs in the new quality. Cancelled first, so
-                    // a preload of the same songs still resolving the old quality isn't left running.
                     preloadJob?.cancel()
                     preloadUpcomingItems()
                 }
         }
 
-        
         scope.launch {
             dataStore.data
                 .map { it.getOrNull(IpVersionKey)?.toEnum(IpVersion.AUTO) ?: IpVersion.AUTO }
@@ -981,16 +896,13 @@ class MusicService :
 
                     Timber.tag("MusicService").i("IP VERSION CHANGED: $oldIpVersion -> $newIpVersion")
 
-                    
                     val mediaId = player.currentMediaItem?.mediaId ?: return@collect
                     val currentPosition = player.currentPosition
                     val currentIndex = player.currentMediaItemIndex
                     val wasPlaying = player.isPlaying
 
-                    
                     forgetStreamUrl("${mediaId}_${audioQuality.name}")
 
-                    
                     player.stop()
                     player.seekTo(currentIndex, currentPosition)
                     player.prepare()
@@ -1003,27 +915,15 @@ class MusicService :
         combine(playerVolume, isMuted) { volume, muted ->
             if (muted) 0f else volume
         }.collectLatest(scope) {
-            // Mid-blend the ramp applies the new level to both players on its next step;
-            // writing it here would jump the incoming track to full for a moment.
+
             if (!isCrossfading.value) player.volume = it
         }
-
-
 
         currentSong.debounce(1000).collect(scope) { song ->
             updateNotification()
             updateWidgetUI(player.isPlaying)
         }
 
-        // Lyrics for the song that is playing are fetched as soon as it starts, not when the
-        // lyrics pane is opened. Waiting for the pane put the whole provider round trip in
-        // front of the user every time; this way they are already in the database. Data
-        // Saver still opts out.
-        //
-        // An existing row is kept, with one exception: hand-timed lyrics (LrcLib, KuGou…)
-        // saved before those had to wait for the studio-timed sources ran late — by up to
-        // 1.6 s on Hindi songs (see LyricsPick). Such a row gets one fresh look per run of
-        // the service, and is replaced only by a synced file from a studio-timed source.
         combine(
             currentMediaMetadata.distinctUntilChangedBy { it?.id },
             dataStore.data.map {
@@ -1039,9 +939,7 @@ class MusicService :
                 !LyricsPick.isStudioTimed(stored.provider) &&
                 lyricsRechecked.add(mediaMetadata.id)
             if (stored == null || recheck) {
-                // Search results often carry no duration, and providers match on it —
-                // LrcLib in particular returns nothing for duration = -1. The player knows
-                // the real length by now, so hand that over instead.
+
                 val metadataForLookup = if (mediaMetadata.duration > 0) mediaMetadata else {
                     val playerDuration = withContext(Dispatchers.Main) {
                         player.duration.takeIf { it != androidx.media3.common.C.TIME_UNSET && it > 0 }
@@ -1105,8 +1003,7 @@ class MusicService :
                 val legacyOn = prefs[CrossfadeEnabledKey] ?: false
                 mode != CrossfadeTransitionMode.Off || legacyOn
             },
-            // Offloaded audio goes straight to the hardware, past every processor: while EQ or a
-            // sound effect is on, it would simply not be heard.
+
             combine(
                 com.shiny.music.eq.fx.SoundFxEngine.settings,
                 com.shiny.music.eq.fx.SoundFxEngine.enabled,
@@ -1121,8 +1018,6 @@ class MusicService :
              player.setOffloadEnabled(useOffload)
              secondaryPlayer?.setOffloadEnabled(useOffload)
         }
-
-
 
         combine(
             dataStore.data.map { prefs ->
@@ -1148,7 +1043,7 @@ class MusicService :
             },
             together.state.map { it.active }.distinctUntilChanged()
         ) { (enabled, durationAndCurve, gapless), inSession ->
-            // A crossfade would put this phone a few seconds off everyone else's.
+
             Triple(enabled && !inSession, durationAndCurve, gapless)
         }
             .distinctUntilChanged()
@@ -1166,19 +1061,6 @@ class MusicService :
                 }
             }
 
-        // Repeat/shuffle/preload cached preferences are kept in sync inside observeCachedPreferences().
-
-
-        // Restoring the saved queue used to read and Java-deserialise three files inline,
-        // here, on the main thread — and this runs while the app is starting up, because
-        // MainActivity binds the service with BIND_AUTO_CREATE. A long queue is a large
-        // object graph, and deserialising it is the kind of work that shows up as the app
-        // being unresponsive for the first moment after launch.
-        //
-        // The reads move to IO; only the parts that must touch the player stay on the
-        // service's main-thread scope. Restoration was already asynchronous in effect —
-        // it waited for `playerInitialized` and then a further second — so nothing that
-        // depends on it observes a different order.
         if (cachedPersistentQueue) {
             scope.launch {
                 data class Restored(
@@ -1223,18 +1105,14 @@ class MusicService :
                         }
                 }
 
-                // The queue the saved position belongs to, once it is back in the player.
                 var restoredQueue: Queue? = null
                 restored.queue?.let { queue ->
                     runCatching {
                         val persistedQueue = queue.toQueue()
                         playerInitialized.first { it }
-                        // Anything started while the files were being read — a deep link, a
-                        // song tapped the moment the app appeared — wins over the saved queue.
+
                         if (isActive && player.mediaItemCount == 0) {
-                            // Unprepared: preparing resolved the stream and buffered audio for
-                            // a song nobody had asked to hear yet, in the busiest seconds of
-                            // the launch. The first request to play prepares it instead.
+
                             playQueue(queue = persistedQueue, playWhenReady = false, prepare = false)
                             restoredQueue = persistedQueue
                         }
@@ -1245,13 +1123,10 @@ class MusicService :
                 }
 
                 restored.playerState?.let { playerState ->
-                    // Same wait as before: the queue has to be in the player before a
-                    // position within it means anything.
+
                     delay(1000)
                     playerVolume.value = restorePlayerVolume(playerState.volume)
-                    // Only into the queue it was saved with. A queue started during that second
-                    // would otherwise take the old position and play a different song from the
-                    // one just asked for.
+
                     if (restoredQueue != null && currentQueue === restoredQueue &&
                         playerState.currentMediaItemIndex < player.mediaItemCount
                     ) {
@@ -1261,7 +1136,6 @@ class MusicService :
             }
         }
 
-        
         scope.launch {
             var savedPosition = -1L
             while (isActive) {
@@ -1282,16 +1156,10 @@ class MusicService :
 
         val silenceProcessor = SilenceDetectorAudioProcessor { handleLongSilenceDetected() }
 
-        // From the cached preference values rather than a blocking DataStore read. This
-        // runs on the main thread, and not only at startup: the crossfade path builds a
-        // second player mid-playback, so a blocking read here stalled the UI thread right
-        // as a transition began.
         silenceProcessor.instantModeEnabled = cachedSkipSilence && cachedSkipSilenceInstant
 
         val player = ExoPlayer.Builder(this)
-            // Audio only: the playback thread sleeps until the audio sink actually needs data
-            // instead of waking every 10 ms to check. Measured on the phone as the largest
-            // share of plain playback's CPU was that thread's loop.
+
             .experimentalSetDynamicSchedulingEnabled(true)
             .setMediaSourceFactory(createMediaSourceFactory())
             .setRenderersFactory(createRenderersFactory(eqProcessor, silenceProcessor))
@@ -1336,15 +1204,6 @@ class MusicService :
             )
         }
 
-        // Deliberately NOT published to _playerFlow here. This factory also builds the
-        // secondary player used for crossfades, which is created up to several seconds
-        // before it becomes audible. Publishing it on creation made PlayerConnection move
-        // all of its listeners onto that player immediately, so the UI's metadata, queue
-        // index and artwork jumped to the *next* track while the current one was still
-        // playing — and its position kept coming from the old player, so the lyrics on
-        // screen belonged to one song and the playback position to another. The flow is
-        // now updated only where the player actually changes: onCreate and the crossfade
-        // swap.
         return player
     }
 
@@ -1375,8 +1234,7 @@ class MusicService :
                     scope.launch {
                         delay(300)
                         if (hasAudioFocus && wasPlayingBeforeAudioFocusLoss && !player.isPlaying) {
-                            // Some dialers let go of focus between ringing and the call.
-                            // Resuming in that gap put the music over the ringtone.
+
                             if (isPhoneCallActive()) {
                                 holdPlaybackForCall()
                             } else {
@@ -1428,28 +1286,31 @@ class MusicService :
         }
     }
 
-    private fun isPhoneCallActive(): Boolean = CallAudioPolicy.isPhoneCall(audioManager.mode)
+    private fun isPhoneCallActive(): Boolean = try {
+        CallAudioPolicy.isPhoneCall(audioManager.mode).also {
+            audioModeFailureLogged = false
+        }
+    } catch (e: RuntimeException) {
 
-    // A track still loading when a call comes in is not "playing" yet; left alone, it started
-    // over the ringtone the moment it finished buffering.
+        if (!audioModeFailureLogged) {
+            Timber.tag(TAG).w(e, "Unable to read audio mode; relying on audio focus")
+            audioModeFailureLogged = true
+        }
+        false
+    }
+
     private fun isPlayingOrAboutTo(): Boolean =
         player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
 
-    /**
-     * Pauses for a ringing or active call and resumes once it is over. The delayed focus
-     * grant ([AudioManager.AUDIOFOCUS_GAIN] above) normally does the resuming; the watch
-     * below covers a dialer that sets the call mode without taking focus, where no grant
-     * ever comes.
-     */
     private fun holdPlaybackForCall() {
         wasPlayingBeforeAudioFocusLoss = true
         if (player.playWhenReady) player.pause()
         if (callHoldJob?.isActive == true) return
         callHoldJob = scope.launch {
-            // Polled: a mode listener needs API 31, and this loop only lives through a call.
+
             while (isPhoneCallActive()) delay(1_000)
             delay(300)
-            // A focus request still waiting (delayed) resumes through AUDIOFOCUS_GAIN instead.
+
             if (wasPlayingBeforeAudioFocusLoss && !player.isPlaying && requestAudioFocus()) {
                 wasPlayingBeforeAudioFocusLoss = false
                 player.play()
@@ -1477,13 +1338,6 @@ class MusicService :
         }
     }
 
-    /**
-     * Acquires a high-performance Wi-Fi lock when playback starts.
-     *
-     * WIFI_MODE_FULL_HIGH_PERF tells the system to keep the Wi-Fi chip fully
-     * active with minimal latency — disabling power-saving sleep cycles.
-     * This is called every time [player.isPlaying] becomes true.
-     */
     private fun acquireWifiLock() {
         if (wifiLock == null) {
             val wifiManager = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
@@ -1519,12 +1373,6 @@ class MusicService :
         if (needNetwork) acquireWifiLock() else releaseWifiLock()
     }
 
-    /**
-     * Releases the Wi-Fi lock when playback is paused, stopped, or playing offline media.
-     *
-     * Releasing the lock allows the device to return to normal Wi-Fi power-saving
-     * behaviour, preserving battery when music is not streaming over Wi-Fi.
-     */
     private fun releaseWifiLock() {
         if (wifiLock?.isHeld == true) {
             wifiLock?.release()
@@ -1564,7 +1412,6 @@ class MusicService :
     private fun waitOnNetworkError() {
         if (waitingForNetworkConnection.value) return
 
-        
         if (retryCount >= MAX_RETRY_COUNT) {
             Timber.tag(TAG).w("Max retry count ($MAX_RETRY_COUNT) reached, stopping playback")
             stopOnError()
@@ -1574,10 +1421,9 @@ class MusicService :
 
         waitingForNetworkConnection.value = true
 
-        
         retryJob?.cancel()
         retryJob = scope.launch {
-            
+
             val delayMs = minOf(3000L * (1 shl retryCount), 30000L)
             Timber.tag(TAG).d("Waiting ${delayMs}ms before retry attempt ${retryCount + 1}/$MAX_RETRY_COUNT")
             delay(delayMs)
@@ -1594,20 +1440,17 @@ class MusicService :
         retryJob?.cancel()
 
         if (player.currentMediaItem != null) {
-            
-            
+
             if (retryCount > 3) {
                 Timber.tag(TAG).d("Retry count > 3, attempting to refresh stream URL")
                 val currentPosition = player.currentPosition
                 player.seekTo(player.currentMediaItemIndex, currentPosition)
             }
             player.prepare()
-            
-            
+
         }
     }
 
-    /** Returns whether it moved on to another song; false means it paused instead. */
     private fun skipOnError(): Boolean {
 
         consecutivePlaybackErr += 2
@@ -1706,7 +1549,7 @@ class MusicService :
                 if (song.song.duration == -1) {
                     updatedSong = updatedSong.copy(duration = duration)
                 }
-                
+
                 if (song.song.isVideo != mediaMetadata.isVideoSong) {
                     updatedSong = updatedSong.copy(isVideo = mediaMetadata.isVideoSong)
                 }
@@ -1736,10 +1579,6 @@ class MusicService :
         }
     }
 
-    /**
-     * @param prepare false leaves a queue without a preload item unprepared until something
-     * asks to play it; see [restoredQueueAwaitingPrepare].
-     */
     fun playQueue(
         queue: Queue,
         playWhenReady: Boolean = true,
@@ -1747,7 +1586,6 @@ class MusicService :
         startPositionMs: Long = 0L,
     ) {
         if (!scope.isActive) scope = CoroutineScope(Dispatchers.Main) + Job()
-
 
         if (!playerInitialized.value) {
             Timber.tag(TAG).w("playQueue called before player initialization, queuing request")
@@ -1779,10 +1617,10 @@ class MusicService :
         if (!persistShuffleAcrossQueues) {
             player.shuffleModeEnabled = false
         }
-        
+
         originalQueueSize = 0
         if (queue.preloadItem != null) {
-            // A start position comes from listen-along and timestamped links.
+
             player.setMediaItem(queue.preloadItem!!.toMediaItem(), startPositionMs.coerceAtLeast(0L))
             player.prepare()
             player.playWhenReady = playWhenReady
@@ -1796,12 +1634,9 @@ class MusicService :
                             .filterExplicit(cachedHideExplicit)
                             .filterVideoSongs(cachedHideVideoSongsEffective)
                     }.let { personaliseRadioHead(queue, it) }
-                // Another queue was started while this one loaded. Applying this one now would replace it:
-                // a deep link was overwritten by the queue restored at launch this way.
+
                 if (generation != playQueueGeneration) return@launch
-                // Only if the listener has moved on from the song it started with. An idle player is
-                // not that: a first stream often fails once and retries, and dropping the list then
-                // left the queue holding that one song.
+
                 if (queue.preloadItem != null && player.currentMediaItem?.mediaId != queue.preloadItem?.id) return@launch
                 if (initialStatus.title != null) {
                     queueTitle = initialStatus.title
@@ -1813,8 +1648,7 @@ class MusicService :
 
                 originalQueueSize = initialStatus.items.size
                 if (queue.preloadItem != null) {
-                    // YouTube's list around the song already playing, found by its id: the list may
-                    // not have it where it says, or at all (a radio standing in for a bare song)
+
                     val items = initialStatus.items
                     val at = items.indexOfFirst { it.mediaId == queue.preloadItem?.id }
                     if (at >= 0) {
@@ -1838,7 +1672,6 @@ class MusicService :
                     player.playWhenReady = playWhenReady
                 }
 
-
                 if (player.shuffleModeEnabled) {
                     val shufflePlaylistFirst = cachedShufflePlaylistFirst
                     applyShuffleOrder(player.currentMediaItemIndex, player.mediaItemCount, shufflePlaylistFirst)
@@ -1846,7 +1679,7 @@ class MusicService :
                 updateQueuePageStatus(queue)
             } finally {
                 queueLoadsInFlight--
-                // The queue is in place: one that starts on its last songs gets what follows now.
+
                 if (isActive && generation == playQueueGeneration) {
                     loadQueuePageIfRunningLow()
                     continueWhenRunningOut()
@@ -1855,31 +1688,14 @@ class MusicService :
         }
     }
 
-    /**
-     * True while the player holds the queue restored at launch and has not been prepared
-     * for it. Cleared by the first request to play, or by any new queue. Main thread only.
-     */
     private var restoredQueueAwaitingPrepare = false
 
-    /**
-     * The current queue came already shuffled (Smart Shuffle), so shuffle mode plays it in
-     * its own order instead of reshuffling it. Cleared by the next queue, a radio replacing
-     * what is up next, or the user turning shuffle on. Main thread only.
-     */
     private var queueIsPreShuffled = false
 
-    /**
-     * Counts [playQueue] calls, so a queue whose initial status arrives after a newer one started is
-     * dropped. Not [currentQueue]: [ensureUpNext] swaps that for a radio mid-load. Main thread only.
-     */
     private var playQueueGeneration = 0
 
     @Volatile private var fillingUpNext = false
 
-    /**
-     * [playQueue] calls whose songs have not arrived yet. A top-up that ran now would add its
-     * radio before the queue's own songs, and both would then be queued. Main thread only.
-     */
     private var queueLoadsInFlight = 0
 
     private fun autoplayAllowed() = canAutoplay(cachedAutoLoadMore, together.isFollowing, player.repeatMode)
@@ -2001,13 +1817,10 @@ class MusicService :
     private fun appendToQueue(items: List<MediaItem>, placement: ShufflePlacement) =
         insertIntoQueue(player.mediaItemCount, items, placement)
 
-    /** The song whose radio last had nothing new to add, so it is not asked for again. Main thread only. */
     private var autoplayFoundNothingFor: String? = null
 
-    /** Songs autoplay has already built a radio from in this queue. Main thread only. */
     private val autoplaySeeds = HashSet<String>()
 
-    /** The newest online song in the queue that autoplay has not built a radio from yet. */
     private fun nextAutoplaySeed(): com.shiny.music.models.MediaMetadata? {
         for (i in player.mediaItemCount - 1 downTo 0) {
             val metadata = player.getMediaItemAt(i).metadata ?: continue
@@ -2019,7 +1832,6 @@ class MusicService :
 
     private class AutoplayFind(val items: List<MediaItem>, val radio: YouTubeQueue?)
 
-    /** The seed's radio; failing that its related songs; failing that its artist's songs. */
     private suspend fun autoplayCandidates(seed: com.shiny.music.models.MediaMetadata, hideExplicit: Boolean, hideVideos: Boolean): AutoplayFind =
         withContext(Dispatchers.IO) {
             val radio = YouTubeQueue(WatchEndpoint(videoId = seed.id, playlistId = "RDAMVM${seed.id}"), seed)
@@ -2046,7 +1858,6 @@ class MusicService :
             AutoplayFind(byArtist, null)
         }
 
-    /** Songs still to play after the current one, in the order they will play (shuffle included), counted up to [limit]. */
     private fun upcomingInPlayOrder(limit: Int): Int {
         val timeline = player.currentTimeline
         var index = player.currentMediaItemIndex
@@ -2060,14 +1871,6 @@ class MusicService :
         return count
     }
 
-    /**
-     * Autoplay without the Queue pane. [ensureUpNext] was only ever called by that pane, so
-     * with it closed a playlist, an album or the liked songs simply stopped after the last
-     * song. This runs whenever the song or the queue changes: once the queue is down to its
-     * last few songs and has no more of its own, it lines up the current song's radio.
-     * Not while paused (the queue restored at launch asks for nothing until it is played),
-     * and not with a repeat mode on: that queue was asked to come round again.
-     */
     private fun continueWhenRunningOut() {
         if (!playerInitialized.value || !canAutoplay(cachedAutoLoadMore, together.isFollowing, player.repeatMode)) return
         if (!player.playWhenReady) return
@@ -2079,7 +1882,6 @@ class MusicService :
         if (offline) continueOffline() else ensureUpNext()
     }
 
-    /** Autoplay with no radio to ask: a phone file, or no connection. Goes on with the songs that play offline, same artist first. */
     private fun continueOffline(minimum: Int = 15) {
         if (!playerInitialized.value || fillingUpNext || queueLoadsInFlight > 0) return
         val current = player.currentMetadata ?: return
@@ -2106,20 +1908,14 @@ class MusicService :
         }
     }
 
-    /**
-     * Keeps at least [minimum] songs queued after the current one, so Up Next always has
-     * something to show. Pages the current queue first; once that has run dry — a single
-     * song, the end of an album — tops up with the current song's radio, skipping
-     * anything already queued. Only with Autoplay on, and never while a load is in flight.
-     */
     fun ensureUpNext(minimum: Int = 15) {
         if (!playerInitialized.value || fillingUpNext || queueLoadsInFlight > 0 || queuePageLoadJob?.isActive == true) return
-        // Following a Listen Together host: the room decides what comes next.
+
         if (!canAutoplay(cachedAutoLoadMore, together.isFollowing, player.repeatMode)) return
         if (cachedDisableLoadMoreWhenRepeatAll && player.repeatMode == REPEAT_MODE_ALL) return
         val current = player.currentMetadata ?: return
         val requestVersion = autoplayRequestVersion
-        // In play order: with shuffle on, the song at the last index can be the first to play.
+
         fun upcoming() = upcomingInPlayOrder(minimum)
         if (upcoming() >= minimum) return
         if (current.id.isLocalMediaId() || !isNetworkConnected.value) {
@@ -2152,13 +1948,12 @@ class MusicService :
                     updateQueuePageStatus()
                 }
 
-                // A file on the phone has no radio, and offline there is nothing to ask.
                 if (requestIsCurrent() && upcoming() < minimum && player.currentMetadata?.id == current.id &&
                     !current.id.isLocalMediaId() && isNetworkConnected.value
                 ) {
                     var added = false
                     var tries = 0
-                    // a radio from the queue's newest song not asked yet, so the music keeps moving on
+
                     while (!added && tries++ < 4 && requestIsCurrent() && generation == playQueueGeneration) {
                         val seed = nextAutoplaySeed() ?: break
                         autoplaySeeds += seed.id
@@ -2170,7 +1965,7 @@ class MusicService :
                         if (fresh.isEmpty()) continue
                         appendToQueue(fresh, ShufflePlacement.End)
                         added = true
-                        // Later top-ups page that radio once the original queue is spent.
+
                         val radio = found.radio
                         if (radio != null && !currentQueue.hasNextPage()) {
                             currentQueue = radio
@@ -2186,11 +1981,6 @@ class MusicService :
         }
     }
 
-    /**
-     * Applies the Queue pane's choice immediately, rather than waiting for its asynchronous
-     * DataStore write to come back through the preference collector. Invalidating the request
-     * version also prevents a radio/page fetch begun before an off toggle from appending later.
-     */
     fun setAutoplayEnabled(enabled: Boolean) {
         updateAutoplayEnabled(enabled)
         scope.launch {
@@ -2207,7 +1997,7 @@ class MusicService :
     }
 
     fun startRadioSeamlessly() {
-        
+
         if (!playerInitialized.value) {
             Timber.tag(TAG).w("startRadioSeamlessly called before player initialization")
             return
@@ -2219,7 +2009,7 @@ class MusicService :
         val currentMediaId = currentMediaMetadata.id
 
         scope.launch(SilentHandler) {
-            
+
             val radioQueue = YouTubeQueue(
                 endpoint = WatchEndpoint(
                     videoId = currentMediaId
@@ -2237,7 +2027,6 @@ class MusicService :
                     queueTitle = initialStatus.title
                 }
 
-                
                 val radioItems = personalise(
                     initialStatus.items.filter { item -> item.mediaId != currentMediaId },
                     RecSurface.Radio,
@@ -2261,7 +2050,7 @@ class MusicService :
                 currentQueue = radioQueue
                 updateQueuePageStatus()
             } catch (e: Exception) {
-                
+
                 try {
                     val nextResult = withContext(Dispatchers.IO) {
                         YouTube.next(WatchEndpoint(videoId = currentMediaId)).getOrNull()
@@ -2291,7 +2080,7 @@ class MusicService :
                         }
                     }
                 } catch (_: Exception) {
-                    
+
                 }
             }
         }
@@ -2312,7 +2101,7 @@ class MusicService :
             !(cachedDisableLoadMoreWhenRepeatAll && player.repeatMode == REPEAT_MODE_ALL)) {
             scope.launch(SilentHandler) {
                 try {
-                    
+
                     YouTube.next(WatchEndpoint(playlistId = playlistId))
                         .onSuccess { firstResult ->
                             YouTube.next(WatchEndpoint(playlistId = firstResult.endpoint.playlistId))
@@ -2322,7 +2111,7 @@ class MusicService :
                                     }
                                 }
                                 .onFailure {
-                                    
+
                                     if (firstResult.items.isNotEmpty()) {
                                         automixItems.value = firstResult.items.map { song ->
                                             song.toMediaItem()
@@ -2331,10 +2120,10 @@ class MusicService :
                                 }
                         }
                         .onFailure {
-                            
+
                             val currentSong = player.currentMetadata
                             if (currentSong != null) {
-                                
+
                                 YouTube.next(WatchEndpoint(
                                     videoId = currentSong.id
                                 )).onSuccess { radioResult ->
@@ -2345,7 +2134,7 @@ class MusicService :
                                         automixItems.value = filteredItems
                                     }
                                 }.onFailure {
-                                    
+
                                     YouTube.next(WatchEndpoint(videoId = currentSong.id)).getOrNull()?.relatedEndpoint?.let { relatedEndpoint ->
                                         YouTube.related(relatedEndpoint).onSuccess { relatedPage ->
                                             val relatedItems = relatedPage.songs
@@ -2361,7 +2150,7 @@ class MusicService :
                             }
                         }
                 } catch (_: Exception) {
-                    
+
                 }
             }
         }
@@ -2602,12 +2391,10 @@ class MusicService :
                 val isInLibrary = it.song.inLibrary != null
                 val token = if (isInLibrary) it.song.libraryRemoveToken else it.song.libraryAddToken
 
-                
                 token?.let { feedbackToken ->
                     YouTube.feedback(listOf(feedbackToken))
                 }
 
-                
                 database.query {
                     update(it.song.toggleLibrary())
                 }
@@ -2625,9 +2412,8 @@ class MusicService :
                     update(song)
                     syncUtils.likeSong(song)
 
-                    
                     if (cachedAutoDownloadOnLike && song.liked) {
-                        
+
                         val downloadRequest =
                             androidx.media3.exoplayer.offline.DownloadRequest
                                 .Builder(song.id, song.id.toUri())
@@ -2659,7 +2445,6 @@ class MusicService :
             return
         }
 
-        
         if (loudnessEnhancer == null) {
             try {
                 loudnessEnhancer = LoudnessEnhancer(audioSessionId)
@@ -2689,7 +2474,6 @@ class MusicService :
                     Timber.tag(TAG).d("Audio normalization enabled: $normalizeAudio")
                     Timber.tag(TAG).d("Format loudnessDb: ${format?.loudnessDb}, perceptualLoudnessDb: ${format?.perceptualLoudnessDb}")
 
-                    
                     val loudness = format?.loudnessDb ?: format?.perceptualLoudnessDb
 
                     withContext(Dispatchers.Main) {
@@ -2768,7 +2552,7 @@ class MusicService :
         mediaItem: MediaItem?,
         reason: Int,
     ) {
-        // Measurement only (debug builds plant Timber's tree): start mark for skip timing.
+
         Timber.tag("fix403").d("media.transition item=${mediaItem?.mediaId} reason=$reason")
         socialPresencePublisher.notifyChanged()
 
@@ -2780,13 +2564,8 @@ class MusicService :
 
         discordUpdateJob?.cancel()
 
-
-        
-        
-        
         loadQueuePageIfRunningLow(isRepeatTransition = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
         if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) continueWhenRunningOut()
-
 
         if (cachedPersistentQueue) {
             saveQueueToDisk()
@@ -2796,11 +2575,10 @@ class MusicService :
     override fun onPlaybackStateChanged(
         @Player.State playbackState: Int,
     ) {
-        
+
         if (playbackState == Player.STATE_ENDED) {
             if (cachedRepeatMode == REPEAT_MODE_ALL && player.mediaItemCount > 0) {
-                // Media3 normally loops before STATE_ENDED. This is only a recovery path;
-                // preserve its shuffle order instead of incorrectly jumping to physical item 0.
+
                 val first = player.currentTimeline.getFirstWindowIndex(player.shuffleModeEnabled)
                 player.seekTo(if (first == C.INDEX_UNSET) 0 else first, 0)
                 player.prepare()
@@ -2810,7 +2588,6 @@ class MusicService :
             }
         }
 
-        
         if (cachedPersistentQueue && !isSilenceSkipping) {
             saveQueueToDisk()
         }
@@ -2825,7 +2602,6 @@ class MusicService :
             if (listenTracker.current == null) beginListen(player.currentMediaItem)
             player.duration.takeIf { it != C.TIME_UNSET }?.let(listenTracker::setDuration)
 
-            
             player.currentMediaItem?.mediaId?.let { mediaId ->
                 if ((currentMediaIdRetryCount[mediaId] ?: 0) == 0) return@let
                 retryBudgetJob?.cancel()
@@ -2842,9 +2618,7 @@ class MusicService :
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-        
-        // Whichever path asks to play the queue restored at launch — the app, the
-        // notification, a headset button — this is where it finally gets prepared.
+
         if (playWhenReady && restoredQueueAwaitingPrepare) {
             restoredQueueAwaitingPrepare = false
             if (player.playbackState == STATE_IDLE && player.mediaItemCount > 0) {
@@ -2868,20 +2642,16 @@ class MusicService :
         if (headless) watchHeadlessPause()
     }
 
-    // The next-song preload waits for audio. Started at the play request, it resolved the next song
-    // alongside the one just tapped, and on a cold resume began before it.
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         listenTracker.setPlaying(isPlaying)
         if (isPlaying) {
             preloadUpcomingItems()
-            // The queue restored at launch, played from its last song.
+
             continueWhenRunningOut()
         }
         socialPresencePublisher.notifyChanged()
     }
 
-    // A queue started from a tap adds the songs after the first one about a second after that one
-    // starts playing, when onIsPlayingChanged has already found nothing to preload.
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
         if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && player.isPlaying) {
             preloadUpcomingItems()
@@ -2907,10 +2677,7 @@ class MusicService :
             val isBufferingOrReady =
                 player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_READY
             if (isBufferingOrReady && player.playWhenReady) {
-                // Every way playback starts passes through here: a tap, the widget, a network
-                // retry, a Bluetooth reconnect, Listen Together. During a call focus is only
-                // granted once the call ends, and music that played on regardless was muted
-                // by the system and kept the ringtone down with it, so the call went unheard.
+
                 if (isPhoneCallActive() || !requestAudioFocus()) {
                     holdPlaybackForCall()
                 } else {
@@ -2924,7 +2691,6 @@ class MusicService :
             currentMediaMetadata.value = player.currentMetadata
         }
 
-        
         if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED)) {
             updateWidgetUI(player.isPlaying)
             if (player.isPlaying) {
@@ -2937,8 +2703,6 @@ class MusicService :
             updateWakeAndWifiLock()
         }
 
-        
-        // Discord presence follows playback: song changes, pause and resume, seeks, buffering, stop.
         if (events.containsAny(
                 Player.EVENT_IS_PLAYING_CHANGED,
                 Player.EVENT_PLAY_WHEN_READY_CHANGED,
@@ -2954,7 +2718,7 @@ class MusicService :
     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
         updateNotification()
         if (shuffleModeEnabled) {
-            // Turning shuffle on is asking for a new shuffle, Smart Shuffle queue or not.
+
             queueIsPreShuffled = false
             if (player.mediaItemCount == 0) return
 
@@ -2967,7 +2731,6 @@ class MusicService :
         }
         queueUndo.value = null
 
-
         if (cachedRememberShuffleAndRepeat) {
             scope.launch {
                 dataStore.edit { settings ->
@@ -2976,15 +2739,13 @@ class MusicService :
             }
         }
 
-        
         if (cachedPersistentQueue) {
             saveQueueToDisk()
         }
     }
 
     override fun onRepeatModeChanged(repeatMode: Int) {
-        // Completion callbacks can arrive before the asynchronous preference write is observed.
-        // Keep their decision in lockstep with the player the button just changed.
+
         cachedRepeatMode = repeatMode
         updateNotification()
         updateQueuePageStatus()
@@ -2994,13 +2755,11 @@ class MusicService :
             }
         }
 
-        
         if (cachedPersistentQueue) {
             saveQueueToDisk()
         }
     }
 
-    
     private fun applyShuffleOrder(
         currentIndex: Int,
         totalCount: Int,
@@ -3010,7 +2769,7 @@ class MusicService :
         if (currentIndex !in 0 until totalCount) return
 
         if (queueIsPreShuffled) {
-            // The queue order is the shuffle: songs added later play after it, in turn.
+
             player.setShuffleOrder(DefaultShuffleOrder(IntArray(totalCount) { it }, System.currentTimeMillis()))
             return
         }
@@ -3028,12 +2787,11 @@ class MusicService :
         super.onPlaybackParametersChanged(playbackParameters)
         if (playbackParameters.speed != lastPlaybackSpeed) {
             lastPlaybackSpeed = playbackParameters.speed
-            // The activity's timestamps assume normal speed: publish them again once the speed settles.
+
             scheduleDiscordPresenceSync(delayMs = 1_000L)
         }
     }
 
-    
     private fun getHttpResponseCode(error: PlaybackException): Int? {
         var cause: Throwable? = error.cause
         while (cause != null) {
@@ -3045,19 +2803,16 @@ class MusicService :
         return null
     }
 
-    
     private fun isExpiredUrlError(error: PlaybackException): Boolean {
         val responseCode = getHttpResponseCode(error)
         return responseCode == 403
     }
 
-    
     private fun isRangeNotSatisfiableError(error: PlaybackException): Boolean {
         val responseCode = getHttpResponseCode(error)
         return responseCode == 416
     }
 
-    
     private fun isPageReloadError(error: PlaybackException): Boolean {
         val errorMessage = error.message?.lowercase() ?: ""
         val causeMessage = error.cause?.message?.lowercase() ?: ""
@@ -3079,12 +2834,6 @@ class MusicService :
         }
     }
 
-    /**
-     * The network failure anywhere in [error]'s cause chain. Checking only the top level missed
-     * nearly all of them: an exception thrown while resolving reaches the player wrapped in
-     * UnexpectedLoaderException with code IO_UNSPECIFIED, so an offline skip was treated as
-     * cache corruption, retried three times, and skipped, working through the queue.
-     */
     private fun networkCauseIn(error: PlaybackException): Throwable? {
         var cause: Throwable? = error
         var depth = 0
@@ -3104,7 +2853,6 @@ class MusicService :
         return null
     }
 
-    /** Whether a [SecurityException] is anywhere in [error]'s cause chain: the system refused Shiny the file. */
     private fun securityCauseIn(error: PlaybackException): Boolean {
         var cause: Throwable? = error
         var depth = 0
@@ -3124,7 +2872,6 @@ class MusicService :
                 networkCauseIn(error) != null
     }
 
-    
     private fun isAudioRendererError(error: PlaybackException): Boolean {
         return error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED ||
                 error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
@@ -3142,7 +2889,6 @@ class MusicService :
     override fun onPlayerError(error: PlaybackException) {
         super.onPlayerError(error)
 
-        
         if (!playerInitialized.value) {
             Timber.tag(TAG).e(error, "Player error occurred but player not initialized")
             return
@@ -3151,7 +2897,7 @@ class MusicService :
         val mediaId = player.currentMediaItem?.mediaId
         listenTracker.end(EndReason.Failed)
         Timber.tag(TAG).w(error, "Player error occurred for $mediaId: errorCode=${error.errorCode}, message=${error.message}")
-        // A resolve failure was already recorded, with its cascade, by resolveStream.
+
         val resolveFailure = PlaybackHealth.resolveFailureIn(error)
         val isFallbackError = error.message?.contains("fallback", ignoreCase = true) == true
         if (!isFallbackError && resolveFailure == null) {
@@ -3159,16 +2905,11 @@ class MusicService :
         }
         retryBudgetJob?.cancel()
 
-        // A file on the phone that could not be opened. There is no stream to resolve again and
-        // no cache to clear, so the recoveries below only failed the same way three more times,
-        // song after song, until the queue gave up; offline, they waited for a connection the
-        // file never needed.
         if (mediaId != null && mediaId.isLocalMediaId() &&
             (error as? ExoPlaybackException)?.type == ExoPlaybackException.TYPE_SOURCE
         ) {
             if (error.errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION || securityCauseIn(error)) {
-                // Shiny may not read the phone's audio, so every file would fail the same way.
-                // Nothing is skipped: playback rests on this song while the activity asks.
+
                 Timber.tag(TAG).w("No access to the phone's audio for $mediaId, asking for it")
                 player.pause()
                 PlaybackHealth.record(PlaybackHealth.Event.GaveUp(error.errorCodeName, "noAudioAccess", "stopped"))
@@ -3188,9 +2929,6 @@ class MusicService :
             return
         }
 
-        // Offline: nothing will play until the connection is back, so wait for it rather than
-        // spend this song's retries (and then the next song's) failing to resolve. A DNS failure
-        // counts even when Android still reports a network; it is what offline looks like here.
         if (!isNetworkConnected.value || networkCauseIn(error) is java.net.UnknownHostException) {
             Timber.tag(TAG).d("No usable network, waiting for connection")
             PlaybackHealth.record(PlaybackHealth.Event.Recovering(error.errorCodeName, "waitForNetwork", retryCount))
@@ -3198,7 +2936,6 @@ class MusicService :
             return
         }
 
-        // YouTube refused this video on every client: another cascade would get the same answer.
         if (mediaId != null && resolveFailure?.permanent == true) {
             Timber.tag(TAG).w("Song $mediaId is unavailable (${resolveFailure.status}: ${resolveFailure.reason}), not retrying")
             markSongAsFailed(mediaId)
@@ -3213,9 +2950,6 @@ class MusicService :
             return
         }
 
-        // Cached bytes are dropped only by the handlers whose error means they may be bad
-        // (416, corruption, reload). A dropped connection or an expired URL leaves them valid,
-        // and clearing them made every network blip re-download the song from the start.
         when {
             resolveFailure != null -> {
                 Timber.tag(TAG).d("Stream resolution failed (${resolveFailure.why}), resolving again")
@@ -3247,8 +2981,7 @@ class MusicService :
                 handleGenericIOError(mediaId, error, action = "network", clearCache = false)
                 return
             }
-            // Last of the specific checks: IO_UNSPECIFIED, which it matches, is also the code
-            // every wrapped loader exception arrives with, so anything above would land here.
+
             isCacheOrStreamCorruptionError(error) -> {
                 Timber.tag(TAG).d("Cache or stream corruption detected, clearing cache and refreshing URL")
                 if (mediaId != null) performAggressiveCacheClear(mediaId)
@@ -3257,7 +2990,6 @@ class MusicService :
             }
         }
 
-        
         if (error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
             Timber.tag(TAG).d("IO error detected (${error.errorCode}), attempting recovery")
@@ -3278,13 +3010,10 @@ class MusicService :
         )
     }
 
-    
     private fun performAggressiveCacheClear(mediaId: String) {
         Timber.tag(TAG).d("Performing aggressive cache clear for $mediaId")
 
-        
         forgetStreamUrl("${mediaId}_${audioQuality.name}")
-
 
         try {
             playerCache.removeResource(mediaId)
@@ -3293,7 +3022,6 @@ class MusicService :
             Timber.tag(TAG).e(e, "Failed to clear player cache for $mediaId")
         }
 
-        
         try {
             YTPlayerUtils.forceRefreshForVideo(mediaId)
             Timber.tag(TAG).d("Cleared decryption caches for $mediaId")
@@ -3302,31 +3030,26 @@ class MusicService :
         }
     }
 
-    
     private fun hasExceededRetryLimit(mediaId: String): Boolean {
         val currentRetries = currentMediaIdRetryCount[mediaId] ?: 0
         return currentRetries >= MAX_RETRY_PER_SONG
     }
 
-    
     private fun incrementRetryCount(mediaId: String) {
         val currentRetries = currentMediaIdRetryCount[mediaId] ?: 0
         currentMediaIdRetryCount[mediaId] = currentRetries + 1
         Timber.tag(TAG).d("Retry count for $mediaId: ${currentRetries + 1}/$MAX_RETRY_PER_SONG")
     }
 
-    
     private fun resetRetryCount(mediaId: String) {
         currentMediaIdRetryCount.remove(mediaId)
         recentlyFailedSongs.remove(mediaId)
     }
 
-    
     private fun markSongAsFailed(mediaId: String) {
         recentlyFailedSongs.add(mediaId)
         currentMediaIdRetryCount.remove(mediaId)
 
-        
         failedSongsClearJob?.cancel()
         failedSongsClearJob = scope.launch {
             delay(5 * 60 * 1000L) 
@@ -3335,7 +3058,6 @@ class MusicService :
         }
     }
 
-    
     private fun handleAudioRendererError(mediaId: String?) {
         if (mediaId == null) {
             handleFinalFailure()
@@ -3353,11 +3075,8 @@ class MusicService :
                 player.pause()
                 Timber.tag(TAG).d("Paused playback due to AudioTrack error")
 
-                
-                
                 delay(RETRY_DELAY_MS * 3) 
 
-                
                 if (!playerInitialized.value) {
                     Timber.tag(TAG).w("Player no longer initialized, aborting AudioTrack recovery")
                     return@launch
@@ -3365,14 +3084,13 @@ class MusicService :
 
                 val currentIndex = player.currentMediaItemIndex
                 if (currentIndex != C.INDEX_UNSET) {
-                    
+
                     val currentPosition = player.currentPosition
                     player.seekTo(currentIndex, currentPosition)
                     player.prepare()
 
                     Timber.tag(TAG).d("Retrying playback for $mediaId after AudioTrack error")
 
-                    
                     if (wasPlaying) {
                         delay(500) 
                         if (hasAudioFocus && playerInitialized.value) {
@@ -3390,7 +3108,6 @@ class MusicService :
         }
     }
 
-    
     private fun handleRangeNotSatisfiableError(mediaId: String?) {
         if (mediaId == null) {
             handleFinalFailure()
@@ -3405,8 +3122,6 @@ class MusicService :
 
             performAggressiveCacheClear(mediaId)
 
-
-
             val currentIndex = player.currentMediaItemIndex
             player.seekTo(currentIndex, 0)
             player.prepare()
@@ -3415,7 +3130,6 @@ class MusicService :
         }
     }
 
-    
     private fun handlePageReloadError(mediaId: String?) {
         if (mediaId == null) {
             handleFinalFailure()
@@ -3429,10 +3143,8 @@ class MusicService :
         retryJob = scope.launch {
             Timber.tag(TAG).d("Handling page reload error for $mediaId")
 
-            
             performAggressiveCacheClear(mediaId)
 
-            
             val currentPosition = player.currentPosition
             val currentIndex = player.currentMediaItemIndex
             player.seekTo(currentIndex, currentPosition)
@@ -3442,7 +3154,6 @@ class MusicService :
         }
     }
 
-    
     private fun handleExpiredUrlError(mediaId: String?, error: PlaybackException?, action: String) {
         if (mediaId == null) {
             handleFinalFailure(error)
@@ -3452,11 +3163,9 @@ class MusicService :
         incrementRetryCount(mediaId)
         recordRecovery(error, action, mediaId)
 
-        
         forgetStreamUrl("${mediaId}_${audioQuality.name}")
         Timber.tag(TAG).d("Cleared cached URL for $mediaId")
 
-        
         try {
             YTPlayerUtils.forceRefreshForVideo(mediaId)
         } catch (e: Exception) {
@@ -3466,7 +3175,6 @@ class MusicService :
         retryJob?.cancel()
         retryJob = scope.launch {
 
-            
             val currentPosition = player.currentPosition
             val currentIndex = player.currentMediaItemIndex
             player.seekTo(currentIndex, currentPosition)
@@ -3476,7 +3184,6 @@ class MusicService :
         }
     }
 
-    
     private fun handleGenericIOError(
         mediaId: String?,
         error: PlaybackException?,
@@ -3497,13 +3204,11 @@ class MusicService :
             if (clearCache) {
                 performAggressiveCacheClear(mediaId)
             } else {
-                // Only the URL goes: the next load resolves afresh, the audio already on disk stays.
+
                 forgetStreamUrl("${mediaId}_${audioQuality.name}")
             }
-            // 0.5 s, 1 s, 2 s: an immediate retry of a flaky connection or a rate-limited
-            // resolve mostly hits the same failure again.
-            delay(RETRY_DELAY_MS / 2 * (1L shl (attempt - 1).coerceIn(0, 3)))
 
+            delay(RETRY_DELAY_MS / 2 * (1L shl (attempt - 1).coerceIn(0, 3)))
 
             val currentPosition = player.currentPosition
             val currentIndex = player.currentMediaItemIndex
@@ -3514,12 +3219,6 @@ class MusicService :
         }
     }
 
-    
-    /**
-     * Gives up on the current song: skips it (the default) or pauses, and tells the listener
-     * which song it was. Before, the Liquid UI showed nothing at all, so a failure looked like
-     * the app had simply stopped.
-     */
     private fun handleFinalFailure(
         error: PlaybackException? = player.playerError,
         why: String = "recoveryFailed",
@@ -3572,14 +3271,12 @@ class MusicService :
                     .Factory()
                     .setCache(playerCache)
                     .setUpstreamDataSourceFactory(
-                        // Shared with the resolver's probe so playback reuses its connection;
-                        // HTTP/3 through Cronet on the Play build, OkHttp otherwise.
+
                         com.shiny.music.utils.StreamTransport.dataSourceFactory
                     )
             ).setCacheWriteDataSinkFactory(null)
             .setFlags(FLAG_IGNORE_CACHE_ON_ERROR)
 
-    
     private var isSilenceSkipping = false
 
     private fun handleLongSilenceDetected() {
@@ -3587,7 +3284,7 @@ class MusicService :
         if (silenceSkipJob?.isActive == true) return
 
         silenceSkipJob = scope.launch {
-            
+
             delay(200)
             performInstantSilenceSkip()
         }
@@ -3607,7 +3304,6 @@ class MusicService :
 
                 if (target <= current) break
 
-                
                 silenceProcessor.resetTracking()
                 player.seekTo(target)
                 hops++
@@ -3631,7 +3327,6 @@ class MusicService :
         return runBlocking(Dispatchers.IO) { database.song(mediaId).firstOrNull() }
     }
 
-    /** The current song for [com.shiny.music.social.SocialPresencePublisher]. Main thread. */
     private fun socialPlaybackSnapshot(): com.shiny.music.social.PlaybackSnapshot? {
         val metadata = player.currentMetadata ?: return null
         return com.shiny.music.social.PlaybackSnapshot(
@@ -3648,7 +3343,6 @@ class MusicService :
         )
     }
 
-    /** Publishes or clears Discord presence to match playback once the player has settled for [delayMs]. */
     private fun scheduleDiscordPresenceSync(delayMs: Long = 750L) {
         discordUpdateJob?.cancel()
         discordUpdateJob = scope.launch {
@@ -3657,11 +3351,6 @@ class MusicService :
         }
     }
 
-    /**
-     * Shown while a track plays or buffers, and while paused if the user wants paused songs shown.
-     * Cleared when playback is stopped or ended, when paused (by default), and when Discord is
-     * turned off or disconnected. Main thread.
-     */
     private suspend fun syncDiscordPresence() {
         val state = player.playbackState
         val hasTrack = player.currentMediaItem != null && state != Player.STATE_IDLE && state != Player.STATE_ENDED
@@ -3700,19 +3389,15 @@ class MusicService :
                 } catch (e: java.io.FileNotFoundException) {
                     throw androidx.media3.common.PlaybackException("Local file deleted", e, androidx.media3.common.PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
                 }
-                // A SecurityException (the song is in the library, but this install may not read
-                // the phone's audio) is left to propagate: as an IOException the loader would
-                // retry it for three seconds first. onPlayerError finds it in the cause chain.
+
                 return@Factory dataSpec
             }
 
-
-            
             var shouldBypassCache = bypassCacheForQualityChange.contains(mediaId)
             var verifyCachedFormat = false
-            
+
             val dbFormat = runBlocking(Dispatchers.IO) { database.format(mediaId).firstOrNull() }
-            
+
             val cachedLength = androidx.media3.datasource.cache.ContentMetadata.getContentLength(downloadCache.getContentMetadata(mediaId))
                 .takeIf { it != androidx.media3.common.C.LENGTH_UNSET.toLong() } ?: dbFormat?.contentLength ?: -1L
             val isFullyDownloaded = cachedLength > 0 && downloadCache.isCached(mediaId, 0, cachedLength)
@@ -3722,10 +3407,8 @@ class MusicService :
             }
             val lockedQuality = activeQualityInCache ?: audioQuality
 
-
             if (!shouldBypassCache) {
-                // A download in the listener's folder. If its file is gone or unreachable this
-                // is null and the song streams like any other rather than failing.
+
                 if (downloadFolderStore.readableDocument(mediaId) != null) {
                     scope.launch(Dispatchers.IO) { recoverSong(mediaId, isOfflinePlayback = true) }
                     return@Factory dataSpec.withUri(com.shiny.music.downloads.DownloadFolderStore.playbackUri(mediaId))
@@ -3748,7 +3431,7 @@ class MusicService :
                         scope.launch(Dispatchers.IO) { recoverSong(mediaId, isOfflinePlayback = true) }
                         return@Factory dataSpec.withUri(it.toUri())
                     }
-                    // Fall through to fetch real URL since it's only partially downloaded
+
                 }
 
                 if (playerCache.isCached(mediaId, dataSpec.position, CHUNK_LENGTH)) {
@@ -3756,8 +3439,7 @@ class MusicService :
                         scope.launch(Dispatchers.IO) { recoverSong(mediaId, isOfflinePlayback = true) }
                         return@Factory dataSpec.withUri(it.toUri())
                     }
-                    // Cached bytes but no URL, as after every restart. Deleting them here re-downloaded
-                    // the song on each cold resume; they are checked against the resolved format below.
+
                     verifyCachedFormat = true
                 }
 
@@ -3777,7 +3459,7 @@ class MusicService :
             }.getOrElse { throwable ->
                 when (throwable) {
                     is PlaybackException -> throw throwable
-                    // Already an IOException carrying the cascade; onPlayerError reads it.
+
                     is com.shiny.music.utils.StreamResolveException -> throw throwable
 
                     is java.net.ConnectException, is java.net.UnknownHostException -> {
@@ -3810,9 +3492,7 @@ class MusicService :
             run {
                 val format = nonNullPlayback.format
                 if (verifyCachedFormat) {
-                    // Reuse cached bytes only if they are this exact stream: another quality or client
-                    // serves different bytes under the same key, and mixing them corrupts the audio.
-                    // The cache records each stream's total length, which differs between formats.
+
                     val cachedLength = androidx.media3.datasource.cache.ContentMetadata.getContentLength(playerCache.getContentMetadata(mediaId))
                     if (cachedLength > 0 && cachedLength == format.contentLength) {
                         Timber.tag(TAG).d("Cached audio kept for $mediaId: length $cachedLength matches the resolved format")
@@ -3821,9 +3501,9 @@ class MusicService :
                         playerCache.removeResource(mediaId)
                     }
                 }
-                
+
                 var targetCacheKey = mediaId
-                
+
                 if (dbFormat != null && shouldBypassCache) {
                     Timber.tag(TAG).i("Bypassed cache. Using custom cache key to prevent intercept.")
                     targetCacheKey = "${mediaId}_diff"
@@ -3857,7 +3537,6 @@ class MusicService :
                 }
                 scope.launch(Dispatchers.IO) { recoverSong(mediaId, nonNullPlayback) }
 
-                
                 if (bypassCacheForQualityChange.remove(mediaId)) {
                     Timber.tag("MusicService").d("Cleared bypass cache flag for $mediaId after fresh fetch")
                 }
@@ -3901,14 +3580,9 @@ class MusicService :
                 ).build()
         }
 
-    /** Whether the sound effects need the audio to go through the processors (and not be offloaded). */
     private fun fxNeedsProcessing(fx: com.shiny.music.eq.fx.SoundFxSettings): Boolean =
         fx.needsDsp || fx.speed != 1f || fx.playerPitch != 1f
 
-    /**
-     * The speed and pitch the sound effects ask for, or null while Listen Together sets them
-     * (everyone in a session plays at the host's speed). A/B's "original" is normal speed.
-     */
     private fun fxPlaybackParameters(): PlaybackParameters? {
         if (together.state.value.active) return null
         if (!com.shiny.music.eq.fx.SoundFxEngine.enabled.value) return PlaybackParameters.DEFAULT
@@ -3920,11 +3594,6 @@ class MusicService :
         )
     }
 
-    /**
-     * Moves [target]'s speed and pitch to the effects' values. A big change (0.80× → 0.60×)
-     * goes in a few short steps rather than one jump; each step is a clean handover in the
-     * player's time-stretcher, and the position the UI shows stays right throughout.
-     */
     private suspend fun glideToFxParameters(target: ExoPlayer) {
         val wanted = fxPlaybackParameters() ?: return
         val from = try { target.playbackParameters } catch (e: Exception) { return }
@@ -3987,7 +3656,6 @@ class MusicService :
 
     private fun upNextSurface() = if (autoplayRadio) RecSurface.Autoplay else RecSurface.Radio
 
-    // youtube's up next keeps its own order; only what the listener turned down drops out
     private suspend fun personalise(items: List<MediaItem>, surface: RecSurface, limit: Int = items.size): List<MediaItem> {
         if (items.isEmpty() || limit <= 0) return emptyList()
         val picks = intelligence.filterUpNext(items, surface, limit)
@@ -4005,7 +3673,7 @@ class MusicService :
     }
 
     private fun registerListen(mediaId: String) {
-        // Local files have no YouTube history to add to; asking only failed.
+
         if (!mediaId.isLocalMediaId() && !cachedPauseListenHistory) {
             CoroutineScope(Dispatchers.IO).launch {
                 val playbackUrl = database.format(mediaId).first()?.playbackUrl
@@ -4021,36 +3689,16 @@ class MusicService :
         }
     }
 
-    /**
-     * Snapshots the queue on the main thread — which is the only thread that may read the
-     * player — and writes it on IO, coalescing bursts.
-     *
-     * This is called from `onMediaItemTransition`, `onPlaybackStateChanged` and several
-     * queue mutations, so a single track change used to run three Java-serialisation
-     * passes over the entire queue and three file writes *on the main thread*, more than
-     * once. On a long queue that is tens of milliseconds of dropped frames at exactly the
-     * moment the user is watching the artwork and title change — and it landed on the
-     * same thread that must service the audio renderer's callbacks.
-     *
-     * The snapshot must stay synchronous (ExoPlayer is thread-confined); only the
-     * serialisation and the writes move off. [saveQueueJob] collapses a burst of calls
-     * into one write, and each new call supersedes an unfinished one because the newer
-     * snapshot is strictly more current.
-     */
     private fun saveQueueToDisk() {
         val snapshot = queueSnapshot() ?: return
         saveQueueJob?.cancel()
         saveQueueJob = scope.launch(Dispatchers.IO) {
-            // Lets a burst of transitions settle into one write instead of three-per-event.
+
             delay(QUEUE_SAVE_DEBOUNCE_MS)
             writeQueueSnapshot(snapshot)
         }
     }
 
-    /**
-     * Reads the player's current state on the calling (main) thread. Null when there is
-     * nothing to persist, in which case the persisted files have been cleared instead.
-     */
     private var savedQueueFingerprint = 0
 
     private fun queueFingerprint(): Int {
@@ -4122,8 +3770,7 @@ class MusicService :
                     mediaItemIndex = savedIndex.coerceAtMost((items.size - 1).coerceAtLeast(0)),
                     position = player.currentPosition,
                 ).let { queue ->
-                    // The saved items are in the Smart Shuffle order; this keeps shuffle mode
-                    // from reshuffling them after a restart.
+
                     if (queueIsPreShuffled && queue.queueType is QueueType.LIST) {
                         queue.copy(queueData = QueueData.PreShuffled)
                     } else {
@@ -4151,7 +3798,6 @@ class MusicService :
         val playerState: PersistPlayerState,
     )
 
-    /** Blocking write of a snapshot; call from IO, or from onDestroy where there is no later. */
     private fun writeQueueSnapshot(snapshot: QueueSnapshot) {
         try {
             val persistQueue = snapshot.queue
@@ -4198,12 +3844,11 @@ class MusicService :
         try {
             unregisterReceiver(screenStateReceiver)
         } catch (e: Exception) {
-            
+
         }
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         if (cachedPersistentQueue) {
-            // Synchronous here, unlike everywhere else: the scope is about to be
-            // cancelled, so a debounced write would simply never happen.
+
             saveQueueJob?.cancel()
             queueSnapshot()?.let { writeQueueSnapshot(it) }
         }
@@ -4230,26 +3875,18 @@ class MusicService :
         playerEqProcessors.remove(player)?.let { equalizerService.removeAudioProcessor(it) }
         listenRecorders.values.forEach { it.release() }
         listenRecorders.clear()
-        
-        
-        
+
         player.release()
         discordUpdateJob?.cancel()
         resolveScope.cancel()
         releaseSelfController()
         super.onDestroy()
-        // A notification posted outside the foreground state is not removed with the service.
+
         getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
     }
 
     override fun onBind(intent: Intent?) = super.onBind(intent) ?: binder
 
-    /**
-     * The controller this service connects to itself with. It is a binding like any other, so
-     * for as long as it is held the service outlives the app's window: paused in the background,
-     * the player and its queue stay as they were. It is also why [stopSelf] alone never ends the
-     * service, so [shutDownWithoutUi] lets go of it first.
-     */
     private var selfController: ListenableFuture<MediaController>? = null
 
     private fun holdSelfController() {
@@ -4263,19 +3900,12 @@ class MusicService :
         selfController = null
     }
 
-    /** The app's window was swiped away while a song played on: only the notification is left. */
     private var headless = false
 
-    /** Guards [shutDownWithoutUi] against the player events it causes itself. */
     private var shuttingDown = false
 
-    /** Ends a windowless service that has been left paused; see [watchHeadlessPause]. */
     private var headlessPauseJob: Job? = null
 
-    /**
-     * The app's window is open (again). Called by the activity each time it binds, which is
-     * also how an instance that was on its way out is put back to work.
-     */
     fun onUiAttached() {
         headless = false
         shuttingDown = false
@@ -4285,8 +3915,7 @@ class MusicService :
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Not passed to Media3: its version pauses and calls stopSelf(), which neither ends a
-        // service that is bound to itself nor keeps the notification from coming back.
+
         if (!::player.isInitialized) {
             stopSelf()
             return
@@ -4294,9 +3923,7 @@ class MusicService :
         val playing = player.isPlaying ||
             (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
         if (playing && !cachedStopOnTaskClear) {
-            // The song plays on behind its notification. With no window to come back to, that
-            // notification is all there is: once paused it can be swiped away at once (Media3
-            // would hold it in place for ten minutes), and swiping it away ends the service.
+
             headless = true
             setForegroundServiceTimeoutMs(0)
             Timber.tag(TAG).d("App task removed while playing; playback continues")
@@ -4306,45 +3933,27 @@ class MusicService :
         shutDownWithoutUi()
     }
 
-    /**
-     * Ends playback and the service after the app's window has gone: nothing of Shiny is left in
-     * the notification shade or the system's media controls.
-     */
     private fun shutDownWithoutUi() {
         if (shuttingDown) return
         shuttingDown = true
 
-        // Media3 keeps a notification up for any session it manages whose player still has a
-        // queue, playing or not, and posts it again after it has been cancelled. A session that
-        // is no longer the service's has none, so this is what takes it down for good; a
-        // controller that connects later (the app, Android Auto) hands the session back.
         if (isSessionAdded(mediaSession)) removeSession(mediaSession)
 
         player.pause()
         player.stop()
-        // The queue is kept. If this instance is bound again before it is destroyed, the next
-        // play request prepares it, as it does a queue restored at launch.
+
         restoredQueueAwaitingPrepare = true
 
         stopForeground(STOP_FOREGROUND_REMOVE)
         val notifications = getSystemService(NotificationManager::class.java)
         notifications?.cancel(NOTIFICATION_ID)
-        // Once more behind anything already queued on this thread that would post it again.
+
         Handler(Looper.getMainLooper()).post { notifications?.cancel(NOTIFICATION_ID) }
 
-        // With its own binding gone the service can be destroyed, and onDestroy() releases the
-        // session, which is what removes Shiny from the system's media controls.
         releaseSelfController()
         stopSelf()
     }
 
-    /**
-     * With the app's window gone, a paused song can still be resumed from its notification, and
-     * on Android versions that do not let a media notification be swiped away that notification
-     * would otherwise sit there for good. So a pause the listener chose is given as long as
-     * Media3 itself keeps a paused service ready, and then the service ends. A pause that is
-     * about to undo itself (a phone call, a Listen Together room) is left alone.
-     */
     private fun watchHeadlessPause() {
         headlessPauseJob?.cancel()
         if (!headless || shuttingDown || player.playWhenReady) return
@@ -4360,12 +3969,6 @@ class MusicService :
         }
     }
 
-    /**
-     * With the app's window gone, a player left stopped is the listener swiping the notification
-     * away (Media3 answers that with stop()), or a sleep timer running out: nothing is left to
-     * come back to. Checked a moment later, because a stream is also re-prepared through
-     * stop(), and a failed one is retried from idle.
-     */
     private fun shutDownIfStoppedWithoutUi() {
         if (!headless || shuttingDown) return
         scope.launch {
@@ -4416,7 +4019,6 @@ class MusicService :
         return super.onStartCommand(intent, flags, startId)
     }
 
-    
     private fun updateWidgetUI(isPlaying: Boolean, progressOnly: Boolean = false) {
         scope.launch {
             try {
@@ -4437,7 +4039,7 @@ class MusicService :
                     progressOnly = progressOnly,
                 )
             } catch (e: Exception) {
-                
+
             }
         }
     }
@@ -4474,9 +4076,6 @@ class MusicService :
         })
     }
 
-    
-
-
     override fun onPositionDiscontinuity(
         oldPosition: Player.PositionInfo,
         newPosition: Player.PositionInfo,
@@ -4484,40 +4083,23 @@ class MusicService :
     ) {
         if (reason == Player.DISCONTINUITY_REASON_SEEK) {
             scheduleCrossfade()
-            // Friends listening along start from the new position.
+
             socialPresencePublisher.notifyChanged()
         }
     }
 
-    /**
-     * The level both players are mixed at: the user's volume, muted or ducked as the rest
-     * of the service would set it. Read on every ramp step, so a volume change, a mute or a
-     * duck during a blend applies to the blend instead of being lost when it ends.
-     */
     private fun blendTargetVolume(): Float = when {
         isMuted.value -> 0f
         lastAudioFocusState == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> playerVolume.value * 0.2f
         else -> playerVolume.value
     }
 
-    /**
-     * How long a blend out of a track of [trackDurationMs] may last: the chosen crossfade,
-     * but never more than a third of the track, so a short song is not mostly fade. Null
-     * when that leaves too little to be worth a blend (or the length is unknown).
-     */
     private fun effectiveOverlapMs(trackDurationMs: Long): Long? {
         if (trackDurationMs == C.TIME_UNSET || trackDurationMs <= 0) return null
         val overlap = minOf(crossfadeDuration.toLong(), trackDurationMs / 3)
         return overlap.takeIf { it >= MIN_BLEND_MS }
     }
 
-    /**
-     * Waits for the prebuffered incoming track to be able to play, building it now if a
-     * queue change threw the earlier one away. Gives up — returning false, so the track
-     * change happens the ordinary way — if the incoming track fails, or if the outgoing one
-     * is about to end before there is time for a real blend. A blend is never started into
-     * a player that cannot yet make sound; that is the silence this guards against.
-     */
     private suspend fun awaitIncomingReady(outgoingMediaId: String?): Boolean {
         if (prebuffered == null) prebufferSecondaryPlayer()
         var waitedMs = 0L
@@ -4561,8 +4143,6 @@ class MusicService :
         crossfadeTriggerJob = scope.launch {
             if (triggerTime - player.currentPosition <= 0) return@launch
 
-            // Poll playback position instead of a wall-clock delay: position freezes on
-            // pause, so the trigger can't misfire while paused and get lost.
             var prebufferStarted = false
             while (isActive) {
                 if (player.currentMediaItem?.mediaId != targetMediaId) return@launch
@@ -4573,8 +4153,7 @@ class MusicService :
                     prebufferSecondaryPlayer()
                     Timber.tag(CROSSFADE_TAG).d("Preparing the next track %d ms before the blend", remaining)
                 }
-                // Coarse until the last second, then fine, so the blend starts within a frame
-                // or two of its point and the overlap is the length that was chosen.
+
                 delay(minOf(remaining, if (remaining <= 1_000L) 20L else 250L))
             }
             if (isActive && !(player.isPlaying && player.currentMediaItem?.mediaId == targetMediaId && !sleepTimer.pauseWhenSongEnd)) {
@@ -4586,8 +4165,7 @@ class MusicService :
             if (isActive && player.isPlaying && player.currentMediaItem?.mediaId == targetMediaId && !sleepTimer.pauseWhenSongEnd) {
                 if (!awaitIncomingReady(targetMediaId)) return@launch
                 if (!isActive || !player.isPlaying || player.currentMediaItem?.mediaId != targetMediaId) return@launch
-                // A late start (the incoming track needed longer) shortens the blend to what is
-                // left of the outgoing track, so the fade still ends exactly as it does.
+
                 val remaining = player.duration - player.currentPosition
                 startCrossfade(overlapMs = minOf(overlap, remaining).coerceAtLeast(MIN_BLEND_MS))
             }
@@ -4597,7 +4175,7 @@ class MusicService :
     private fun isNextItemGapless(): Boolean {
         val currentMediaItem = player.currentMediaItem ?: return false
         if (currentMediaItem.mediaId.isLocalMediaId()) {
-            return false // Allow crossfade for local media
+            return false
         }
         val current = currentMediaItem.mediaMetadata
         val nextIndex = player.nextMediaItemIndex
@@ -4622,11 +4200,6 @@ class MusicService :
         }
     }
 
-    /**
-     * Builds and prepares the secondary player ahead of the actual trigger, muted and not
-     * yet playing, so the blend doesn't have to cold-start a fresh decode/buffer right when
-     * it needs to be audible. Adopted by [startCrossfade] if it's still valid by then.
-     */
     private fun prebufferSecondaryPlayer() {
         if (isCrossfading.value || secondaryPlayer != null || prebuffered != null) return
 
@@ -4656,7 +4229,7 @@ class MusicService :
         secPlayer.volume = 0f
         secPlayer.repeatMode = savedRepeatMode
         secPlayer.shuffleModeEnabled = savedShuffleEnabled
-        secPlayer.prepare() // playWhenReady left false: buffers ahead without playing.
+        secPlayer.prepare()
 
         prebuffered = PrebufferedTransition(secPlayer, targetMediaId)
     }
@@ -4664,10 +4237,6 @@ class MusicService :
     private fun startCrossfade(overlapMs: Long) {
         if (isCrossfading.value) return
 
-        // The cached values, matching what prebufferSecondaryPlayer already used. The two
-        // read the same two preferences and must agree, or the prebuffered player is built
-        // for one target index and then rejected as stale for another; and these ran
-        // `runBlocking` on the main thread at the exact instant the blend was starting.
         val savedRepeatMode = cachedRepeatMode
 
         val targetIndex = if (savedRepeatMode == REPEAT_MODE_ONE) {
@@ -4678,11 +4247,6 @@ class MusicService :
         if (targetIndex == C.INDEX_UNSET) return
         val targetMediaId = player.getMediaItemAt(targetIndex).mediaId
 
-        // Only a player that was prepared for exactly this track and is ready to sound is
-        // blended in. Anything else — stale, failed, still loading — means no blend: the
-        // outgoing player simply advances as it would without crossfade. (This used to build
-        // a fresh player here and swap to it at once, so a slow stream faded the outgoing
-        // track out into nothing.)
         val pb = prebuffered
         if (pb == null || pb.targetMediaId != targetMediaId ||
             pb.player.playbackState != Player.STATE_READY || pb.player.playerError != null
@@ -4718,12 +4282,6 @@ class MusicService :
         _playerFlow.value = player
         secondaryPlayer = null
 
-        // The outgoing player keeps its full playlist and keeps advancing in real time
-        // while it fades out. If it reaches its own natural end before cleanupCrossfade
-        // stops it (trigger-time math off, or the fade loop lagging behind due to a
-        // scheduling hiccup), it would auto-advance on its own — playing the next track
-        // a second time, or wrapping to track 1 on repeat-all. Truncate its playlist so
-        // it has nowhere to advance to; worst case it just stops.
         try {
             val idx = currentPlayer.currentMediaItemIndex
             if (idx != C.INDEX_UNSET && idx + 1 < currentPlayer.mediaItemCount) {
@@ -4737,11 +4295,8 @@ class MusicService :
         fadingPlayer?.removeListener(this)
         fadingPlayer?.removeListener(sleepTimer)
 
-        
         player.addListener(object : Player.Listener {
-            // Follows the user's intent (play/pause), not isPlaying: the incoming player
-            // briefly not playing because it is buffering must not pause the outgoing one,
-            // or a rebuffer mid-blend would drop both tracks to silence.
+
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (isCrossfading.value && fadingPlayer != null) {
                     try {
@@ -4785,21 +4340,12 @@ class MusicService :
             timber.log.Timber.e(e, "Failed to swap player in MediaSession")
         }
 
-        // The crossfade swap moves playback to a brand-new ExoPlayer with its own
-        // audio session id, but this player's listener was attached after the
-        // seek/prepare already happened, so no EVENT_MEDIA_ITEM_TRANSITION fires for
-        // it. Without this, the LoudnessEnhancer and system-EQ session stay bound to
-        // the outgoing (soon-to-be-released) session, so the incoming track plays
-        // without normalization/EQ.
         currentMediaMetadata.value = player.currentMetadata
         listenTracker.end(EndReason.Finished)
         beginListen(player.currentMediaItem)
         listenTracker.setPlaying(true)
         val oldSessionId = fadingPlayer?.audioSessionId
-        // Keep the current enhancer (still bound to the outgoing session) alive and attached
-        // through the fade instead of releasing it, so the outgoing track stays normalized
-        // while it fades out. A fresh enhancer for the incoming session is created below.
-        // cleanupCrossfade releases this once the fade is done.
+
         try {
             fadingLoudnessEnhancer?.release()
         } catch (e: Exception) {
@@ -4822,40 +4368,18 @@ class MusicService :
             setupLoudnessEnhancer()
         }
 
-        // Never two ramps writing volumes at once. isCrossfading normally prevents a second
-        // swap, but an aborted fade can outlive its flag, and two loops fighting over the
-        // same player's volume is exactly the "overlapping audio at the wrong volume" this
-        // is supposed to avoid.
         crossfadeJob?.cancel()
         crossfadeJob = scope.launch {
             val duration = blendOverlapMs.coerceAtLeast(MIN_BLEND_MS)
-            // The players and the track this ramp was started for. Read once: `player` is a
-            // field that a skip, a previous, or another transition can repoint mid-fade, and
-            // a ramp that keeps writing into whatever `player` happens to be now would leave
-            // a track the user just skipped to sitting at a fraction of full volume.
+
             val incoming = nextPlayer
             val outgoing = currentPlayer
             val incomingItemId = incoming.currentMediaItem?.mediaId
-            // The blend is measured in the incoming track's own playback time, read every
-            // ~15ms (small enough that each gain step is inaudible). A wall-clock step count
-            // drifted with scheduling and kept fading through a pause or a rebuffer; playback
-            // time stands still for both, so the overlap is exactly `duration` of music.
+
             val incomingStart = try { incoming.currentPosition } catch (e: Exception) { 0L }
             val speed = (try { incoming.playbackParameters.speed } catch (e: Exception) { 1f })
                 .takeIf { it > 0f } ?: 1f
 
-            /**
-             * Constant-power blend. Both gains come from the *same* position in the
-             * blend, so sin²+cos² = 1 and the two tracks summed together hold a steady
-             * level all the way through.
-             *
-             * This previously ran the two curves over disjoint windows — the outgoing
-             * one finished at 60% of the blend and the incoming one only began at 40% —
-             * which threw the identity away: at the midpoint both tracks sat at 0.26,
-             * summing to about -8.7 dB. That is the audible hole between songs. Sharing
-             * one position restores the property the sin/cos pair was chosen for, and
-             * both curves are still eased, so there is no step or click at either end.
-             */
             val activeCurve = crossfadeCurveStyle
             fun gainIn(x: Float): Float {
                 val t = x.coerceIn(0f, 1f)
@@ -4880,8 +4404,6 @@ class MusicService :
                 }
             }
 
-            // True when something other than this fade has taken over playback: the user
-            // skipped, went back, or another transition repointed the current player.
             fun superseded(): Boolean =
                 player !== incoming ||
                     (incomingItemId != null && incoming.currentMediaItem?.mediaId != incomingItemId)
@@ -4896,8 +4418,6 @@ class MusicService :
                         break
                     }
 
-                    // Paused mid-blend: hold the ramp where it is (both players are paused
-                    // with it), so resuming continues the blend from the same point.
                     if (!incoming.playWhenReady) {
                         delay(100)
                         continue
@@ -4909,8 +4429,7 @@ class MusicService :
                     val outgoingLeft = try { outgoing.duration - outgoing.currentPosition } catch (e: Exception) { 0L }
                     try {
                         incoming.volume = target * gainIn(progress)
-                        // The outgoing track may reach its end a hair before the blend's
-                        // last step; it is silent from then on either way.
+
                         outgoing.volume = if (outgoingLeft <= 0L) 0f else target * gainOut(progress)
                     } catch (e: Exception) { break }
 
@@ -4927,13 +4446,9 @@ class MusicService :
                     delay(BLEND_STEP_MS)
                 }
             } finally {
-                // Whether this ramp is still the one in charge. It is not only when a newer
-                // blend has already installed its own outgoing player, in which case this
-                // coroutine is a cancelled leftover and must touch nothing that now belongs
-                // to the newer blend.
+
                 val ownsBlend = fadingPlayer === outgoing
 
-                // Always safe: this player is the one being replaced either way.
                 try {
                     outgoing.volume = 0f
                 } catch (e: Exception) {
@@ -4941,9 +4456,7 @@ class MusicService :
                 }
 
                 if (ownsBlend) {
-                    // Whatever happened — finished, or overtaken by a skip mid-ramp — the
-                    // track now playing has to end at full volume. Abandoning the ramp
-                    // without this is what left a skipped-to track playing quietly.
+
                     try {
                         player.volume = blendTargetVolume()
                     } catch (e: Exception) {
@@ -4965,15 +4478,6 @@ class MusicService :
         }
     }
 
-    /**
-     * Tears down the outgoing side of a finished blend.
-     *
-     * [expectedFading] is the player the caller's fade was actually responsible for. A
-     * fade that was cancelled runs its `finally` one dispatch later, by which time a newer
-     * blend may already have installed a different outgoing player — releasing that one
-     * would cut the track that is currently fading out. Passing the expected player makes
-     * a late cleanup a no-op instead.
-     */
     private fun cleanupCrossfade(expectedFading: ExoPlayer?) {
         if (expectedFading != null && fadingPlayer !== expectedFading) {
             Timber.tag(TAG).d("Stale crossfade cleanup ignored; a newer blend owns the fading player")
@@ -4996,9 +4500,7 @@ class MusicService :
         fadingPlayer = null
         isCrossfading.value = false
         sleepTimer.notifySongTransition()
-        // The incoming player was ready before the service started listening to it, so no
-        // READY or transition event will arrive to arm the blend at the end of this track.
-        // (Not while the service is shutting down, when the fade's cleanup also lands here.)
+
         if (scope.isActive) {
             scheduleCrossfade()
         }
@@ -5020,62 +4522,39 @@ class MusicService :
         const val CHUNK_LENGTH = 512 * 1024L
         const val PERSISTENT_QUEUE_FILE = "persistent_queue.data"
         const val PERSISTENT_AUTOMIX_FILE = "persistent_automix.data"
-        /**
-         * How far ahead of the crossfade trigger to start buffering the incoming track. Long
-         * enough for a stream to resolve and buffer on a slow connection; the incoming player
-         * holds still (muted, not playing) until the blend starts.
-         */
+
         const val PREBUFFER_LEAD_MS = 8000L
 
-        /** The shortest blend worth doing; anything shorter is a plain track change. */
         const val MIN_BLEND_MS = 1000L
 
-        /** How often the blend re-reads positions and sets both volumes. */
         const val BLEND_STEP_MS = 15L
 
-        /** How often a pending blend checks whether the incoming track is ready. */
         const val READY_POLL_MS = 50L
 
         private const val CROSSFADE_TAG = "Crossfade"
-        /**
-         * How long a queue save waits for the burst to settle. A track change fires
-         * several player events in quick succession and each one asks for a save; this
-         * turns that into one write. Short enough that a process death moments later
-         * still finds a recent queue on disk.
-         */
+
         const val QUEUE_SAVE_DEBOUNCE_MS = 400L
         const val PERSISTENT_PLAYER_STATE_FILE = "persistent_player_state.data"
         const val MAX_CONSECUTIVE_ERR = 5
-        /** Autoplay lines up more music once fewer songs than this are left to play. */
+
         const val AUTOPLAY_TOP_UP_BELOW = 5
         const val MAX_RETRY_COUNT = 10
 
-        /** How long before YouTube's stated expiry a cached stream URL is dropped. */
         private const val URL_EXPIRY_MARGIN_S = 300
 
-        /** A pooled connection stays open for minutes; re-warming it sooner buys nothing. */
         private const val PRECONNECT_INTERVAL_MS = 60_000L
 
-        /** How many of a screen's likely songs get their first seconds cached. */
         private const val LIKELY_PRECACHE_COUNT = 3
         private const val LIKELY_PRECACHE_DELAY_MS = 2_000L
 
-        /** How long a weak-signal (small) stream URL is reused before a full one is resolved. */
         private const val SMALL_STREAM_TTL_MS = 15 * 60_000L
 
-        /** Below this radio link estimate, mobile data counts as weak (EDGE, UMTS, 1x). */
         private const val WEAK_LINK_KBPS = 1_000
 
-        /**
-         * A song's retry budget refills only once it has played this long without an error.
-         * Resetting it on every READY let a stream that fails at the same byte offset each time
-         * (the ~1 MiB preview cap) retry forever.
-         */
         private const val RETRY_BUDGET_REFILL_MS = 30_000L
 
-        /** How long a stopped player is left alone before a windowless service ends; see [shutDownIfStoppedWithoutUi]. */
         private const val HEADLESS_STOP_GRACE_MS = 600L
-        
+
         private const val MAX_GAIN_MB = 300 
         private const val MIN_GAIN_MB = -1500 
 
@@ -5086,13 +4565,6 @@ class MusicService :
             private set
     }
 
-    /**
-     * Resolves [mediaId] at [quality], joining a resolution already in flight for the same song
-     * rather than starting another. The result is stored in [songUrlCache] here, so whichever
-     * caller started it, the others (and the next track change) find the URL.
-     *
-     * [source] only labels the health event: `play` or `prefetch`.
-     */
     private suspend fun resolveStream(
         mediaId: String,
         quality: com.shiny.music.constants.AudioQuality,
@@ -5116,8 +4588,7 @@ class MusicService :
             val ms = PlaybackHealth.now() - startedAt
             result.onSuccess { data ->
                 if (data.smallStream) {
-                    // Picked for a weak signal: kept only long enough to finish this listen, and
-                    // never on disk, so the next play on a good connection gets the full stream.
+
                     songUrlCache[key] = data.streamUrl to minOf(
                         urlExpiry(data.streamExpiresInSeconds),
                         System.currentTimeMillis() + SMALL_STREAM_TTL_MS,
@@ -5128,8 +4599,7 @@ class MusicService :
                     songUrlCache[key] = data.streamUrl to expiry
                     urlStore.put(key, data.streamUrl, expiry)
                 }
-                // A song that later starts from this cached URL skips the player's own format
-                // write, so record it here: loudness and the history ping come from it.
+
                 if (source != "play") storeStreamFormat(mediaId, data)
                 PlaybackHealth.record(PlaybackHealth.Event.Resolved(source, data.client, ms))
             }.onFailure { e ->
@@ -5160,7 +4630,6 @@ class MusicService :
         return deferred.await()
     }
 
-    /** The format row for a streamed (not downloaded) song, as the playback resolver writes it. */
     private fun storeStreamFormat(mediaId: String, data: YTPlayerUtils.PlaybackData) {
         if (downloadCache.getCachedSpans(mediaId).isNotEmpty() || downloadFolderStore.contains(mediaId)) return
         val format = data.format
@@ -5182,11 +4651,6 @@ class MusicService :
         }
     }
 
-    /**
-     * The cached stream URL for [key] if it can be played now: unexpired and, when it came from
-     * disk, confirmed by one HEAD that the CDN still serves it to this connection. A URL that
-     * fails the check is forgotten, so the caller resolves afresh. Blocking.
-     */
     private fun usableCachedUrl(key: String, contentLength: Long?): String? {
         val (url, expiry) = songUrlCache[key] ?: return null
         if (expiry <= System.currentTimeMillis()) return null
@@ -5204,15 +4668,6 @@ class MusicService :
         return url
     }
 
-    /**
-     * Mobile data on a 2G/3G-class link: the radio's own downstream estimate, which Android sets
-     * per radio technology, is under [WEAK_LINK_KBPS]. Wi-Fi and wired never count.
-     *
-     * The player's measured throughput is deliberately not used. googlevideo paces audio to
-     * roughly the rate it plays at, so the estimate settles near the stream's bitrate whatever
-     * the link can do: measured 2026-09-26 on a realme on 5G, 245 kbps against a 145 Mbps link,
-     * which put every song on the smallest stream.
-     */
     private fun isWeakNetwork(): Boolean = runCatching {
         com.shiny.music.utils.DebugFaults.weakNetworkOverride?.let { return it }
         val caps = connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork)
@@ -5224,10 +4679,6 @@ class MusicService :
         weak
     }.getOrDefault(false)
 
-    /**
-     * When a resolved URL stops being used. A few minutes short of YouTube's own expiry, so a
-     * song started from a cached URL doesn't run into the expiry partway through and 403.
-     */
     private fun urlExpiry(expiresInSeconds: Int): Long {
         val marginSeconds = minOf(URL_EXPIRY_MARGIN_S, expiresInSeconds / 4)
         return System.currentTimeMillis() + (expiresInSeconds - marginSeconds) * 1000L
@@ -5240,35 +4691,33 @@ class MusicService :
     private var lastPreconnectAt = 0L
     private var likelyJob: Job? = null
 
-    /** What screens report through [PlaybackPrewarm]. */
     private val prewarmTarget = object : PlaybackPrewarm.Target {
         override fun touched(mediaId: String?) {
             resolveScope.launch {
                 if (mediaId == null || mediaId.isLocalMediaId()) {
-                    // Not a song yet (an album, a playlist): one is usually played next.
+
                     preconnect()
                     return@launch
                 }
                 val quality = audioQuality
                 if (songUrlCache["${mediaId}_${quality.name}"]?.let { it.second > System.currentTimeMillis() } == true) return@launch
                 if (isDownloaded(mediaId)) return@launch
-                // The tap that follows joins this resolve in resolveStream instead of starting one.
+
                 resolveStream(mediaId, quality, source = "touch")
             }
         }
 
         override fun likely(mediaIds: List<String>) {
-            // The preload setting (off under Data Saver) covers this too.
+
             if (!cachedPreloadEnabled) return
             likelyJob?.cancel()
             likelyJob = resolveScope.launch {
-                // After the screen has settled, not while it is still loading.
+
                 delay(LIKELY_PRECACHE_DELAY_MS)
                 Timber.tag(TAG).d("Likely songs: $mediaIds")
                 for (mediaId in mediaIds.distinct().take(LIKELY_PRECACHE_COUNT)) {
                     if (mediaId.isLocalMediaId() || isDownloaded(mediaId)) continue
-                    // Precache is Wi-Fi only (precacheStart), and a song playing or starting
-                    // keeps the connection to itself.
+
                     if (connectivityManager.isActiveNetworkMetered) return@launch
                     val busy = withContext(Dispatchers.Main) {
                         player.isPlaying || player.playbackState == Player.STATE_BUFFERING
@@ -5279,7 +4728,7 @@ class MusicService :
                     }
                     val quality = audioQuality
                     val known = database.format(mediaId).first()?.contentLength?.takeIf { it > 0 }
-                    // A URL from disk is checked now, so the tap doesn't wait for the check.
+
                     var url = usableCachedUrl("${mediaId}_${quality.name}", known)
                     var length = known
                     if (url == null) {
@@ -5299,7 +4748,6 @@ class MusicService :
         return length > 0 && downloadCache.isCached(mediaId, 0, length)
     }
 
-    /** Opens the `/player` connection ahead of need; at most once per [PRECONNECT_INTERVAL_MS]. */
     private suspend fun preconnect() {
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastPreconnectAt < PRECONNECT_INTERVAL_MS) return
@@ -5312,8 +4760,7 @@ class MusicService :
     private fun preloadUpcomingItems() {
         val preloadEnabled = cachedPreloadEnabled
         if (!preloadEnabled) return
-        // Nothing is fetched ahead until audio is playing: not for the queue restored at launch, and
-        // not while the song just requested is still resolving. onIsPlayingChanged calls back in.
+
         if (!player.isPlaying) return
 
         val preloadLimit = cachedPreloadLimit
@@ -5336,8 +4783,6 @@ class MusicService :
         }
         if (upcomingMediaIds.isEmpty()) return
 
-        // Already preparing exactly these songs: let that finish. Restarting it on every queue edit,
-        // resume or rebuffer would cut a pre-cache off part-way and never start it again.
         if (preloadJob?.isActive == true && upcomingMediaIds == preloadTargets) return
         preloadTargets = upcomingMediaIds
 
@@ -5352,24 +4797,21 @@ class MusicService :
                     val key = "${mediaId}_${quality.name}"
                     kotlin.runCatching {
                         if (mediaId == upcomingMediaIds.first()) {
-                            // The next song gets its start on disk too, also when its URL was
-                            // already known (a touch, an earlier preload): that is the skip path.
+
                             val known = database.format(mediaId).first()?.contentLength?.takeIf { it > 0 }
                             val cached = usableCachedUrl(key, known)
                             if (cached != null) {
                                 precacheStart(mediaId, cached, known, nextInQueue = true)
                             } else {
                                 Timber.tag(TAG).d("Preloading stream for $mediaId")
-                                // Stored in songUrlCache by resolveStream, with the playback path's expiry.
+
                                 resolveStream(mediaId, quality, source = "prefetch").getOrNull()?.let { data ->
                                     Timber.tag(TAG).d("Preloaded stream for $mediaId")
                                     precacheStart(mediaId, data.streamUrl, data.format.contentLength, nextInQueue = true)
                                 }
                             }
                         } else if (songUrlCache[key]?.let { it.second > System.currentTimeMillis() } != true) {
-                            // An expired entry counts as missing. Checking only for the key skipped
-                            // the preload once a stored URL was ~5.5 h old, and the skip then paid
-                            // a full resolve (~900 ms instead of ~260 ms).
+
                             Timber.tag(TAG).d("Preloading stream for $mediaId")
                             resolveStream(mediaId, quality, source = "prefetch")
                         }
@@ -5421,17 +4863,6 @@ class MusicService :
         }
     }
 
-    /**
-     * Writes the first [CHUNK_LENGTH] bytes of the next song into the player cache, so a skip starts
-     * from disk instead of opening a connection and waiting for the first chunk (audit R-08).
-     * The preload that calls this is already off under Data Saver. The stream's total length is
-     * recorded too, which is what lets a cold resume keep these bytes.
-     *
-     * On mobile data only the song [nextInQueue] is written, and not on a weak link, where it
-     * would compete with the song playing: listening straight through fetches those bytes
-     * anyway, so it costs data only when that song is then skipped. Guesses from screens
-     * ([PlaybackPrewarm]) stay Wi-Fi only.
-     */
     private suspend fun precacheStart(
         mediaId: String,
         streamUrl: String,
@@ -5454,7 +4885,7 @@ class MusicService :
         }
         val startedAt = android.os.SystemClock.uptimeMillis()
         try {
-            // Bytes of another format under this key must not be mixed with these.
+
             val cachedLength = androidx.media3.datasource.cache.ContentMetadata.getContentLength(
                 playerCache.getContentMetadata(mediaId)
             )

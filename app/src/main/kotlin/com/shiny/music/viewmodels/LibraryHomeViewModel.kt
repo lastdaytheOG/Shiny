@@ -246,11 +246,12 @@ class LibraryHomeViewModel @Inject constructor(
             length != null && playerCache.isCached(it.song.id, 0, length)
         }
         val stamped = complete.filter { it.song.dateDownload == null }
+        val fallbackTimestamp = LocalDateTime.now()
         if (stamped.isNotEmpty()) {
-            database.query { stamped.forEach { update(it.song.copy(dateDownload = LocalDateTime.now())) } }
+            database.query { stamped.forEach { update(it.song.copy(dateDownload = fallbackTimestamp)) } }
         }
         return complete
-            .sortedByDescending { it.song.dateDownload ?: LocalDateTime.now() }
+            .sortedByDescending { it.song.dateDownload ?: fallbackTimestamp }
             .filterExplicit(hideExplicit)
             .filterVideoSongs(hideVideos)
     }

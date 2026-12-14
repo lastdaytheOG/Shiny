@@ -123,6 +123,11 @@
 -keep class com.shiny.music.models.QueueType { *; }
 -keep class com.shiny.music.playback.queues.** { *; }
 
+## Media3 download scheduler
+# PlatformScheduler resolves this manifest JobService by class name when scheduling constrained
+# downloads. Preserve the component name in minified release builds.
+-keep class androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService { *; }
+
 # Keep serialization methods for queue persistence
 -keepclassmembers class * implements java.io.Serializable {
     private void writeObject(java.io.ObjectOutputStream);
