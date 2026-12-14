@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.runtime.Composable
@@ -42,6 +43,7 @@ import com.music.innertube.models.AlbumItem
 import com.music.innertube.models.ArtistItem
 import com.music.innertube.models.SongItem
 import com.music.innertube.models.YTItem
+import com.shiny.music.LocalDatabase
 import com.shiny.music.R
 import com.shiny.music.constants.HistorySource
 import com.shiny.music.ui.liquid.ActivityIndicator
@@ -436,6 +438,11 @@ fun LiquidMoodAndGenresScreen(
     }
 }
 
+private fun isRecapBrowseId(id: String?): Boolean {
+    val lower = id?.lowercase().orEmpty()
+    return "recap" in lower || "listening_overview" in lower || "rewind" in lower
+}
+
 @Composable
 fun LiquidYouTubeBrowseScreen(
     navController: NavController,
@@ -446,15 +453,34 @@ fun LiquidYouTubeBrowseScreen(
     val mediaMetadata by actions.playerConnection.mediaMetadata.collectAsState()
     val isPlaying by actions.playerConnection.isPlaying.collectAsState()
 
+    val loaded = result
+    val hasContent = loaded?.items?.any { it.items.isNotEmpty() } == true
+    if (loaded != null && !hasContent && isRecapBrowseId(viewModel.browseId)) {
+        val queueTitle = stringResource(R.string.stats_history)
+        com.shiny.music.ui.liquid.stats.StatsPage(
+            database = LocalDatabase.current,
+            onBack = { navController.navigateUp() },
+            onPlay = { songs, index -> actions.playSongs(queueTitle, songs, index) },
+            onMenu = { song -> actions.menu(song) },
+        )
+        return
+    }
+
     LargeTitlePage(
         title = result?.title.orEmpty(),
         navigationButton = { LiquidBackButton(onClick = { navController.navigateUp() }) },
     ) {
-        val r = result
-        if (r == null) {
+        if (loaded == null) {
             item(key = "loading") { LoadingItem() }
+        } else if (!hasContent) {
+            item(key = "empty") {
+                EmptyState(
+                    icon = Icons.Rounded.MusicNote,
+                    title = result?.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.liquid_no_results),
+                )
+            }
         } else {
-            r.items.forEachIndexed { index, section ->
+            loaded.items.forEachIndexed { index, section ->
                 if (section.items.isEmpty()) return@forEachIndexed
                 val songs = section.items.filterIsInstance<SongItem>()
                 if (!section.title.isNullOrBlank()) {
@@ -498,13 +524,33 @@ fun LiquidBrowseScreen(
     val items by viewModel.items.collectAsState()
     val mediaMetadata by actions.playerConnection.mediaMetadata.collectAsState()
     val isPlaying by actions.playerConnection.isPlaying.collectAsState()
+
+    val list = items
+    if (list != null && list.isEmpty() && isRecapBrowseId(viewModel.browseId)) {
+        val queueTitle = stringResource(R.string.stats_history)
+        com.shiny.music.ui.liquid.stats.StatsPage(
+            database = LocalDatabase.current,
+            onBack = { navController.navigateUp() },
+            onPlay = { songs, index -> actions.playSongs(queueTitle, songs, index) },
+            onMenu = { song -> actions.menu(song) },
+        )
+        return
+    }
+
     LargeTitlePage(
         title = title.orEmpty(),
         navigationButton = { LiquidBackButton(onClick = { navController.navigateUp() }) },
     ) {
-        val list = items
-        if (list.isNullOrEmpty()) item(key = "loading") { LoadingItem() }
-        else itemsGrid("br", list, actions, mediaMetadata?.id, isPlaying, songsTitle = title)
+        when {
+            list == null -> item(key = "loading") { LoadingItem() }
+            list.isEmpty() -> item(key = "empty") {
+                EmptyState(
+                    icon = Icons.Rounded.MusicNote,
+                    title = title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.liquid_no_results),
+                )
+            }
+            else -> itemsGrid("br", list, actions, mediaMetadata?.id, isPlaying, songsTitle = title)
+        }
     }
 }
 
