@@ -5,6 +5,7 @@ import com.shiny.music.models.toMediaMetadata
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -149,20 +150,35 @@ private fun ReplayCard(
     onTopArtist: () -> Unit,
 ) {
     val colors = Liquid.colors
-    val fallback = ArtworkTones(deep = lerp(colors.accent, Color.Black, 0.35f), vivid = colors.accent)
+    val fallback = ArtworkTones(
+        deep = lerp(colors.accent, Color.Black, 0.72f),
+        vivid = colors.accent,
+        accent = lerp(colors.accent, Color.White, 0.16f),
+    )
     val tones = rememberArtworkTones(topArtist?.thumbnailUrl?.resize(544, 544), fallback)
     val deep by animateColorAsState(tones.deep, tween(600), label = "replayDeep")
     val vivid by animateColorAsState(tones.vivid, tween(600), label = "replayVivid")
+    val accent by animateColorAsState(tones.accent, tween(600), label = "replayAccent")
+    val glowAlpha = if (tones.isMonochrome) 0.28f else 0.55f
+    val cardShape = RoundedCornerShape(26.dp)
+    val rim = remember {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.24f),
+            0.5f to Color.White.copy(alpha = 0.05f),
+            1f to Color.White.copy(alpha = 0.09f),
+        )
+    }
     Column(
         Modifier
             .padding(horizontal = PageMargin)
             .padding(top = 8.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(cardShape)
             .drawBehind {
                 drawRect(Brush.linearGradient(listOf(lerp(vivid, deep, 0.25f), deep), end = Offset(size.width * 0.4f, size.height)))
-                drawRect(Brush.radialGradient(listOf(vivid.copy(alpha = 0.55f), Color.Transparent), center = Offset(size.width, 0f), radius = size.width * 0.9f))
+                drawRect(Brush.radialGradient(listOf(accent.copy(alpha = glowAlpha), Color.Transparent), center = Offset(size.width, 0f), radius = size.width * 0.9f))
             }
+            .border(0.5.dp, rim, cardShape)
             .padding(20.dp),
     ) {
         Text(
