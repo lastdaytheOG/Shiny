@@ -26,11 +26,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,23 +43,23 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import com.shiny.music.R
+import com.shiny.music.constants.HomeChartsCountryKey
 import com.shiny.music.home.AdjacentSection
 import com.shiny.music.home.AppleSection
 import com.shiny.music.home.FeaturedSection
 import com.shiny.music.home.FreshSection
+import com.shiny.music.home.HomeCharts
 import com.shiny.music.home.NewReason
 import com.shiny.music.home.NewRelease
 import com.shiny.music.home.NewSection
 import com.shiny.music.home.YourArtistsSection
 import com.shiny.music.ui.liquid.Artwork
 import com.shiny.music.ui.liquid.EmptyState
-import com.shiny.music.ui.liquid.Hairline
 import com.shiny.music.ui.liquid.LargeTitlePage
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidActions
 import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.MediaTile
-import com.shiny.music.ui.liquid.MoreButton
 import com.shiny.music.ui.liquid.PageMargin
 import com.shiny.music.ui.liquid.Shelf
 import com.shiny.music.ui.liquid.ShelfGap
@@ -66,7 +67,6 @@ import com.shiny.music.ui.liquid.artworkRadius
 import com.shiny.music.ui.liquid.SkeletonShelf
 import com.shiny.music.ui.liquid.rememberListState
 import com.shiny.music.ui.liquid.rememberLiquidActions
-import com.shiny.music.ui.liquid.rememberRowHighlight
 import com.shiny.music.ui.liquid.subtitleText
 import com.shiny.music.ui.theme.pressScale
 import com.shiny.music.ui.utils.resize
@@ -76,10 +76,17 @@ import com.shiny.music.ui.liquid.discover.DiscoverHeader
 import com.shiny.music.ui.liquid.discover.DiscoverEvents
 import com.shiny.music.ui.liquid.discover.DiscoverLifecycle
 import com.shiny.music.ui.liquid.discover.DiscoverNoticeHost
+import com.shiny.music.ui.liquid.discover.DiscoverChartSelection
+import com.shiny.music.ui.liquid.discover.DiscoverRegionSheet
+import com.shiny.music.ui.liquid.discover.DISCOVER_ALBUMS
+import com.shiny.music.ui.liquid.discover.DISCOVER_ARTISTS
+import com.shiny.music.ui.liquid.discover.DISCOVER_SONGS
 import com.shiny.music.ui.liquid.discover.discoverCharts
 import com.shiny.music.ui.liquid.discover.rememberDiscoverUi
 import com.shiny.music.viewmodels.DiscoverViewModel
 import com.shiny.music.viewmodels.NewViewModel
+import com.shiny.music.discover.ChartRegions
+import com.shiny.music.utils.rememberPreference
 
 /**
  * Discover: Apple's public charts for the chosen region (see [discoverCharts]), then what is
@@ -108,6 +115,7 @@ fun LiquidNewScreen(
     val isPlaying by actions.playerConnection.isPlaying.collectAsState()
 
     val charts by discover.charts.collectAsState()
+    val chartRegion by discover.region.collectAsState()
     val busy by discover.busy.collectAsState()
     val notice by discover.notice.collectAsState()
     val artistItems by discover.artistItems.collectAsState()
@@ -116,6 +124,9 @@ fun LiquidNewScreen(
     val listState = rememberListState(discover.scroll)
     val pullState = rememberPullToRefreshState()
     val ui = rememberDiscoverUi(discover, actions, reduceMotion, listState)
+    var chartSelection by rememberSaveable { mutableStateOf(DiscoverChartSelection.Songs) }
+    var showRegionSheet by remember { mutableStateOf(false) }
+    var chartsCountry by rememberPreference(HomeChartsCountryKey, HomeCharts.AUTO)
     DiscoverLifecycle(discover)
     DiscoverEvents(discover, actions)
 
@@ -153,7 +164,20 @@ fun LiquidNewScreen(
         ) {
             discoverCharts(
                 charts = charts,
+                region = chartRegion,
                 ui = ui,
+                selection = chartSelection,
+                onSelectionChange = { chartSelection = it },
+                onRegionClick = { showRegionSheet = true },
+                onSeeAll = { selected ->
+                    navController.navigate(
+                        when (selected) {
+                            DiscoverChartSelection.Songs -> DISCOVER_SONGS
+                            DiscoverChartSelection.Artists -> DISCOVER_ARTISTS
+                            DiscoverChartSelection.Albums -> DISCOVER_ALBUMS
+                        }
+                    )
+                },
                 activeId = mediaMetadata?.id,
                 isPlaying = isPlaying,
                 busy = busy,
@@ -162,10 +186,17 @@ fun LiquidNewScreen(
 
             val current = feed
             val chartsShown = charts?.isEmpty == false
+            val visibleSections = current?.sections.orEmpty().filter { section ->
+                when (section) {
+                    is FeaturedSection -> section.release.reason == NewReason.Fresh
+                    is YourArtistsSection, is AdjacentSection -> false
+                    else -> true
+                }
+            }
             when {
                 current == null -> item(key = "skeleton_new", contentType = "skeleton") { SkeletonShelf() }
 
-                current.isEmpty -> if (!chartsShown) {
+                visibleSections.isEmpty() -> if (!chartsShown) {
                     item(key = "empty") {
                         EmptyState(
                             icon = Icons.Rounded.LibraryMusic,
@@ -179,59 +210,37 @@ fun LiquidNewScreen(
 
                 else -> {
                     if (chartsShown) item(key = "new_gap") { Spacer(Modifier.height(34.dp)) }
-                    current.sections.forEach { section ->
+                    visibleSections.forEach { section ->
                         newSection(
                             section = section,
                             actions = actions,
                             navController = navController,
-                            activeId = mediaMetadata?.id,
-                            isPlaying = isPlaying,
                         )
                     }
                 }
             }
         }
         DiscoverNoticeHost(notice, reduceMotion, navController, discover::dismissNotice, discover::choose)
+        if (showRegionSheet) {
+            DiscoverRegionSheet(
+                currentRegion = chartRegion?.let { ChartRegions.name(it.storefront) }
+                    ?: ChartRegions.name(ChartRegions.FALLBACK),
+                selectedSetting = chartsCountry,
+                onSelect = { chartsCountry = it },
+                onDismiss = { showRegionSheet = false },
+            )
+        }
     }
 }
-
 private fun LazyListScope.newSection(
     section: NewSection,
     actions: LiquidActions,
     navController: NavController,
-    activeId: String?,
-    isPlaying: Boolean,
 ) {
     when (section) {
         is FeaturedSection -> item(key = section.key) { FeaturedRelease(section.release, actions) }
 
-        is YourArtistsSection -> {
-            item(key = "${section.key}_h") { DiscoverHeader(title = stringResource(R.string.liquid_new_from_your_artists), onSeeAll = null) }
-            items(section.releases, key = { "ya_${it.album.id}" }) { release ->
-                ReleaseRow(release, actions)
-            }
-        }
-
-        is AdjacentSection -> {
-            item(key = "${section.key}_h") { DiscoverHeader(title = stringResource(R.string.liquid_new_adjacent), onSeeAll = null) }
-            item(key = section.key) {
-                Shelf(items = section.releases, key = { "adj_${it.album.id}" }) { release ->
-                    val reason = release.reason
-                    MediaTile(
-                        title = release.album.title,
-                        subtitle = if (reason is NewReason.Like) {
-                            stringResource(R.string.liquid_new_because_related, reason.to)
-                        } else {
-                            release.album.subtitleText()
-                        },
-                        artwork = release.album.thumbnail.resize(544, 544),
-                        width = 152.dp,
-                        onClick = { actions.open(release.album) },
-                        onLongClick = { actions.menu(release.album) },
-                    )
-                }
-            }
-        }
+        is YourArtistsSection, is AdjacentSection -> Unit
 
         is FreshSection -> {
             item(key = "${section.key}_h") {
@@ -285,20 +294,15 @@ private fun LazyListScope.newSection(
     }
 }
 
+private val FeaturedArtwork = 132.dp
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FeaturedRelease(release: NewRelease, actions: LiquidActions) {
     val colors = Liquid.colors
     val album = release.album
     val interaction = remember { MutableInteractionSource() }
-    val eyebrow = when (val reason = release.reason) {
-        is NewReason.Plays -> stringResource(R.string.home_new_from, reason.artist)
-        is NewReason.Like -> stringResource(R.string.liquid_new_because_related, reason.to)
-        NewReason.Fresh -> stringResource(R.string.liquid_new_featured)
-    }
-    val detail = (release.reason as? NewReason.Plays)
-        ?.takeIf { it.plays > 0 }
-        ?.let { pluralStringResource(R.plurals.home_new_reason, it.plays, it.plays) }
+    val eyebrow = stringResource(R.string.liquid_new_featured)
 
     Column(
         Modifier
@@ -347,97 +351,7 @@ private fun FeaturedRelease(release: NewRelease, actions: LiquidActions) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (detail != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = detail,
-                        style = LiquidTypography.footnote,
-                        color = colors.tertiaryLabel,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
     }
 }
-
-private val FeaturedArtwork = 132.dp
-
-/**
- * A release by somebody the listener plays: a row, not a tile, because the reason it is here
- * needs a line of its own and a tile has nowhere to put one.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ReleaseRow(release: NewRelease, actions: LiquidActions) {
-    val colors = Liquid.colors
-    val album = release.album
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = rememberRowHighlight(),
-                onClick = { actions.open(album) },
-                onLongClick = { actions.menu(album) },
-            ),
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = PageMargin)
-                .padding(vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Artwork(
-                model = album.thumbnail.resize(360, 360),
-                shape = RoundedCornerShape(7.dp),
-                modifier = Modifier.size(64.dp),
-            )
-            Column(
-                Modifier
-                    .weight(1f)
-                    .padding(start = 14.dp, end = 4.dp),
-            ) {
-                Text(
-                    text = album.title,
-                    style = LiquidTypography.body.copy(fontWeight = FontWeight.Medium),
-                    color = colors.label,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                // Releases pulled from an artist's own page often carry no artist list, so
-                // their subtitle is a bare year. The reason knows whose release it is —
-                // which is the useful half of that line anyway.
-                val plays = release.reason as? NewReason.Plays
-                val subtitle = listOfNotNull(
-                    plays?.artist ?: album.artists?.joinToString { it.name }?.takeIf { it.isNotBlank() },
-                    album.year?.toString(),
-                ).joinToString(" · ").ifBlank { album.subtitleText().orEmpty() }
-                if (subtitle.isNotBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = LiquidTypography.subheadline,
-                        color = colors.secondaryLabel,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                plays?.takeIf { it.plays > 0 }?.let { reason ->
-                    Text(
-                        text = pluralStringResource(R.plurals.home_new_reason, reason.plays, reason.plays),
-                        style = LiquidTypography.caption1,
-                        color = colors.tertiaryLabel,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            MoreButton(onClick = { actions.menu(album) })
-        }
-        Hairline(Modifier.align(Alignment.BottomStart), startIndent = PageMargin + 64.dp + 14.dp)
-    }
-}
-
