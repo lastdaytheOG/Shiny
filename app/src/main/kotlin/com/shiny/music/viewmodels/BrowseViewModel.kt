@@ -17,24 +17,24 @@ import javax.inject.Inject
 class BrowseViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
-    private val browseId: String? = savedStateHandle.get<String>("browseId")
- 
-    val items = MutableStateFlow<List<YTItem>?>(emptyList())
+    val browseId: String? = savedStateHandle.get<String>("browseId")
+
+    val items = MutableStateFlow<List<YTItem>?>(null)
     val title = MutableStateFlow<String?>("")
- 
+
     init {
         viewModelScope.launch {
-            browseId?.let {
-                YouTube.browse(browseId, null).onSuccess { result ->
-                    
-                    title.value = result.title
- 
-                    
-                    val allItems = result.items.flatMap { it.items }
-                    items.value = allItems
-                }.onFailure {
-                    reportException(it)
-                }
+            val id = browseId
+            if (id == null) {
+                items.value = emptyList()
+                return@launch
+            }
+            YouTube.browse(id, null).onSuccess { result ->
+                title.value = result.title
+                items.value = result.items.flatMap { it.items }
+            }.onFailure {
+                reportException(it)
+                items.value = emptyList()
             }
         }
     }
