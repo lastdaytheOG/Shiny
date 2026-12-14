@@ -740,9 +740,17 @@ object YouTube {
 
     suspend fun browse(browseId: String, params: String?): Result<BrowseResult> = runCatching {
         val response = innerTube.browse(WEB_REMIX, browseId = browseId, params = params).body<BrowseResponse>()
+        val sectionContents = response.contents?.singleColumnBrowseResultsRenderer?.tabs?.firstOrNull()?.tabRenderer?.content?.sectionListRenderer?.contents
+            ?: listOfNotNull(
+                response.contents?.twoColumnBrowseResultsRenderer?.tabs?.firstOrNull()?.tabRenderer?.content?.sectionListRenderer?.contents,
+                response.contents?.twoColumnBrowseResultsRenderer?.secondaryContents?.sectionListRenderer?.contents,
+            ).flatten().takeIf { it.isNotEmpty() }
+            ?: response.contents?.sectionListRenderer?.contents
+            ?: emptyList()
         BrowseResult(
-            title = response.header?.musicHeaderRenderer?.title?.runs?.firstOrNull()?.text,
-            items = response.contents?.singleColumnBrowseResultsRenderer?.tabs?.firstOrNull()?.tabRenderer?.content?.sectionListRenderer?.contents?.mapNotNull { content ->
+            title = response.header?.musicHeaderRenderer?.title?.runs?.firstOrNull()?.text
+                ?: response.header?.musicDetailHeaderRenderer?.title?.runs?.firstOrNull()?.text,
+            items = sectionContents.mapNotNull { content ->
                 when {
                     content.gridRenderer != null -> {
                         BrowseResult.Item(
@@ -754,17 +762,42 @@ object YouTube {
                     }
 
                     content.musicCarouselShelfRenderer != null -> {
+                        val carouselItems = content.musicCarouselShelfRenderer.contents
+                            .mapNotNull(MusicCarouselShelfRenderer.Content::musicTwoRowItemRenderer)
+                            .mapNotNull(RelatedPage.Companion::fromMusicTwoRowItemRenderer)
+                            .ifEmpty {
+                                content.musicCarouselShelfRenderer.contents
+                                    .mapNotNull(MusicCarouselShelfRenderer.Content::musicResponsiveListItemRenderer)
+                                    .mapNotNull(LibraryPage.Companion::fromMusicResponsiveListItemRenderer)
+                            }
                         BrowseResult.Item(
                             title = content.musicCarouselShelfRenderer.header?.musicCarouselShelfBasicHeaderRenderer?.title?.runs?.firstOrNull()?.text,
-                            items = content.musicCarouselShelfRenderer.contents
-                                .mapNotNull(MusicCarouselShelfRenderer.Content::musicTwoRowItemRenderer)
-                                .mapNotNull(RelatedPage.Companion::fromMusicTwoRowItemRenderer)
+                            items = carouselItems,
+                        )
+                    }
+
+                    content.musicShelfRenderer != null -> {
+                        BrowseResult.Item(
+                            title = content.musicShelfRenderer.title?.runs?.firstOrNull()?.text,
+                            items = content.musicShelfRenderer.contents
+                                ?.mapNotNull(MusicShelfRenderer.Content::musicResponsiveListItemRenderer)
+                                ?.mapNotNull(LibraryPage.Companion::fromMusicResponsiveListItemRenderer)
+                                .orEmpty(),
+                        )
+                    }
+
+                    content.musicPlaylistShelfRenderer != null -> {
+                        BrowseResult.Item(
+                            title = null,
+                            items = content.musicPlaylistShelfRenderer.contents
+                                .mapNotNull(MusicShelfRenderer.Content::musicResponsiveListItemRenderer)
+                                .mapNotNull(LibraryPage.Companion::fromMusicResponsiveListItemRenderer),
                         )
                     }
 
                     else -> null
                 }
-            }.orEmpty()
+            }.filter { it.items.isNotEmpty() }
         )
     }
 
