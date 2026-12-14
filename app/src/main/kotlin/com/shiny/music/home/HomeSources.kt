@@ -164,7 +164,11 @@ class HomeSources(private val database: MusicDatabase) {
         val artistsDef = async { database.mostPlayedArtists(fromTimeStamp = since).first().filter { it.artist.isYouTubeArtist && it.artist.thumbnailUrl != null }.shuffled().take(5) }
         val pinnedDef = async { runCatching { database.speedDialDao.getAll().first().map { it.toYTItem() } }.getOrDefault(emptyList()) }
 
-        val history = historyDef.await()
+        val history = historyDef.await().distinctBy { song ->
+            val title = song.song.title.trim().lowercase()
+            if (title.isEmpty()) song.id
+            else "$title|${song.artists.firstOrNull()?.name?.trim()?.lowercase().orEmpty()}"
+        }
         val mostPlayed = mostPlayedDef.await()
         val forgotten = forgottenDef.await()
         val keep = keepDef.await()
