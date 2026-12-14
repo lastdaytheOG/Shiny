@@ -161,7 +161,6 @@ import com.music.innertube.models.SongItem
 import com.music.innertube.models.WatchEndpoint
 import com.shiny.music.constants.AppBarHeight
 import com.shiny.music.constants.AppLanguageKey
-import com.shiny.music.constants.DarkModeKey
 import com.shiny.music.constants.DefaultOpenTabKey
 import com.shiny.music.constants.DisableScreenshotKey
 import com.shiny.music.constants.DynamicThemeKey
@@ -224,7 +223,6 @@ import com.shiny.music.ui.player.PlayerArtworkFlight
 import com.shiny.music.ui.player.rememberPlayerExpansionState
 import com.shiny.music.ui.screens.Screens
 import com.shiny.music.ui.screens.navigationBuilder
-import com.shiny.music.ui.screens.settings.DarkMode
 import com.shiny.music.ui.screens.settings.NavigationTab
 import com.shiny.music.ui.theme.ColorSaver
 import com.shiny.music.ui.theme.DefaultThemeColor
@@ -675,10 +673,8 @@ class MainActivity : ComponentActivity() {
 
                 if (preferencesReady || deadlineElapsed) {
                     Box(
-                        modifier = if (launchArtVisible) {
-                            Modifier.graphicsLayer { alpha = if (launchArtCoversApp) 0f else 1f }
-                        } else {
-                            Modifier
+                        modifier = Modifier.graphicsLayer {
+                            alpha = if (launchArtVisible && launchArtCoversApp) 0f else 1f
                         },
                         propagateMinConstraints = true,
                     ) {
@@ -696,6 +692,10 @@ class MainActivity : ComponentActivity() {
                     // the finished article rather than one that still has a pass to go.
                     SideEffect {
                         if (!contentReadyForDisplay) {
+                            if (!PreferencesSnapshot.read(OnboardingCompletedKey, false)) {
+                                launchArtVisible = false
+                                launchArtCoversApp = false
+                            }
                             contentReadyForDisplay = true
                             contentReadyAt = SystemClock.uptimeMillis()
                             if (launchArtVisible) com.shiny.music.ui.liquid.launch.LaunchArt.load(this@MainActivity)
@@ -813,11 +813,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val darkTheme by rememberEnumPreference(DarkModeKey, defaultValue = DarkMode.AUTO)
-        val isSystemInDarkTheme = isSystemInDarkTheme()
-        val useDarkTheme = remember(darkTheme, isSystemInDarkTheme) {
-            if (darkTheme == DarkMode.AUTO) isSystemInDarkTheme else darkTheme == DarkMode.ON
-        }
+        val useDarkTheme = true
 
         LaunchedEffect(useDarkTheme) {
             setSystemBarAppearance(useDarkTheme)
@@ -1625,7 +1621,11 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    if (!onboardingCompleted) {
+                    AnimatedVisibility(
+                        visible = !onboardingCompleted,
+                        enter = androidx.compose.animation.EnterTransition.None,
+                        exit = fadeOut(androidx.compose.animation.core.tween(320)),
+                    ) {
                         com.shiny.music.ui.liquid.screens.LiquidOnboarding(
                             onFinish = {
                                 setOnboardingCompleted(true)
