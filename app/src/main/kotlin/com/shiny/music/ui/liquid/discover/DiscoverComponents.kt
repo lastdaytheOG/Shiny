@@ -8,6 +8,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -44,7 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -129,13 +132,13 @@ internal fun DiscoverEyebrow(text: String, color: Color, modifier: Modifier = Mo
 }
 
 @Composable
-internal fun DiscoverLifecycle(viewModel: DiscoverViewModel) {
+internal fun DiscoverLifecycle(viewModel: DiscoverViewModel, includeVideos: Boolean = false) {
     val owner = LocalLifecycleOwner.current
     val viewer = remember { Any() }
-    DisposableEffect(owner, viewModel) {
+    DisposableEffect(owner, viewModel, includeVideos) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> viewModel.setVisible(viewer, true)
+                Lifecycle.Event.ON_RESUME -> viewModel.setVisible(viewer, true, includeVideos)
                 Lifecycle.Event.ON_PAUSE -> viewModel.setVisible(viewer, false)
                 else -> Unit
             }
@@ -233,7 +236,15 @@ internal fun ChartHero(
     val coverPx = with(density) { HeroArtwork.roundToPx() }
     val cover = remember(lead.artwork, coverPx) { AppleArtwork.square(lead.artwork, coverPx * 2) }
     val tones = rememberArtworkTones(cover, NeutralTones)
-    val ground = lerp(tones.deep, Color.Black, 0.22f)
+    val ground = tones.deep
+    val glowAlpha = if (tones.isMonochrome) 0.24f else 0.48f
+    val rim = remember {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.22f),
+            0.5f to Color.White.copy(alpha = 0.05f),
+            1f to Color.White.copy(alpha = 0.08f),
+        )
+    }
     val driftPx = with(density) { 14.dp.toPx() }
     val country = ChartRegions.name(region.storefront)
     val interaction = remember { MutableInteractionSource() }
@@ -247,7 +258,28 @@ internal fun ChartHero(
             .fillMaxWidth()
             .pressScale(interaction, 0.985f)
             .clip(PanelShape)
-            .background(ground)
+            .drawBehind {
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(lerp(tones.vivid, ground, 0.28f), ground),
+                        end = Offset(size.width * 0.45f, size.height),
+                    )
+                )
+                val center = Offset(size.width * 0.92f, 0f)
+                val radius = size.width * 0.92f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0f to tones.accent.copy(alpha = glowAlpha),
+                        0.55f to tones.accent.copy(alpha = glowAlpha * 0.35f),
+                        1f to Color.Transparent,
+                        center = center,
+                        radius = radius,
+                    ),
+                    radius = radius,
+                    center = center,
+                )
+            }
+            .border(0.5.dp, rim, PanelShape)
             .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onOpen)
             .semantics { contentDescription = "$eyebrow. $title. $numberOne: ${lead.title}, ${lead.artist}" }
             .padding(20.dp),
