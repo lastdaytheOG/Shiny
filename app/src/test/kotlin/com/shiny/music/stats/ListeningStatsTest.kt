@@ -121,4 +121,23 @@ class ListeningStatsTest {
         assertEquals(listOf("space_song", "him_and_i"), day.plays.map { it.song.id })
         assertEquals(49, day.plays.first().at.minute)
     }
+
+    @Test
+    fun consecutiveRepeatAcrossMidnightShowsOnceInHistory() {
+        val today = LocalDate.of(2026, 11, 22)
+        val yesterday = today.minusDays(1)
+        val events = listOf(
+            EventWithSong(
+                Event(1, "space_song", yesterday.atTime(23, 58), 120_000),
+                Song(SongEntity(id = "space_song", title = "Space Song"), artists = emptyList()),
+            ),
+            EventWithSong(
+                Event(2, "space_song", today.atTime(0, 1), 120_000),
+                Song(SongEntity(id = "space_song", title = "Space Song"), artists = emptyList()),
+            ),
+        )
+        val summary = StatsReport.summarise(events, today)
+        assertEquals(1, summary.days.size)
+        assertEquals(listOf("space_song"), summary.days.first().plays.map { it.song.id })
+    }
 }
