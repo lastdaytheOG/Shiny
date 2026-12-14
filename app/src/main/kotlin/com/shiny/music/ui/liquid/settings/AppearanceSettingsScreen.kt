@@ -43,7 +43,6 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.edit
 import androidx.navigation.NavController
 import com.shiny.music.constants.CropAlbumArtKey
-import com.shiny.music.constants.DarkModeKey
 import com.shiny.music.constants.DensityScale
 import com.shiny.music.constants.DensityScaleKey
 import com.shiny.music.constants.DynamicThemeKey
@@ -79,7 +78,6 @@ import com.shiny.music.ui.liquid.appearance.mix
 import com.shiny.music.ui.liquid.appearance.resetAppearance
 import com.shiny.music.ui.liquid.appearance.surfaceMaterialOf
 import com.shiny.music.ui.liquid.appearance.switches
-import com.shiny.music.ui.screens.settings.DarkMode
 import com.shiny.music.ui.theme.DefaultThemeColor
 import com.shiny.music.utils.dataStore
 import com.shiny.music.utils.rememberEnumPreference
@@ -115,7 +113,6 @@ fun AppearanceSettingsScreen(navController: NavController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var darkMode by rememberEnumPreference(DarkModeKey, DarkMode.AUTO)
     var amoled by rememberPreference(PureBlackKey, false)
     val tint by rememberPreference(SelectedThemeColorKey, DefaultThemeColor.toArgb())
     val followArtwork by rememberPreference(DynamicThemeKey, false)
@@ -212,24 +209,11 @@ fun AppearanceSettingsScreen(navController: NavController) {
 
         item(key = "theme") {
             SettingsSection(title = "Theme") {
-                SettingsSegmentedRow(
-                    title = "Light or dark",
-                    options = listOf(DarkMode.AUTO, DarkMode.OFF, DarkMode.ON),
-                    selected = darkMode,
-                    label = {
-                        when (it) {
-                            DarkMode.AUTO -> "Automatic"
-                            DarkMode.OFF -> "Light"
-                            DarkMode.ON -> "Dark"
-                        }
-                    },
-                    onSelect = { darkMode = it },
-                )
                 SettingsToggleRow(
                     title = "AMOLED black",
                     checked = amoled,
                     onCheckedChange = { amoled = it },
-                    enabled = darkMode != DarkMode.OFF,
+                    enabled = true,
                     divider = false,
                 )
             }
