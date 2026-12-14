@@ -9,10 +9,6 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.platform.LocalConfiguration
@@ -35,11 +31,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -424,16 +415,13 @@ internal class HeroCard(
     val play: () -> Unit,
 )
 
-private data object GachaKey
-
-// Showcase top of Home: full-bleed cross-blurring slides with Jump Back In collage, Random Plays reel,
+// Showcase top of Home: full-bleed cross-blurring slides with Jump Back In collage,
 // motion artwork, velocity-aware swipe gestures, and seamless melt into the shelves below.
 @Composable
 internal fun HeroCarousel(
     modifier: Modifier = Modifier,
     hero: HomeHeroState,
     cards: List<HeroCard>,
-    gacha: List<HeroCard>,
     immersive: Boolean = true,
     activeId: String?,
     isPlaying: Boolean,
@@ -441,23 +429,13 @@ internal fun HeroCarousel(
     actions: LiquidActions,
     scrollProgress: () -> Float = { 0f },
 ) {
-    val pages: List<Any> = remember(cards, gacha) {
-        buildList {
-            addAll(cards)
-            if (gacha.size >= 4) {
-                val hasJump = cards.any { it.isJumpBackIn }
-                add(minOf(if (hasJump) 2 else 1, size), GachaKey)
-            }
-        }
-    }
-    if (pages.isEmpty()) return
-    val n = pages.size
+    if (cards.isEmpty()) return
+    val n = cards.size
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     var dragging by remember { mutableStateOf(false) }
     var touched by remember { mutableStateOf(false) }
     var manualBrowsing by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
     val height = LocalConfiguration.current.screenHeightDp.dp * HeroHeightFraction
 
     fun distance(i: Int): Float {
@@ -469,24 +447,21 @@ internal fun HeroCarousel(
     val context = LocalContext.current
     val covered by LocalPageCovered.current
     val current by remember(n) { derivedStateOf { Math.floorMod(hero.pos.value.roundToInt(), n) } }
-    LaunchedEffect(n, reduceMotion, dragging, touched, manualBrowsing, busy, covered) {
+    LaunchedEffect(n, reduceMotion, dragging, touched, manualBrowsing, covered) {
         if (reduceMotion || n < 2 || dragging || touched || manualBrowsing || covered) return@LaunchedEffect
         while (true) {
-            val onGacha = pages[current] !is HeroCard
-            // Random Plays waits longer, and holds while spinning or landed briefly.
-            if (onGacha && busy) return@LaunchedEffect
-            delay(if (onGacha) 12_000L else 7_000L)
+            delay(7_000L)
             // Paused while scrolled away so the showcase stays still behind the fading chrome.
             if (scrollProgress() > HeroStillFrom) continue
             hero.pos.animateTo(hero.pos.value.roundToInt() + 1f, HeroFade)
         }
     }
     // Warm the current and next cover so neither frame 0 nor auto-advance fades in from nothing.
-    LaunchedEffect(current, pages) {
-        (pages[current] as? HeroCard)?.art?.let { url ->
+    LaunchedEffect(current, cards) {
+        cards[current].art?.let { url ->
             context.imageLoader.enqueue(ImageRequest.Builder(context).data(url).build())
         }
-        (pages[Math.floorMod(current + 1, n)] as? HeroCard)?.art?.let { url ->
+        cards[Math.floorMod(current + 1, n)].art?.let { url ->
             context.imageLoader.enqueue(ImageRequest.Builder(context).data(url).build())
         }
     }
@@ -514,7 +489,6 @@ internal fun HeroCarousel(
                         velocityTracker.resetTracking()
                         dragging = true
                         manualBrowsing = true
-                        busy = false
                     },
                 onDragEnd = {
                     dragging = false
@@ -552,8 +526,8 @@ internal fun HeroCarousel(
             .then(swipeModifier),
     ) {
         visible.forEach { index ->
-            val page = pages[index]
-            key(if (page is HeroCard) page.key else "gacha") {
+            val card = cards[index]
+            key(card.key) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -566,18 +540,14 @@ internal fun HeroCarousel(
                             renderEffect = heroBlur(away * 28f)
                         },
                 ) {
-                    if (page is HeroCard) {
-                        val playing = page.mediaId != null && page.mediaId == activeId
-                        HeroArtSlide(
-                            card = page,
-                            playing = playing && isPlaying,
-                            immersive = immersive,
-                            motionAllowed = !reduceMotion && !dragging && !covered && scrollProgress() < HeroStillFrom && abs(distance(index)) < 0.05f,
-                            onPlay = { if (playing) actions.togglePlayPause() else page.play() },
-                        )
-                    } else {
-                        HeroGacha(pool = gacha, activeId = activeId, isPlaying = isPlaying, actions = actions, onBusy = { busy = it })
-                    }
+                    val playing = card.mediaId != null && card.mediaId == activeId
+                    HeroArtSlide(
+                        card = card,
+                        playing = playing && isPlaying,
+                        immersive = immersive,
+                        motionAllowed = !reduceMotion && !dragging && !covered && scrollProgress() < HeroStillFrom && abs(distance(index)) < 0.05f,
+                        onPlay = { if (playing) actions.togglePlayPause() else card.play() },
+                    )
                 }
             }
         }
@@ -591,11 +561,9 @@ internal const val HeroHeightFraction = 0.6f
 private val HeroFade = tween<Float>(1150, easing = CubicBezierEasing(0.32f, 0f, 0.15f, 1f))
 internal const val HeroStillFrom = 0.08f
 private val HeroSettle = tween<Float>(600, easing = FastOutSlowInEasing)
-private val GachaPointerColor = Color(0xFFF0908D)
-private val GachaRoll = CubicBezierEasing(0.15f, 0.45f, 0.2f, 1f)
 private const val HeroDim = 0.36f
 
-private enum class HeroPillKind { Play, Pause, View, Open, Roll, Rolling }
+private enum class HeroPillKind { Play, Pause, View, Open }
 
 private val HeroPillFill = Color.White.copy(alpha = 0.82f)
 private val HeroPillInk = Color(0xFF1F1F23)
@@ -810,7 +778,6 @@ private fun HeroPill(
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val showDie = kind == HeroPillKind.Roll || kind == HeroPillKind.Rolling
     val showArrow = kind == HeroPillKind.View || kind == HeroPillKind.Open
     Box(
         modifier = Modifier
@@ -831,8 +798,8 @@ private fun HeroPill(
                 modifier = Modifier
                     .height(34.dp)
                     .padding(
-                        start = if (showDie) 12.dp else 18.dp,
-                        end = if (showArrow || showDie) 15.dp else 18.dp,
+                        start = 18.dp,
+                        end = if (showArrow) 15.dp else 18.dp,
                     ),
             ) {
                 when (current) {
@@ -845,10 +812,6 @@ private fun HeroPill(
                         )
                         Spacer(Modifier.width(6.dp))
                     }
-                    HeroPillKind.Roll, HeroPillKind.Rolling -> {
-                        HeroDieIcon(spinning = current == HeroPillKind.Rolling)
-                        Spacer(Modifier.width(7.dp))
-                    }
                     HeroPillKind.View, HeroPillKind.Open -> Unit
                 }
                 Text(
@@ -857,8 +820,6 @@ private fun HeroPill(
                         HeroPillKind.Pause -> stringResource(R.string.pause)
                         HeroPillKind.View -> stringResource(R.string.home_hero_view)
                         HeroPillKind.Open -> stringResource(R.string.home_hero_open)
-                        HeroPillKind.Roll -> stringResource(R.string.home_hero_roll)
-                        HeroPillKind.Rolling -> stringResource(R.string.home_hero_rolling)
                     },
                     style = HeroKickerStyle.copy(fontWeight = FontWeight.Bold),
                     color = HeroPillInk,
@@ -877,37 +838,6 @@ private fun HeroPill(
     }
 }
 
-@Composable
-private fun HeroDieIcon(spinning: Boolean) {
-    val angle = if (spinning) {
-        val transition = rememberInfiniteTransition(label = "dieSpin")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(650, easing = LinearEasing), RepeatMode.Restart),
-            label = "dieAngle",
-        ).value
-    } else {
-        0f
-    }
-    Canvas(
-        Modifier
-            .size(16.dp)
-            .graphicsLayer { rotationZ = angle },
-    ) {
-        val r = 3.dp.toPx()
-        drawRoundRect(
-            color = HeroPillInk,
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
-            style = Stroke(width = 1.6.dp.toPx()),
-        )
-        val dotR = 1.25.dp.toPx()
-        drawCircle(HeroPillInk, dotR, Offset(size.width * 0.34f, size.height * 0.34f))
-        drawCircle(HeroPillInk, dotR, Offset(size.width * 0.66f, size.height * 0.66f))
-        drawCircle(HeroPillInk, dotR, Offset(size.width * 0.5f, size.height * 0.5f))
-    }
-}
-
 private fun <S> AnimatedContentTransitionScope<S>.heroPillSwap(): ContentTransform =
     (scaleIn(initialScale = 0.7f, animationSpec = spring(dampingRatio = 0.6f, stiffness = 620f)) + fadeIn(tween(130)))
         .togetherWith(scaleOut(targetScale = 0.7f, animationSpec = tween(100)) + fadeOut(tween(90)))
@@ -919,138 +849,6 @@ private fun <S> AnimatedContentTransitionScope<S>.heroTitleSwap(): ContentTransf
         .using(SizeTransform(clip = false))
 
 private val HeroKickerStyle = TextStyle(fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 17.sp, letterSpacing = (-0.03).em)
-
-// Random Plays slide: a stack of covers along the right edge and a pointer at focus.
-// Roll spins the reel, eases to a stop on a pick, and starts its radio queue.
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun HeroGacha(
-    pool: List<HeroCard>,
-    activeId: String?,
-    isPlaying: Boolean,
-    actions: LiquidActions,
-    onBusy: (Boolean) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val haptics = LocalHapticFeedback.current
-    val spin = remember { Animatable(0f) }
-    var rolling by remember { mutableStateOf(false) }
-    var landed by remember { mutableStateOf<HeroCard?>(null) }
-    val n = pool.size
-    val playingIt = landed?.mediaId != null && landed?.mediaId == activeId
-
-    fun roll() {
-        if (rolling || n < 2) return
-        rolling = true
-        landed = null
-        onBusy(true)
-        scope.launch {
-            val target = spin.value.roundToInt() + 18 + kotlin.random.Random.nextInt(n)
-            spin.animateTo(target.toFloat(), tween(4200, easing = GachaRoll))
-            val card = pool[Math.floorMod(target, n)]
-            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-            landed = card
-            rolling = false
-            card.play()
-            delay(4000)
-            onBusy(false)
-        }
-    }
-    val tap = { if (playingIt && isPlaying) actions.togglePlayPause() else roll() }
-
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            .background(GachaGlow),
-    ) {
-        val density = LocalDensity.current
-        val unit = maxWidth / 402.dp
-        val side = 221.dp * unit
-        val unitPx = with(density) { (1.dp * unit).toPx() }
-        val widthPx = with(density) { maxWidth.toPx() }
-        val shape = remember(unit) { RoundedCornerShape(25.dp * unit) }.withCoverRounding()
-        val base by remember { derivedStateOf { spin.value.roundToInt() } }
-        if (n > 0) {
-            for (k in -2..2) {
-                val slot = base + k
-                key(slot) {
-                    val card = pool[Math.floorMod(slot, n)]
-                    val interaction = remember { MutableInteractionSource() }
-                    Box(
-                        Modifier
-                            .size(side)
-                            .graphicsLayer {
-                                val d = slot - spin.value
-                                val away = abs(d)
-                                val near = away.coerceAtMost(1f)
-                                val scale = 1f - (1f - 187f / 221f) * near
-                                scaleX = scale
-                                scaleY = scale
-                                transformOrigin = TransformOrigin(1f, 0.5f)
-                                translationX = widthPx + 28f * unitPx - 221f * unitPx
-                                val offset = (near * 221f + (away - 1f).coerceAtLeast(0f) * 207f) * unitPx
-                                translationY = 230.5f * unitPx - 110.5f * unitPx + if (d < 0) -offset else offset
-                                this.shape = shape
-                                clip = true
-                            }
-                            .drawWithContent {
-                                drawContent()
-                                val near = abs(slot - spin.value).coerceAtMost(1f)
-                                if (near > 0f) drawRect(Color.Black, alpha = HeroDim * near)
-                            }
-                            .combinedClickable(interactionSource = interaction, indication = null, onClick = tap),
-                    ) {
-                        Artwork(model = card.art?.resize(600, 600), shape = shape, scaleCorners = false, hairline = false, modifier = Modifier.fillMaxSize())
-                    }
-                }
-            }
-        }
-        val pointer = remember { MutableInteractionSource() }
-        Box(
-            Modifier
-                .offset(x = 86.dp * unit, y = 198.5.dp * unit)
-                .size(68.dp * unit, 75.dp * unit)
-                .pressScale(pointer, 0.9f)
-                .combinedClickable(interactionSource = pointer, indication = null, role = Role.Button, onClick = tap)
-                .drawWithCache {
-                    val r = size.minDimension * 0.16f
-                    val path = Path().apply {
-                        moveTo(r, r)
-                        lineTo(size.width - r, size.height / 2f)
-                        lineTo(r, size.height - r)
-                        close()
-                    }
-                    val stroke = Stroke(width = r * 2f, join = StrokeJoin.Round)
-                    onDrawBehind {
-                        drawPath(path, GachaPointerColor)
-                        drawPath(path, GachaPointerColor, style = stroke)
-                    }
-                },
-        )
-        val card = landed
-        HeroInfo(
-            kicker = if (card != null) stringResource(if (playingIt && isPlaying) R.string.home_now_playing else R.string.home_gacha_got) else null,
-            labelName = null,
-            labelCover = null,
-            roundCover = false,
-            title = card?.title ?: stringResource(R.string.home_gacha_title),
-            pill = when {
-                rolling -> HeroPillKind.Rolling
-                playingIt && isPlaying -> HeroPillKind.Pause
-                else -> HeroPillKind.Roll
-            },
-            onPillClick = tap,
-            modifier = Modifier.align(Alignment.BottomStart),
-        )
-    }
-}
-
-private val GachaGlow = Brush.verticalGradient(
-    0f to Color(0xFF8E7F87),
-    0.45f to Color(0xFF5B5059),
-    0.8f to Color(0xFF231F23),
-    1f to Color.Transparent,
-)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

@@ -60,7 +60,7 @@ private fun YTItem.card(key: String, label: String, cover: String?, name: String
     )
 }
 
-// Slides in priority order: last played/current track, Jump Back In mosaic, Random Plays reel (inserted in HeroCarousel),
+// Slides in priority order: last played/current track, Jump Back In mosaic,
 // interleaved personalized picks, editable user playlists, keep-listening backfill, and brand-new-user starter/popular fallbacks.
 @Composable
 internal fun rememberHeroCards(
@@ -238,25 +238,3 @@ internal fun rememberHeroCards(
         }
     }
 }
-
-// What the Random Plays stack spins through: own library songs, discover picks, starter songs, and popular fallback on day 1
-@Composable
-internal fun rememberGachaPool(live: HomeLive, actions: LiquidActions): List<HeroCard> =
-    remember(live.mostPlayed, live.forgotten, live.keepListening, live.history, live.discover, live.starter, live.hits, live.shelves) {
-        val own = (live.mostPlayed + live.keepListening + live.forgotten + live.history)
-            .distinctBy { it.id }
-            .filter { !it.thumbnailUrl.isNullOrEmpty() }
-        val baseCards = own.map { it.card("gacha_${it.id}", "", actions) } +
-            live.discover.map { it.pick.card("gacha_${it.pick.id}", "", null, null, false, actions) } +
-            live.starter.map { it.song.card("gacha_${it.song.id}", "", null, null, false, actions) }
-        val deduped = baseCards.distinctBy { it.mediaId }
-        val pool = if (deduped.size >= 4) {
-            deduped
-        } else {
-            val fallback = (live.hits.filterIsInstance<SongItem>() + live.shelves.flatMap { it.items }.filterIsInstance<SongItem>())
-                .filter { !it.thumbnail.isNullOrEmpty() }
-                .map { it.card("gacha_${it.id}", "", null, null, false, actions) }
-            (deduped + fallback).distinctBy { it.mediaId }
-        }
-        pool.shuffled().take(12)
-    }

@@ -71,8 +71,6 @@
     <string name="home_new_from_artists">New from your artists</string>
     <string name="home_most_played">Most Played</string>
     <string name="home_artist_list">Artist List</string>
-    <string name="home_gacha_title">Random plays</string>
-    <string name="home_gacha_got">You got</string>
     <string name="home_now_playing">Now playing</string>
     <string name="home_kicker_on_repeat">On repeat</string>
     <string name="home_from_community">From the community</string>
@@ -96,8 +94,6 @@
     <string name="home_jump_back_in">Jump Back In</string>
     <string name="home_hero_view">View</string>
     <string name="home_hero_open">Open</string>
-    <string name="home_hero_roll">Roll</string>
-    <string name="home_hero_rolling">Rolling…</string>
     <string name="home_hero_from_playlists">From your playlists</string>
     <string name="home_hero_pinned_recent">Pinned &amp; recent</string>
     <string name="home_hero_popular">Popular right now</string>

@@ -16,7 +16,6 @@ import com.shiny.music.ui.liquid.home.YourPlaylistsShelf
 import com.shiny.music.ui.liquid.home.YouTubeShelfRow
 import com.shiny.music.ui.liquid.home.HitsShelf
 import com.shiny.music.ui.liquid.home.rememberHeroCards
-import com.shiny.music.ui.liquid.home.rememberGachaPool
 import com.shiny.music.home.HistorySection
 import com.shiny.music.home.ArtistListSection
 import com.shiny.music.ui.liquid.home.HistoryShelf
@@ -168,7 +167,6 @@ fun LiquidHomeScreen(
     LaunchedEffect(playerConnection) { viewModel.attachPlayer(playerConnection) }
     var showJumpBackIn by remember { mutableStateOf(false) }
     val heroCards = rememberHeroCards(live, actions, onOpenJumpBackIn = { showJumpBackIn = true })
-    val gachaPool = rememberGachaPool(live, actions)
     if (showJumpBackIn && live.jumpBackIn.isNotEmpty()) {
         JumpBackInSheet(
             items = live.jumpBackIn,
@@ -255,7 +253,7 @@ fun LiquidHomeScreen(
         val hasShowcaseOverlay = showTop &&
             (!hasCustomOrder || orderedTop.firstOrNull() == HomePart.Top) &&
             homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Hero &&
-            (heroCards.isNotEmpty() || gachaPool.size >= 4 || !live.loaded)
+            (heroCards.isNotEmpty() || !live.loaded)
         HomePage(
             state = listState,
             heroHeightPx = heroHeightPx,
@@ -296,7 +294,7 @@ fun LiquidHomeScreen(
                 com.shiny.music.ui.liquid.customize.HomeStyle.Hero -> false
                 com.shiny.music.ui.liquid.customize.HomeStyle.Poster -> false
             }
-            val heroShown = !compactTop && showTop && (heroCards.isNotEmpty() || gachaPool.size >= 4)
+            val heroShown = !compactTop && showTop && heroCards.isNotEmpty()
             val heroLoading = !compactTop && showTop && !heroShown && !live.loaded &&
                 (homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Hero || homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Poster)
             val topBlockShown = compactTop || heroShown || heroLoading
@@ -334,7 +332,6 @@ fun LiquidHomeScreen(
                                 scrollProgress = heroProgress,
                                 hero = hero,
                                 cards = heroCards,
-                                gacha = gachaPool,
                                 immersive = homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Hero,
                                 activeId = activeId,
                                 isPlaying = isPlaying,
