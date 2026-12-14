@@ -2,28 +2,33 @@ package com.shiny.music.ui.liquid.settings
 
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
@@ -64,10 +71,12 @@ import com.shiny.music.ui.liquid.Hairline
 import com.shiny.music.ui.liquid.LargeTitlePage
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidBackButton
-import com.shiny.music.ui.liquid.LiquidSwitch
 import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.PageMargin
+import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
 import com.shiny.music.ui.liquid.rememberRowHighlight
+import com.shiny.music.ui.theme.AppMotion
+import com.shiny.music.ui.theme.pressScale
 import kotlin.math.roundToInt
 
 /**
@@ -92,19 +101,31 @@ val SettingsGutter = PageMargin
 /** Where hairlines begin: flush with the text column, never the screen edge. */
 private val SeparatorIndent = PageMargin
 
-private val RowMinHeight = 60.dp
+private val RowMinHeight = 56.dp
 
-// rows sit in one rounded card per section on a black page, the way the rest of home's
-// pages now read
 internal val SettingsCardMargin = 20.dp
-private val SettingsCardShape = RoundedCornerShape(26.dp)
-private val RowInset = 20.dp
+private val SettingsCardShape = RoundedCornerShape(20.dp)
+private val RowInset = 18.dp
+private val GlyphBoxSize = 32.dp
 
 @Composable
-internal fun settingsGround(): Color = if (Liquid.colors.isDark) Color.Black else Liquid.colors.groupedBackground
+internal fun settingsGround(): Color = if (Liquid.colors.isDark) Liquid.colors.groupedBackground else Liquid.colors.groupedBackground
 
 @Composable
-internal fun settingsCard(): Color = if (Liquid.colors.isDark) Color(0xFF151515) else Color.White
+internal fun settingsCard(): Color = if (Liquid.colors.isDark) Liquid.colors.secondaryGroupedBackground else Color.White
+
+@Composable
+internal fun settingsCardRim(): Brush? {
+    val rim = Liquid.colors.panelRim
+    if (rim.alpha == 0f) return null
+    return remember(rim) {
+        Brush.verticalGradient(
+            0f to rim.copy(alpha = rim.alpha * 0.85f),
+            0.5f to rim.copy(alpha = rim.alpha * 0.28f),
+            1f to rim.copy(alpha = rim.alpha * 0.35f),
+        )
+    }
+}
 
 /** The search pill every settings page opens with; on a page it takes you to the index's search. */
 object SettingsSearchRequest {
@@ -115,18 +136,28 @@ object SettingsSearchRequest {
 internal fun SettingsSearchPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = Liquid.colors
     val interaction = remember { MutableInteractionSource() }
-    Box(
+    val rim = settingsCardRim()
+    Row(
         modifier
             .padding(horizontal = SettingsCardMargin)
             .fillMaxWidth()
-            .height(56.dp)
+            .height(48.dp)
+            .pressScale(interaction, 0.985f)
             .clip(CircleShape)
-            .background(if (colors.isDark) Color(0xFF1C1C1E) else colors.quaternaryFill)
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 20.dp),
-        contentAlignment = Alignment.CenterStart,
+            .background(settingsCard())
+            .then(if (rim != null) Modifier.border(0.5.dp, rim, CircleShape) else Modifier)
+            .combinedClickable(interactionSource = interaction, indication = rememberRowHighlight(), onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Search settings", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = colors.secondaryLabel, maxLines = 1)
+        Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = null,
+            tint = colors.secondaryLabel,
+            modifier = Modifier.size(19.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text("Search settings", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = colors.secondaryLabel, maxLines = 1)
     }
 }
 
@@ -177,14 +208,15 @@ fun SettingsSection(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(modifier.fillMaxWidth()) {
+    val rim = settingsCardRim()
+    Column(modifier = modifier.fillMaxWidth()) {
         if (title != null) {
             SettingsSectionLabel(
                 title = title,
-                modifier = Modifier.padding(start = SettingsCardMargin + 6.dp, end = SettingsGutter, top = 26.dp, bottom = 12.dp),
+                modifier = Modifier.padding(start = SettingsCardMargin + 6.dp, end = SettingsGutter, top = 22.dp, bottom = 8.dp),
             )
         } else {
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
         }
         Column(
             Modifier
@@ -192,7 +224,8 @@ fun SettingsSection(
                 .fillMaxWidth()
                 .clip(SettingsCardShape)
                 .background(settingsCard())
-                .padding(vertical = 8.dp),
+                .then(if (rim != null) Modifier.border(0.5.dp, rim, SettingsCardShape) else Modifier)
+                .padding(vertical = 2.dp),
             content = content,
         )
         if (footer != null) {
@@ -200,21 +233,21 @@ fun SettingsSection(
                 text = footer,
                 style = LiquidTypography.footnote,
                 color = Liquid.colors.secondaryLabel,
-                modifier = Modifier.padding(start = SettingsCardMargin + 6.dp, end = SettingsGutter, top = 9.dp),
+                modifier = Modifier.padding(start = SettingsCardMargin + 6.dp, end = SettingsGutter, top = 8.dp),
             )
         }
     }
 }
 
-/** The label over a block of rows: small, tracked, secondary. */
+/** The label over a block of rows: small, restrained, secondary. */
 @Composable
 fun SettingsSectionLabel(title: String, modifier: Modifier = Modifier) {
     Text(
         text = title,
-        fontSize = 17.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.3).sp,
-        color = Liquid.colors.label,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.2.sp,
+        color = Liquid.colors.secondaryLabel,
         modifier = modifier,
     )
 }
@@ -266,19 +299,18 @@ fun SettingsRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = RowMinHeight)
-                .padding(horizontal = RowInset, vertical = 12.dp),
+                .padding(horizontal = RowInset, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (glyph != null) {
-                // a round light plate behind each glyph
                 Box(
                     Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(if (colors.isDark) Color(0xFFE9E9EB) else colors.quaternaryFill),
+                        .size(GlyphBoxSize)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (colors.isDark) colors.tertiaryFill else colors.quaternaryFill),
                     contentAlignment = Alignment.Center,
                 ) {
-                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color(0xFF1C1C1E)) { glyph() }
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides colors.label) { glyph() }
                 }
                 Spacer(Modifier.width(14.dp))
             }
@@ -287,7 +319,7 @@ fun SettingsRow(
                     text = title,
                     fontSize = 16.sp,
                     lineHeight = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     letterSpacing = (-0.2).sp,
                     color = titleColor,
                     maxLines = 2,
@@ -298,7 +330,7 @@ fun SettingsRow(
                         text = subtitle,
                         fontSize = 13.sp,
                         lineHeight = 17.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Normal,
                         color = if (enabled) colors.secondaryLabel else colors.tertiaryLabel,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -314,8 +346,6 @@ fun SettingsRow(
                     color = colors.secondaryLabel,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    // Hugs the trailing edge. A weight here split the row in half, which
-                    // parked short values mid-row and wrapped subtitles early.
                     modifier = Modifier.widthIn(max = 170.dp),
                 )
             }
@@ -332,6 +362,16 @@ fun SettingsRow(
                     modifier = Modifier.size(20.dp),
                 )
             }
+        }
+        if (divider) {
+            val indent = if (glyph != null) RowInset + GlyphBoxSize + 14.dp else RowInset
+            Hairline(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(end = RowInset),
+                startIndent = indent,
+                color = colors.panelSeparator,
+            )
         }
     }
 }
@@ -419,9 +459,10 @@ fun <T> SettingsChoiceRow(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val colors = Liquid.colors
+    val reduceMotion = rememberReducedMotion()
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+        animationSpec = if (reduceMotion) snap() else AppMotion.Control,
         label = "choiceChevron",
     )
 
@@ -446,8 +487,8 @@ fun <T> SettingsChoiceRow(
         )
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(spring(dampingRatio = 0.9f, stiffness = 380f)) + fadeIn(),
-            exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(),
+            enter = if (reduceMotion) fadeIn(snap()) else expandVertically() + fadeIn(tween(180)),
+            exit = if (reduceMotion) fadeOut(snap()) else shrinkVertically() + fadeOut(tween(140)),
         ) {
             Column(Modifier.background(colors.quaternaryFill)) {
                 options.forEachIndexed { index, option ->
@@ -508,7 +549,7 @@ fun SettingsSliderRow(
                 if (valueLabel != null) {
                     Text(
                         text = valueLabel,
-                        style = LiquidTypography.body,
+                        style = LiquidTypography.body.copy(fontFeatureSettings = "tnum"),
                         color = colors.secondaryLabel,
                     )
                 }
@@ -530,12 +571,20 @@ fun SettingsSliderRow(
                 onValueChangeFinished = onValueChangeFinished,
             )
         }
+        if (divider) {
+            Hairline(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(end = RowInset),
+                startIndent = RowInset,
+                color = colors.panelSeparator,
+            )
+        }
     }
 }
 
 /**
- * Shiny's slider: a hairline-thin track that fills with the accent, and a small knob that
- * grows while it is held. Drawn rather than composed, so dragging it costs no recomposition.
+ * Shiny's slider: track fills with accent, circular thumb glides with finger and emphasizes cleanly.
  */
 @Composable
 fun SettingsSlider(
@@ -547,10 +596,11 @@ fun SettingsSlider(
     onValueChangeFinished: (() -> Unit)? = null,
 ) {
     val colors = Liquid.colors
+    val reduceMotion = rememberReducedMotion()
     var dragging by remember { mutableStateOf(false) }
     val knobSize by animateDpAsState(
-        targetValue = if (dragging) 22.dp else 17.dp,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 600f),
+        targetValue = if (dragging) 22.dp else 18.dp,
+        animationSpec = if (reduceMotion) snap() else AppMotion.ControlDp,
         label = "sliderKnob",
     )
     val span = (valueRange.endInclusive - valueRange.start).takeIf { it > 0f } ?: 1f
@@ -570,8 +620,7 @@ fun SettingsSlider(
     Box(
         modifier
             .fillMaxWidth()
-            .height(28.dp)
-            // a tap or a sideways drag sets it; a scroll that only starts here leaves it alone
+            .height(36.dp)
             .pointerInput(valueRange, steps) {
                 detectTapGestures(
                     onTap = { offset ->
@@ -601,10 +650,10 @@ fun SettingsSlider(
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(28.dp)) {
-            val trackHeight = 4.dp.toPx()
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(36.dp)) {
+            val trackHeight = 4.5.dp.toPx()
             val knobPx = knobSize.toPx()
-            val usable = size.width - knobPx
+            val usable = (size.width - knobPx).coerceAtLeast(1f)
             val centerY = size.height / 2f
             val knobX = knobPx / 2f + usable * fraction
 
@@ -615,13 +664,18 @@ fun SettingsSlider(
                 cornerRadius = CornerRadius(trackHeight / 2f),
             )
             drawRoundRect(
-                color = if (colors.isDark) Color.White else colors.accent,
+                color = colors.accent,
                 topLeft = Offset(0f, centerY - trackHeight / 2f),
                 size = Size(knobX, trackHeight),
                 cornerRadius = CornerRadius(trackHeight / 2f),
             )
             drawCircle(
-                color = if (colors.isDark) Color.White else colors.accent,
+                color = Color.Black.copy(alpha = 0.22f),
+                radius = knobPx / 2f + 1.dp.toPx(),
+                center = Offset(knobX, centerY + 0.8.dp.toPx()),
+            )
+            drawCircle(
+                color = Color.White,
                 radius = knobPx / 2f,
                 center = Offset(knobX, centerY),
             )
@@ -731,6 +785,8 @@ fun <T> SettingsSegmentedRow(
     divider: Boolean = true,
 ) {
     val colors = Liquid.colors
+    val reduceMotion = rememberReducedMotion()
+    val selectedIndex = options.indexOf(selected)
     Box(modifier.fillMaxWidth()) {
         Column(
             Modifier
@@ -738,7 +794,7 @@ fun <T> SettingsSegmentedRow(
                 .padding(horizontal = RowInset)
                 .padding(top = 12.dp, bottom = 14.dp),
         ) {
-            Text(text = title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.label)
+            Text(text = title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = colors.label)
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
@@ -748,42 +804,82 @@ fun <T> SettingsSegmentedRow(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            Row(
+            BoxWithConstraints(
                 Modifier
                     .fillMaxWidth()
+                    .height(38.dp)
                     .clip(RoundedCornerShape(11.dp))
                     .background(colors.quaternaryFill)
                     .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                options.forEach { option ->
-                    val isSelected = option == selected
-                    val interaction = remember { MutableInteractionSource() }
+                val count = options.size.coerceAtLeast(1)
+                val gap = 3.dp
+                val segmentW = ((maxWidth - gap * (count - 1)) / count).coerceAtLeast(0.dp)
+                val pillFill = if (colors.isDark) Color.White else colors.accent
+                val pillText = if (colors.isDark) Color(0xFF0A0A0C) else colors.onAccent
+                if (selectedIndex >= 0) {
+                    val indicatorX by animateDpAsState(
+                        targetValue = (segmentW + gap) * selectedIndex,
+                        animationSpec = if (reduceMotion) snap() else AppMotion.ControlDp,
+                        label = "segmentIndicator",
+                    )
                     Box(
                         Modifier
-                            .weight(1f)
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (isSelected) (if (colors.isDark) Color.White else colors.accent) else Color.Transparent)
-                            .combinedClickable(
-                                interactionSource = interaction,
-                                indication = null,
-                                onClick = { onSelect(option) },
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label(option),
-                            style = LiquidTypography.subheadline.copy(
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            ),
-                            color = if (isSelected) (if (colors.isDark) Color.Black else colors.onAccent) else colors.label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            .offset(x = indicatorX)
+                            .width(segmentW)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pillFill),
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().fillMaxHeight(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    options.forEach { option ->
+                        val isSelected = option == selected
+                        val interaction = remember { MutableInteractionSource() }
+                        val ink by animateColorAsState(
+                            targetValue = if (isSelected) pillText else colors.label,
+                            animationSpec = if (reduceMotion) snap() else tween(140),
+                            label = "segmentText",
                         )
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(8.dp))
+                                .combinedClickable(
+                                    interactionSource = interaction,
+                                    indication = null,
+                                    onClick = { onSelect(option) },
+                                )
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label(option),
+                                style = LiquidTypography.footnote.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
+        }
+        if (divider) {
+            Hairline(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(end = RowInset),
+                startIndent = RowInset,
+                color = colors.panelSeparator,
+            )
         }
     }
 }
@@ -792,20 +888,23 @@ fun <T> SettingsSegmentedRow(
 @Composable
 fun SettingsTailSpace(height: Dp = 28.dp) = Spacer(Modifier.height(height))
 
-// the switch on every settings row: a grey track with a round thumb that slides across; on it
-// goes light with a white thumb, off it stays dark with a dim one
 @Composable
 fun SettingsSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val colors = Liquid.colors
-    val travel by animateFloatAsState(if (checked) 1f else 0f, spring(dampingRatio = 0.72f, stiffness = 520f), label = "switch")
+    val reduceMotion = rememberReducedMotion()
+    val travel by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else AppMotion.Control,
+        label = "switch",
+    )
     val trackOff = if (colors.isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA)
-    val trackOn = if (colors.isDark) Color(0xFF8E8E93) else colors.accent
+    val trackOn = colors.accent
     val rimOff = if (colors.isDark) Color(0xFF48484A) else Color(0xFFD1D1D6)
-    val thumbOff = if (colors.isDark) Color(0xFF6E6E73) else Color.White
+    val thumbOff = if (colors.isDark) Color(0xFFAEAEB2) else Color.White
     val interaction = remember { MutableInteractionSource() }
     androidx.compose.foundation.Canvas(
         modifier
-            .size(width = 54.dp, height = 32.dp)
+            .size(width = 51.dp, height = 31.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
             .then(
                 if (onCheckedChange != null) {
@@ -820,9 +919,10 @@ fun SettingsSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modi
         if (travel < 1f) {
             drawRoundRect(rimOff.copy(alpha = 1f - travel), cornerRadius = CornerRadius(r), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
         }
-        val pad = 3.dp.toPx()
+        val pad = 2.5.dp.toPx()
         val thumbR = r - pad
         val x = pad + thumbR + (size.width - 2 * (pad + thumbR)) * travel
+        drawCircle(Color.Black.copy(alpha = 0.14f), radius = thumbR, center = Offset(x, r + 1.dp.toPx()))
         drawCircle(androidx.compose.ui.graphics.lerp(thumbOff, Color.White, travel), radius = thumbR, center = Offset(x, r))
     }
 }
