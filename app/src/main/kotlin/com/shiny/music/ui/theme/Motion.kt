@@ -18,21 +18,39 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.unit.Dp
+import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
 
 /**
  * Shiny Music's motion language.
  *
- * Every spec here is a spring, never a duration-based curve. That is the whole point:
- * a tween has to finish the arc it committed to when it started, so interrupting one
- * either snaps or queues. A spring carries its velocity across the interruption, so a
- * sheet grabbed mid-flight follows the finger from wherever it actually is. That
- * continuity — not the easing curve — is what reads as "expensive" in iOS, and it is
- * what a duration cannot buy.
- *
- * Damping ratios sit at or just under 1. Anything visibly bouncier than [Expressive]
- * starts to feel like a toy rather than a physical surface.
+ * Every spec here is a spring tuned for calm physical settle rather than toy bounce.
  */
 object AppMotion {
+
+    /** Immediate press catch. */
+    val PressIn: AnimationSpec<Float> = spring(
+        dampingRatio = 1f,
+        stiffness = 1400f,
+    )
+
+    /** Calm, settled release with no overshoot bounce. */
+    val PressOut: AnimationSpec<Float> = spring(
+        dampingRatio = 0.85f,
+        stiffness = 560f,
+    )
+
+    /** Shared control spec for switches, slider emphasis, chevrons and choice strips. */
+    val Control: AnimationSpec<Float> = spring(
+        dampingRatio = 0.86f,
+        stiffness = 520f,
+    )
+
+    /** Dp-typed counterpart to [Control] for gliding indicators and slider thumbs. */
+    val ControlDp: AnimationSpec<Dp> = spring(
+        dampingRatio = 0.86f,
+        stiffness = 520f,
+    )
 
     /** Taps, toggles, selection changes — settles fast enough to feel instantaneous. */
     val Snappy: AnimationSpec<Float> = spring(
@@ -52,40 +70,37 @@ object AppMotion {
         stiffness = 260f,
     )
 
-    /** A single, deliberate overshoot. For moments that should feel rewarding. */
+    /** A single, deliberate settle. */
     val Expressive: AnimationSpec<Float> = spring(
-        dampingRatio = 0.6f,
+        dampingRatio = 0.72f,
         stiffness = 480f,
     )
 }
 
 /**
- * Scales the composable down while [interactionSource] reports a press.
- *
- * The press must come from the real `clickable`, which is why the source is passed in
- * rather than created here — a modifier that owned its own source would animate on
- * touches the click handler never sees, and drift out of sync during a drag-off.
+ * Scales the composable down gently while [interactionSource] reports a press.
  */
 fun Modifier.pressScale(
     interactionSource: InteractionSource,
     pressedScale: Float = 0.96f,
 ): Modifier = composed {
+    if (rememberReducedMotion()) return@composed this
+    val targetScale = pressedScale.coerceIn(0.92f, 0.985f)
     val scale = remember { Animatable(1f) }
-    LaunchedEffect(interactionSource, pressedScale) {
+    LaunchedEffect(interactionSource, targetScale) {
         var held = 0
         interactionSource.interactions.collect { interaction ->
             when (interaction) {
                 is PressInteraction.Press -> {
                     held++
-                    launch { scale.animateTo(pressedScale, PressIn) }
+                    launch { scale.animateTo(targetScale, AppMotion.PressIn) }
                 }
                 is PressInteraction.Release, is PressInteraction.Cancel -> {
                     held = (held - 1).coerceAtLeast(0)
                     if (held == 0) {
                         launch {
-                            // a quick tap lets go before the squish shows, so play it first
-                            if (scale.value > pressedScale + (1f - pressedScale) * 0.35f) scale.animateTo(pressedScale, tween(70))
-                            scale.animateTo(1f, PressOut)
+                            if (scale.value > targetScale + (1f - targetScale) * 0.35f) scale.animateTo(targetScale, tween(60))
+                            scale.animateTo(1f, AppMotion.PressOut)
                         }
                     }
                 }
@@ -98,19 +113,17 @@ fun Modifier.pressScale(
     }
 }
 
-private val PressIn = spring<Float>(dampingRatio = 1f, stiffness = 1500f)
-private val PressOut = spring<Float>(dampingRatio = 0.42f, stiffness = 480f)
-
 /** Convenience for call sites that only need the animated value. */
 @Composable
 fun rememberPressScale(
     interactionSource: InteractionSource,
     pressedScale: Float = 0.96f,
 ): Float {
+    if (rememberReducedMotion()) return 1f
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = AppMotion.Snappy,
+        targetValue = if (pressed) pressedScale.coerceIn(0.92f, 0.985f) else 1f,
+        animationSpec = if (pressed) AppMotion.PressIn else AppMotion.PressOut,
         label = "pressScale",
     )
     return scale
