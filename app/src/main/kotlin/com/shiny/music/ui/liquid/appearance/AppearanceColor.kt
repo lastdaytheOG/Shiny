@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 /**
  * Colour arithmetic for the appearance system, on plain ARGB ints.
@@ -144,5 +145,110 @@ object AppearanceColor {
         val m = l - c / 2
         fun byte(v: Double) = ((v + m) * 255.0 + 0.5).toInt().coerceIn(0, 255)
         return (0xFF shl 24) or (byte(r1) shl 16) or (byte(g1) shl 8) or byte(b1)
+    }
+
+    /** Four curated stage tones derived from an artwork palette for luminous multi-orb backdrops. */
+    data class StageTones(
+        val deepBase: Int,
+        val primaryOrb: Int,
+        val secondaryOrb: Int,
+        val accentOrb: Int,
+        val monochrome: Boolean,
+    )
+
+    private fun hueDistance(a: Double, b: Double): Double {
+        val diff = abs(a - b).mod(360.0)
+        return min(diff, 360.0 - diff)
+    }
+
+    /**
+     * Picks jewel-toned stage colors from artwork swatches while keeping monochrome covers
+     * (including black-and-white frames with a tiny red/orange corner badge) sleek obsidian/slate
+     * instead of muddy warm brown.
+     */
+    fun stageTonesOf(swatches: List<Pair<Int, Int>>, fallbackArgb: Int): StageTones {
+        data class Entry(val h: Double, val s: Double, val l: Double, val pop: Int, val score: Double)
+
+        val entries = swatches.map { (rgb, pop) ->
+            val (h, s, l) = toHsl(rgb)
+            val lCenter = 1.0 - abs(l - 0.48) * 0.45
+            val score = s.pow(1.45) * sqrt(pop.coerceAtLeast(1).toDouble()) * lCenter.coerceAtLeast(0.25)
+            Entry(h, s, l, pop.coerceAtLeast(1), score)
+        }
+
+        val totalPop = entries.sumOf { it.pop }.coerceAtLeast(1).toDouble()
+        val chromatic = entries.filter { it.s >= 0.22 && it.l in 0.10..0.88 }
+        val chromaticPop = chromatic.sumOf { it.pop }.toDouble()
+        val strongChromaticPop = chromatic.filter { it.s >= 0.34 }.sumOf { it.pop }.toDouble()
+
+        val treatAsMonochrome = chromatic.isEmpty() ||
+            (chromaticPop / totalPop < 0.12 && strongChromaticPop / totalPop < 0.08)
+
+        if (treatAsMonochrome) {
+            val tinyAccent = chromatic.filter { it.s >= 0.42 }.maxByOrNull { it.score }
+            val accent = tinyAccent?.let {
+                fromHsl(it.h, it.s.coerceIn(0.40, 0.72), 0.22)
+            } ?: 0xFF282C36.toInt()
+            return StageTones(
+                deepBase = 0xFF0A0B0E.toInt(),
+                primaryOrb = 0xFF1E222B.toInt(),
+                secondaryOrb = 0xFF14161D.toInt(),
+                accentOrb = accent,
+                monochrome = true,
+            )
+        }
+
+        val ranked = chromatic.sortedByDescending { it.score }
+        val top = ranked.first()
+        val primary = fromHsl(
+            h = top.h,
+            s = max(top.s * 1.24, 0.56).coerceIn(0.46, 0.94),
+            l = top.l.coerceIn(0.28, 0.46),
+        )
+
+        val distinctSecondary = ranked.firstOrNull { hueDistance(it.h, top.h) >= 26.0 }
+        val secHue = distinctSecondary?.h ?: (top.h - 24.0).mod(360.0)
+        val secSat = distinctSecondary?.let { max(it.s * 1.18, 0.50) } ?: max(top.s * 1.15, 0.54)
+        val secLight = distinctSecondary?.l?.coerceIn(0.18, 0.34) ?: 0.23
+        val secondary = fromHsl(secHue, secSat.coerceIn(0.42, 0.90), secLight)
+
+        val distinctAccent = ranked.firstOrNull {
+            it !== top && it !== distinctSecondary && (hueDistance(it.h, top.h) >= 18.0 || abs(it.l - top.l) >= 0.14)
+        }
+        val accHue = distinctAccent?.h ?: (top.h + 18.0).mod(360.0)
+        val accSat = distinctAccent?.let { max(it.s * 1.22, 0.58) } ?: max(top.s * 1.26, 0.62)
+        val accLight = distinctAccent?.l?.coerceIn(0.36, 0.52) ?: 0.44
+        val accent = fromHsl(accHue, accSat.coerceIn(0.50, 0.95), accLight)
+
+        val (fbH, fbS, _) = toHsl(fallbackArgb)
+        val baseHue = distinctSecondary?.takeIf { it.l < 0.28 }?.h ?: if (top.s > fbS) top.h else fbH
+        val deepBase = fromHsl(
+            h = baseHue,
+            s = max(top.s * 0.86, 0.42).coerceIn(0.32, 0.78),
+            l = 0.068,
+        )
+
+        return StageTones(
+            deepBase = deepBase,
+            primaryOrb = primary,
+            secondaryOrb = secondary,
+            accentOrb = accent,
+            monochrome = false,
+        )
+    }
+
+    /**
+     * Enriches a downscaled field pixel prior to blurring so bright white regions don't wash
+     * rich colors into chalky taupe and neutral greys stay clean slate instead of muddy brown.
+     */
+    fun enrichFieldPixel(argb: Int): Int {
+        val (h, s, l) = toHsl(argb)
+        if (s < 0.10) {
+            return fromHsl(h, s * 0.25, (l * 0.68).coerceIn(0.03, 0.42))
+        }
+        val compressedLight = if (l > 0.70) 0.70 - (l - 0.70) * 0.45 else l
+        val richSat = min(0.96, s * 1.38 + 0.06)
+        val richLight = compressedLight.coerceIn(0.08, 0.54)
+        return fromHsl(h, richSat, richLight)
     }
 }
