@@ -81,6 +81,7 @@ private fun DiscoverCollectionPage(
     navController: NavController,
     title: String,
     viewModel: DiscoverViewModel,
+    includeVideos: Boolean = false,
     content: LazyListScope.(DiscoverCharts, DiscoverUi) -> Unit,
 ) {
     val actions = rememberLiquidActions(navController) ?: return
@@ -92,7 +93,7 @@ private fun DiscoverCollectionPage(
     val listState = rememberLazyListState()
     val pullState = rememberPullToRefreshState()
 
-    DiscoverLifecycle(viewModel)
+    DiscoverLifecycle(viewModel, includeVideos)
     DiscoverEvents(viewModel, actions)
 
     PullToRefreshBox(
@@ -354,10 +355,19 @@ fun DiscoverVideosScreen(navController: NavController, viewModel: DiscoverViewMo
     val actions = rememberLiquidActions(navController) ?: return
     val mediaMetadata by actions.playerConnection.mediaMetadata.collectAsState()
     val busy by viewModel.busy.collectAsState()
-    DiscoverCollectionPage(navController, stringResource(R.string.discover_top_videos), viewModel) { charts, _ ->
+    DiscoverCollectionPage(
+        navController,
+        stringResource(R.string.discover_top_videos),
+        viewModel,
+        includeVideos = true,
+    ) { charts, _ ->
         val videos = charts.videos.entries
         if (videos.isEmpty()) {
-            item(key = "missing") { SlotMissing(charts.videos, viewModel::refresh) }
+            if (charts.videos.loading) {
+                items(6, key = { "video_loading_$it" }, contentType = { "row_skeleton" }) { RowSkeleton() }
+            } else {
+                item(key = "missing") { SlotMissing(charts.videos, viewModel::refresh) }
+            }
             return@DiscoverCollectionPage
         }
         val column = rankWidth(videos.last().position)
