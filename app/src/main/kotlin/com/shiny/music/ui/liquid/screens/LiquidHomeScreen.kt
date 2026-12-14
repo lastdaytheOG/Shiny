@@ -400,10 +400,10 @@ fun LiquidHomeScreen(
                             renderTopSection()
                             emitStarterIfPending()
                         }
-                        HomePart.LikedSongs -> likedSongs?.let { songs -> block("lib_liked") { LibrarySongShelf(stringResource(R.string.liquid_liked_songs), songs, "auto_playlist/liked", androidx.compose.material.icons.Icons.Rounded.Favorite, activeId, actions) } }
-                        HomePart.RecentlyAdded -> addedSongs?.let { songs -> block("lib_added") { LibrarySongShelf(stringResource(R.string.liquid_recently_added), songs, "recently_added", androidx.compose.material.icons.Icons.Rounded.LibraryAdd, activeId, actions) } }
-                        HomePart.Downloads -> downloadedSongs?.let { songs -> block("lib_downloads") { LibrarySongShelf(stringResource(R.string.home_tile_downloads), songs, "auto_playlist/downloaded", androidx.compose.material.icons.Icons.Rounded.DownloadDone, activeId, actions) } }
-                        HomePart.OnDevice -> deviceSongs?.let { songs -> block("lib_device") { LibrarySongShelf(stringResource(R.string.liquid_local_files), songs, "local_songs", androidx.compose.material.icons.Icons.Rounded.PhoneAndroid, activeId, actions) } }
+                        HomePart.LikedSongs -> likedSongs?.takeIf { it.isNotEmpty() }?.let { songs -> block("lib_liked") { LibrarySongShelf(stringResource(R.string.liquid_liked_songs), songs, "auto_playlist/liked", androidx.compose.material.icons.Icons.Rounded.Favorite, activeId, actions) } }
+                        HomePart.RecentlyAdded -> addedSongs?.takeIf { it.isNotEmpty() }?.let { songs -> block("lib_added") { LibrarySongShelf(stringResource(R.string.liquid_recently_added), songs, "recently_added", androidx.compose.material.icons.Icons.Rounded.LibraryAdd, activeId, actions) } }
+                        HomePart.Downloads -> downloadedSongs?.takeIf { it.isNotEmpty() }?.let { songs -> block("lib_downloads") { LibrarySongShelf(stringResource(R.string.home_tile_downloads), songs, "auto_playlist/downloaded", androidx.compose.material.icons.Icons.Rounded.DownloadDone, activeId, actions) } }
+                        HomePart.OnDevice -> deviceSongs?.takeIf { it.isNotEmpty() }?.let { songs -> block("lib_device") { LibrarySongShelf(stringResource(R.string.liquid_local_files), songs, "local_songs", androidx.compose.material.icons.Icons.Rounded.PhoneAndroid, activeId, actions) } }
                         HomePart.RecentlyPlayed -> shelves.filterIsInstance<LatelySection>().firstOrNull()?.takeIf { shows(HomePart.RecentlyPlayed) }?.let { lately ->
                             block("recently_played") { RecentlyPlayedShelf(lately, actions) }
                         }
@@ -453,10 +453,10 @@ fun LiquidHomeScreen(
                 shelves.filterIsInstance<LatelySection>().firstOrNull()?.takeIf { shows(HomePart.RecentlyPlayed) }?.let { lately ->
                     block("recently_played") { RecentlyPlayedShelf(lately, actions) }
                 }
-                likedSongs?.let { songs -> block("lib_liked") { LibrarySongShelf(stringResource(R.string.liquid_liked_songs), songs, "auto_playlist/liked", androidx.compose.material.icons.Icons.Rounded.Favorite, activeId, actions) } }
-                addedSongs?.let { songs -> block("lib_added") { LibrarySongShelf(stringResource(R.string.liquid_recently_added), songs, "recently_added", androidx.compose.material.icons.Icons.Rounded.LibraryAdd, activeId, actions) } }
-                downloadedSongs?.let { songs -> block("lib_downloads") { LibrarySongShelf(stringResource(R.string.home_tile_downloads), songs, "auto_playlist/downloaded", androidx.compose.material.icons.Icons.Rounded.DownloadDone, activeId, actions) } }
-                deviceSongs?.let { songs -> block("lib_device") { LibrarySongShelf(stringResource(R.string.liquid_local_files), songs, "local_songs", androidx.compose.material.icons.Icons.Rounded.PhoneAndroid, activeId, actions) } }
+                likedSongs?.takeIf { it.isNotEmpty() }?.let { songs -> block("lib_liked") { LibrarySongShelf(stringResource(R.string.liquid_liked_songs), songs, "auto_playlist/liked", androidx.compose.material.icons.Icons.Rounded.Favorite, activeId, actions) } }
+                addedSongs?.takeIf { it.isNotEmpty() }?.let { songs -> block("lib_added") { LibrarySongShelf(stringResource(R.string.liquid_recently_added), songs, "recently_added", androidx.compose.material.icons.Icons.Rounded.LibraryAdd, activeId, actions) } }
+                downloadedSongs?.takeIf { it.isNotEmpty() }?.let { songs -> block("lib_downloads") { LibrarySongShelf(stringResource(R.string.home_tile_downloads), songs, "auto_playlist/downloaded", androidx.compose.material.icons.Icons.Rounded.DownloadDone, activeId, actions) } }
+                deviceSongs?.takeIf { it.isNotEmpty() }?.let { songs -> block("lib_device") { LibrarySongShelf(stringResource(R.string.liquid_local_files), songs, "local_songs", androidx.compose.material.icons.Icons.Rounded.PhoneAndroid, activeId, actions) } }
                 if (shows(HomePart.MostPlayed) && live.mostPlayed.isNotEmpty()) block("most_played") { MostPlayedShelf(live.mostPlayed, activeId, actions) }
                 picks()
                 if (shows(HomePart.Community) && live.community.isNotEmpty()) block("community") { CommunityShelf(live.community, actions) }
