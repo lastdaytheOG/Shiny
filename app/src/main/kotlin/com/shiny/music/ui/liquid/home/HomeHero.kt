@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.AnimatedContent
@@ -164,10 +166,12 @@ import com.shiny.music.ui.liquid.GlassKind
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidActions
 import com.shiny.music.ui.liquid.LiquidTypography
+import com.shiny.music.ui.liquid.NeutralTones
 import com.shiny.music.ui.liquid.PageMargin
 import com.shiny.music.ui.liquid.SkeletonBlock
 import com.shiny.music.ui.liquid.cachedArtworkTones
 import com.shiny.music.ui.liquid.loadArtworkTones
+import com.shiny.music.ui.liquid.rememberArtworkTones
 import com.shiny.music.ui.theme.pressScale
 import com.shiny.music.ui.utils.resize
 import kotlinx.coroutines.launch
@@ -451,6 +455,8 @@ internal fun HeroCarousel(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     var dragging by remember { mutableStateOf(false) }
+    var touched by remember { mutableStateOf(false) }
+    var manualBrowsing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val height = LocalConfiguration.current.screenHeightDp.dp * HeroHeightFraction
 
@@ -463,13 +469,13 @@ internal fun HeroCarousel(
     val context = LocalContext.current
     val covered by LocalPageCovered.current
     val current by remember(n) { derivedStateOf { Math.floorMod(hero.pos.value.roundToInt(), n) } }
-    LaunchedEffect(n, reduceMotion, dragging, busy, covered) {
-        if (reduceMotion || n < 2 || dragging || covered) return@LaunchedEffect
+    LaunchedEffect(n, reduceMotion, dragging, touched, manualBrowsing, busy, covered) {
+        if (reduceMotion || n < 2 || dragging || touched || manualBrowsing || covered) return@LaunchedEffect
         while (true) {
             val onGacha = pages[current] !is HeroCard
-            // Random Plays waits twice as long, and holds while spinning or landed briefly.
+            // Random Plays waits longer, and holds while spinning or landed briefly.
             if (onGacha && busy) return@LaunchedEffect
-            delay(if (onGacha) 11_000L else 5_500L)
+            delay(if (onGacha) 12_000L else 7_000L)
             // Paused while scrolled away so the showcase stays still behind the fading chrome.
             if (scrollProgress() > HeroStillFrom) continue
             hero.pos.animateTo(hero.pos.value.roundToInt() + 1f, HeroFade)
@@ -487,14 +493,29 @@ internal fun HeroCarousel(
 
     val flickThresholdPx = with(LocalDensity.current) { 360.dp.toPx() }
     val swipeModifier = if (n > 1) {
-        Modifier.pointerInput(n) {
-            val velocityTracker = VelocityTracker()
-            detectHorizontalDragGestures(
-                onDragStart = {
-                    velocityTracker.resetTracking()
-                    dragging = true
-                    busy = false
-                },
+        Modifier
+            .pointerInput(n) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    touched = true
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        touched = false
+                    }
+                }
+            }
+            .pointerInput(n) {
+                val velocityTracker = VelocityTracker()
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        velocityTracker.resetTracking()
+                        dragging = true
+                        manualBrowsing = true
+                        busy = false
+                    },
                 onDragEnd = {
                     dragging = false
                     val vx = velocityTracker.calculateVelocity().x
@@ -517,8 +538,8 @@ internal fun HeroCarousel(
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     hero.pos.snapTo(hero.pos.value - dx / size.width.toFloat())
                 }
+                }
             }
-        }
     } else {
         Modifier
     }
@@ -636,6 +657,40 @@ private fun HeroArtSlide(
             }
             Box(Modifier.fillMaxSize().background(scrim))
         } else {
+            val posterTones = rememberArtworkTones(card.art?.resize(240, 240), NeutralTones)
+            val monoScale = if (posterTones.isMonochrome) 0.50f else 1f
+            Canvas(Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val maxDim = maxOf(w, h)
+                val c1 = Offset(w * 0.25f, h * 0.28f)
+                val r1 = maxDim * 0.78f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0f to posterTones.vivid.copy(alpha = 0.46f * monoScale),
+                        0.55f to posterTones.vivid.copy(alpha = 0.18f * monoScale),
+                        1f to Color.Transparent,
+                        center = c1,
+                        radius = r1,
+                    ),
+                    radius = r1,
+                    center = c1,
+                )
+                val c2 = Offset(w * 0.78f, h * 0.40f)
+                val r2 = maxDim * 0.66f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0f to posterTones.accent.copy(alpha = 0.34f * monoScale),
+                        0.55f to posterTones.accent.copy(alpha = 0.12f * monoScale),
+                        1f to Color.Transparent,
+                        center = c2,
+                        radius = r2,
+                    ),
+                    radius = r2,
+                    center = c2,
+                )
+                drawRect(scrim)
+            }
             BoxWithConstraints(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 35.dp)) {
                 val artSize = maxWidth * 0.66f
                 AsyncImage(
