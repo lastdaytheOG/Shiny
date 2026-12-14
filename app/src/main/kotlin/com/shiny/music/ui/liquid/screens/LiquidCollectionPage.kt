@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import android.widget.Toast
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -54,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -132,7 +134,15 @@ fun LiquidCollectionPage(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val tones = rememberArtworkTones(toneSource, ArtworkTones(placeholderTint ?: Color(0xFF232327), Color(0xFF3A3A40)))
+    val tones = rememberArtworkTones(
+        toneSource,
+        ArtworkTones(
+            deep = placeholderTint ?: Color(0xFF0E0F13),
+            vivid = Color(0xFF282C36),
+            accent = Color(0xFF3A3F4E),
+            isMonochrome = placeholderTint == null,
+        ),
+    )
     val pageColor = tones.deep
     val ink = DefaultCollectionInk
 
@@ -162,24 +172,59 @@ fun LiquidCollectionPage(
             .fillMaxSize()
             .background(pageColor)
     ) {
-        // A glow of the cover's livelier colour behind the header, fading into the page.
-        Box(
+        // Dual-orb luminous glow behind the header, melting smoothly into the deep velvet page ground.
+        Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(if (minimal) 420.dp else 560.dp)
+                .height(if (minimal) 440.dp else 580.dp)
                 .graphicsLayer {
                     val offset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else size.height
                     translationY = -offset * 0.5f
                     alpha = (1f - offset / size.height).coerceIn(0f, 1f)
-                }
-                .background(
-                    Brush.verticalGradient(
-                        0f to tones.vivid.copy(alpha = if (minimal) 0.8f else 0.55f),
-                        0.55f to tones.vivid.copy(alpha = if (minimal) 0.26f else 0.18f),
-                        1f to Color.Transparent,
-                    )
+                },
+        ) {
+            val w = size.width
+            val h = size.height
+            val maxDim = maxOf(w, h)
+            val monoScale = if (tones.isMonochrome) 0.55f else 1f
+            val pAlpha = (if (minimal) 0.58f else 0.44f) * monoScale
+            val aAlpha = (if (minimal) 0.42f else 0.32f) * monoScale
+
+            val c1 = Offset(w * 0.25f, h * 0.22f)
+            val r1 = maxDim * 0.85f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to tones.vivid.copy(alpha = pAlpha),
+                    0.55f to tones.vivid.copy(alpha = pAlpha * 0.38f),
+                    1f to Color.Transparent,
+                    center = c1,
+                    radius = r1,
+                ),
+                radius = r1,
+                center = c1,
+            )
+
+            val c2 = Offset(w * 0.84f, h * 0.34f)
+            val r2 = maxDim * 0.72f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to tones.accent.copy(alpha = aAlpha),
+                    0.55f to tones.accent.copy(alpha = aAlpha * 0.34f),
+                    1f to Color.Transparent,
+                    center = c2,
+                    radius = r2,
+                ),
+                radius = r2,
+                center = c2,
+            )
+
+            drawRect(
+                Brush.verticalGradient(
+                    0.55f to Color.Transparent,
+                    1f to pageColor,
                 )
-        )
+            )
+        }
 
         CompositionLocalProvider(LocalLiquidBackdrop provides null) {
             LazyColumn(
