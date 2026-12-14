@@ -17,6 +17,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -129,6 +130,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.core.view.WindowCompat
 import androidx.navigation.NavController
 import com.shiny.music.constants.TogetherPlayerReactionsKey
@@ -1837,19 +1840,34 @@ internal fun NowPlayingBackground(
             }
         }
     }
-    val base = if (showField) current.gradient.firstOrNull() ?: NeutralStage else NeutralStage
+    val base = if (showField) {
+        current.stageColors.getOrNull(0) ?: current.gradient.firstOrNull() ?: NeutralStage
+    } else {
+        NeutralStage
+    }
     val balancedScrim = remember(base) { balancedScrimFor(base) }
     val scrim = atmosphereScrim(atmosphere, balancedScrim)
     val fieldFilter = remember(atmosphere) {
         atmosphereSaturation(atmosphere)?.let { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(it) }) }
     }
+    val fieldAlpha = when (atmosphere) {
+        Atmosphere.Off -> 0f
+        Atmosphere.Soft -> 0.28f
+        Atmosphere.Balanced -> 0.44f
+        Atmosphere.Immersive -> 0.58f
+    }
     // With no field on screen, AMOLED keeps the stage black instead of a lifted grey.
-    val ground = if (appearance.amoled && (!showField || current.field == null)) Color.Black else lerp(base, Color.Black, 0.35f)
+    val ground = if (appearance.amoled && (!showField || current.field == null)) {
+        Color.Black
+    } else if (showField && current.stageColors.isNotEmpty()) {
+        current.stageColors[0]
+    } else {
+        lerp(base, Color.Black, 0.72f)
+    }
 
-    // While the field is still — paused, motion off, or under the lyrics — it is drawn once into
-    // a cached layer and every later frame reuses that image. Redrawing two screen-and-a-half
-    // rotated bitmaps and the scrim cost the whole frame budget, so anything that moved over
-    // the player (the lyrics, word by word) dropped frames (measured 2026-09-30).
+    // While the field is still — paused or motion off — it is drawn once into
+    // a cached layer and every later frame reuses that image, so anything that moves over
+    // the player (seekbar ticks or lyrics) avoids re-blending the mesh every frame.
     val still = !(playing && showField)
     Box(
         modifier
@@ -1861,52 +1879,134 @@ internal fun NowPlayingBackground(
             animationSpec = tween(700),
             label = "npBackdrop",
         ) { b ->
+            val itemGround = if (appearance.amoled && b.field == null) {
+                Color.Black
+            } else {
+                b.stageColors.getOrNull(0) ?: ground
+            }
             val field = b.field
-            if (field != null) {
-                // Drawn as oversized squares centred on the screen, so no angle of the slow
-                // turn can expose a corner of the page behind them.
-                BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    val side = maxOf(maxWidth, maxHeight)
-                    Image(
-                        bitmap = field,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        colorFilter = fieldFilter,
-                        modifier = Modifier
-                            .requiredSize(side * 1.2f)
-                            .graphicsLayer { rotationZ = drift.floatValue },
-                    )
-                    Image(
-                        bitmap = field,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        colorFilter = fieldFilter,
-                        modifier = Modifier
-                            .requiredSize(side * 1.45f)
-                            .graphicsLayer {
-                                rotationZ = -drift.floatValue * 1.6f + 140f
-                                alpha = 0.55f
-                                // One bitmap draw, so applying the alpha to the draw itself is
-                                // the same pixels as compositing a layer — without allocating
-                                // and filling a 1.45x-screen offscreen buffer on every frame.
-                                compositingStrategy = CompositingStrategy.ModulateAlpha
-                                translationX = size.width * 0.08f
-                            },
-                    )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(itemGround)
+            ) {
+                if (field != null) {
+                    // Single enriched artwork field rotated gently across the stage so blurred
+                    // highlights avoid turning into a uniform muddy mid-tone.
+                    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        val side = maxOf(maxWidth, maxHeight)
+                        Image(
+                            bitmap = field,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            colorFilter = fieldFilter,
+                            modifier = Modifier
+                                .requiredSize(side * 1.25f)
+                                .graphicsLayer {
+                                    rotationZ = drift.floatValue
+                                    alpha = fieldAlpha
+                                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                                },
+                        )
+                    }
+                }
+                val stage = b.stageColors
+                if (stage.size >= 4) {
+                    val monoScale = if (b.isMonochrome) 0.50f else 1f
+                    val primaryAlpha = when (atmosphere) {
+                        Atmosphere.Off -> 0f
+                        Atmosphere.Soft -> 0.38f
+                        Atmosphere.Balanced -> 0.62f
+                        Atmosphere.Immersive -> 0.78f
+                    } * monoScale
+                    val accentAlpha = when (atmosphere) {
+                        Atmosphere.Off -> 0f
+                        Atmosphere.Soft -> 0.26f
+                        Atmosphere.Balanced -> 0.45f
+                        Atmosphere.Immersive -> 0.60f
+                    } * (if (b.isMonochrome) 0.45f else 1f)
+                    val secondaryAlpha = when (atmosphere) {
+                        Atmosphere.Off -> 0f
+                        Atmosphere.Soft -> 0.32f
+                        Atmosphere.Balanced -> 0.54f
+                        Atmosphere.Immersive -> 0.68f
+                    } * monoScale
+                    val primaryOrb = stage[1]
+                    val secondaryOrb = stage[2]
+                    val accentOrb = stage[3]
+                    Canvas(Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        val maxDim = maxOf(w, h)
+                        val angle = drift.floatValue * 0.017453292f + b.phase
+
+                        val c1 = Offset(
+                            x = w * 0.24f + w * 0.14f * cos(angle),
+                            y = h * 0.22f + h * 0.10f * sin(angle * 0.85f),
+                        )
+                        val r1 = maxDim * 0.78f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                0f to primaryOrb.copy(alpha = primaryAlpha),
+                                0.55f to primaryOrb.copy(alpha = primaryAlpha * 0.42f),
+                                1f to Color.Transparent,
+                                center = c1,
+                                radius = r1,
+                            ),
+                            radius = r1,
+                            center = c1,
+                        )
+
+                        val c2 = Offset(
+                            x = w * 0.80f + w * 0.13f * sin(angle * 1.15f + 1.2f),
+                            y = h * 0.30f + h * 0.12f * cos(angle * 0.9f + 0.7f),
+                        )
+                        val r2 = maxDim * 0.66f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                0f to accentOrb.copy(alpha = accentAlpha),
+                                0.55f to accentOrb.copy(alpha = accentAlpha * 0.38f),
+                                1f to Color.Transparent,
+                                center = c2,
+                                radius = r2,
+                            ),
+                            radius = r2,
+                            center = c2,
+                        )
+
+                        val c3 = Offset(
+                            x = w * 0.50f + w * 0.16f * cos(angle * 0.75f + 2.4f),
+                            y = h * 0.78f + h * 0.09f * sin(angle * 1.1f + 1.9f),
+                        )
+                        val r3 = maxDim * 0.82f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                0f to secondaryOrb.copy(alpha = secondaryAlpha),
+                                0.55f to secondaryOrb.copy(alpha = secondaryAlpha * 0.40f),
+                                1f to Color.Transparent,
+                                center = c3,
+                                radius = r3,
+                            ),
+                            radius = r3,
+                            center = c3,
+                        )
+                    }
                 }
             }
+        }
+        val overlay = remember(scrim, ground) {
+            Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = (scrim * 0.85f).coerceIn(0f, 1f)),
+                0.20f to Color.Transparent,
+                0.56f to Color.Transparent,
+                0.84f to ground.copy(alpha = 0.45f),
+                1f to Color.Black.copy(alpha = (scrim + 0.20f).coerceIn(0f, 1f)),
+            )
         }
         Box(
             Modifier
                 .fillMaxSize()
-                .drawWithCache {
-                    val overlay = Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = scrim * 0.7f),
-                        0.5f to Color.Black.copy(alpha = scrim),
-                        1f to Color.Black.copy(alpha = scrim + 0.14f),
-                    )
-                    onDrawBehind { drawRect(overlay) }
-                }
+                .background(overlay)
         )
     }
 }
@@ -1917,7 +2017,7 @@ private val NeutralStage = Color(0xFF2A2A30)
 /**
  * The scrim Shiny draws over this artwork's own colour, from how bright that colour is.
  */
-internal fun balancedScrimFor(base: Color): Float = if (base.luminance() > 0.45f) 0.42f else 0.26f
+internal fun balancedScrimFor(base: Color): Float = if (base.luminance() > 0.45f) 0.28f else 0.16f
 
 /**
  * This node's rect in [container]'s space. Both live inside the sheet's translated layer,
