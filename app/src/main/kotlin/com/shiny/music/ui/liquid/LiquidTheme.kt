@@ -13,6 +13,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
+import com.shiny.music.ui.liquid.appearance.AppearanceColor
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -86,6 +88,14 @@ data class LiquidColors(
 val ShinyRoseLight = Color(0xFFFF2D55)
 val ShinyRoseDark = Color(0xFFFF375F)
 
+/** Picks whichever ink (white or black) gives stronger WCAG contrast over [background]. */
+fun accessibleOnAccent(background: Color): Color {
+    val bgArgb = background.toArgb()
+    val whiteContrast = AppearanceColor.contrast(0xFFFFFFFF.toInt(), bgArgb)
+    val darkContrast = AppearanceColor.contrast(0xFF000000.toInt(), bgArgb)
+    return if (whiteContrast >= darkContrast) Color.White else Color.Black
+}
+
 fun liquidLightColors(accent: Color = ShinyRoseLight) = LiquidColors(
     isDark = false,
     background = Color(0xFFFFFFFF),
@@ -105,7 +115,7 @@ fun liquidLightColors(accent: Color = ShinyRoseLight) = LiquidColors(
     tertiaryFill = Color(0x1F767680),
     quaternaryFill = Color(0x14747480),
     accent = accent,
-    onAccent = Color.White,
+    onAccent = accessibleOnAccent(accent),
     destructive = Color(0xFFFF3B30),
     green = Color(0xFF34C759),
     gray = Color(0xFF8E8E93),
@@ -142,7 +152,7 @@ fun liquidDarkColors(accent: Color = ShinyRoseDark) = LiquidColors(
     tertiaryFill = Color(0x3D767680),
     quaternaryFill = Color(0x2E767680),
     accent = accent,
-    onAccent = Color.White,
+    onAccent = accessibleOnAccent(accent),
     destructive = Color(0xFFFF453A),
     green = Color(0xFF30D158),
     gray = Color(0xFF8E8E93),
