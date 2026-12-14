@@ -81,6 +81,8 @@ object StatsReport {
         val days = LinkedHashMap<LocalDate, MutableList<HistoryPlay>>()
         val seenInDay = HashMap<LocalDate, HashSet<String>>()
         val dayMs = HashMap<LocalDate, Long>()
+        var lastDisplayedId: String? = null
+        var lastDisplayedNameKey: String? = null
 
         events.sortedByDescending { it.event.timestamp }.forEach { e ->
             val date = e.event.timestamp.toLocalDate()
@@ -91,8 +93,19 @@ object StatsReport {
                     songs.getOrPut(period) { HashSet() }.add(e.song.id)
                 }
             }
-            if (seenInDay.getOrPut(date) { HashSet() }.add(e.song.id)) {
+            val nameKey = e.song.song.title.trim().lowercase(Locale.ROOT) + "|" +
+                e.song.artists.firstOrNull()?.name?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            val daySeen = seenInDay.getOrPut(date) { HashSet() }
+            val isConsecutiveDuplicate = e.song.id == lastDisplayedId ||
+                (e.song.song.title.isNotBlank() && nameKey == lastDisplayedNameKey)
+            val isSameDayDuplicate = e.song.id in daySeen ||
+                (e.song.song.title.isNotBlank() && nameKey in daySeen)
+            if (!isConsecutiveDuplicate && !isSameDayDuplicate) {
+                daySeen.add(e.song.id)
+                if (e.song.song.title.isNotBlank()) daySeen.add(nameKey)
                 days.getOrPut(date) { ArrayList() }.add(HistoryPlay(e.event.id, e.song, e.event.timestamp))
+                lastDisplayedId = e.song.id
+                lastDisplayedNameKey = nameKey
             }
             dayMs.merge(date, played, Long::plus)
         }
