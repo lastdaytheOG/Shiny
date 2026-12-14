@@ -1,54 +1,34 @@
 package com.shiny.music.ui.liquid.settings
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.People
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.shiny.music.BuildConfig
-import com.shiny.music.LocalDatabase
 import com.shiny.music.R
 import com.shiny.music.constants.AccountEmailKey
 import com.shiny.music.constants.AccountNameKey
@@ -56,18 +36,21 @@ import com.shiny.music.shinymusic.updater.getAutoUpdateCheckSetting
 import com.shiny.music.shinymusic.updater.getUpdateAvailableState
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidSearchField
-import com.shiny.music.ui.theme.pressScale
 import com.shiny.music.utils.rememberPreference
 
-private data class Category(val title: String, val route: String, val glyph: Painter, val badge: Boolean = false)
+private data class Category(
+    val title: String,
+    val route: String,
+    val glyph: Painter,
+    val value: String? = null,
+    val badge: Boolean = false,
+)
 
 @Composable
 fun SettingsHomeScreen(navController: NavController) {
     val context = LocalContext.current
     val colors = Liquid.colors
     var query by rememberSaveable { mutableStateOf("") }
-    val accountName by rememberPreference(AccountNameKey, "")
-    val accountEmail by rememberPreference(AccountEmailKey, "")
     val updateAvailable = remember { getUpdateAvailableState(context) && getAutoUpdateCheckSetting(context) }
     val catalog = remember { visibleCatalog(settingsCatalog()) }
     val matches = remember(query) { catalog.search(query) }
@@ -79,15 +62,25 @@ fun SettingsHomeScreen(navController: NavController) {
         }
     }
 
-    val categories = listOf(
-        Category(stringResource(R.string.social_title), "settings/social", rememberVectorPainter(Icons.Rounded.People)),
-        Category("App Behaviour", "settings/behaviour", painterResource(R.drawable.tune)),
+    val lookAndFeel = listOf(
         Category("Appearance", "settings/appearance", painterResource(R.drawable.palette)),
+        Category("App Behaviour", "settings/behaviour", painterResource(R.drawable.tune)),
+    )
+    val peopleAndRooms = listOf(
+        Category(stringResource(R.string.social_title), "settings/social", rememberVectorPainter(Icons.Rounded.People)),
+        Category(stringResource(R.string.listen_together), "settings/together", painterResource(R.drawable.group)),
+    )
+    val storageAndData = listOf(
         Category("Downloads & Storage", "settings/storage", painterResource(R.drawable.download)),
         Category("Backup", "settings/backup_restore", painterResource(R.drawable.restore)),
-        Category(stringResource(R.string.listen_together), "settings/together", painterResource(R.drawable.group)),
         Category("Supported Links", "settings/supported_links", painterResource(R.drawable.language)),
-        Category(stringResource(R.string.about), "settings/about", painterResource(R.drawable.info), badge = updateAvailable),
+    )
+    val aboutCategory = Category(
+        title = stringResource(R.string.about),
+        route = "settings/about",
+        glyph = painterResource(R.drawable.info),
+        value = "v${BuildConfig.VERSION_NAME}",
+        badge = updateAvailable,
     )
 
     SettingsPage(title = stringResource(R.string.settings), navController = navController, search = false) {
@@ -100,7 +93,7 @@ fun SettingsHomeScreen(navController: NavController) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = SettingsCardMargin)
-                    .padding(top = 4.dp, bottom = 6.dp),
+                    .padding(top = 4.dp, bottom = 2.dp),
             )
         }
         if (query.isNotBlank()) {
@@ -108,7 +101,7 @@ fun SettingsHomeScreen(navController: NavController) {
                 item(key = "no_results") {
                     Text(
                         text = "Nothing matches “$query”",
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         color = colors.secondaryLabel,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
@@ -117,18 +110,48 @@ fun SettingsHomeScreen(navController: NavController) {
                     )
                 }
             } else {
-                matches.forEachIndexed { i, entry ->
-                    item(key = "result_$i") {
-                        SuggestionCard(title = entry.title, crumb = "Settings › ${entry.page}", onClick = { navController.navigate(entry.route) })
+                item(key = "results") {
+                    SettingsSection(title = "Matches") {
+                        matches.forEachIndexed { i, entry ->
+                            SettingsNavRow(
+                                title = entry.title,
+                                subtitle = entry.page,
+                                divider = i != matches.lastIndex,
+                                onClick = { navController.navigate(entry.route) },
+                            )
+                        }
                     }
                 }
             }
             item(key = "tail") { SettingsTailSpace() }
             return@SettingsPage
         }
-        item(key = "gap") { Spacer(Modifier.height(6.dp)) }
-        categories.forEach { c ->
-            item(key = "cat_${c.route}") { CategoryRow(c) { navController.navigate(c.route) } }
+
+        item(key = "group_look") {
+            SettingsSection(title = "Look & behaviour") {
+                lookAndFeel.forEachIndexed { i, item ->
+                    CategoryNavRow(item, divider = i != lookAndFeel.lastIndex) { navController.navigate(item.route) }
+                }
+            }
+        }
+        item(key = "group_social") {
+            SettingsSection(title = "Social & rooms") {
+                peopleAndRooms.forEachIndexed { i, item ->
+                    CategoryNavRow(item, divider = i != peopleAndRooms.lastIndex) { navController.navigate(item.route) }
+                }
+            }
+        }
+        item(key = "group_data") {
+            SettingsSection(title = "Library & data") {
+                storageAndData.forEachIndexed { i, item ->
+                    CategoryNavRow(item, divider = i != storageAndData.lastIndex) { navController.navigate(item.route) }
+                }
+            }
+        }
+        item(key = "group_about") {
+            SettingsSection {
+                CategoryNavRow(aboutCategory, divider = false) { navController.navigate(aboutCategory.route) }
+            }
         }
         item(key = "tail") { SettingsTailSpace(40.dp) }
     }
@@ -137,102 +160,65 @@ fun SettingsHomeScreen(navController: NavController) {
 @Composable
 fun ShinyHubScreen(navController: NavController) {
     val accountName by rememberPreference(AccountNameKey, "")
+    val accountEmail by rememberPreference(AccountEmailKey, "")
     val first = accountName.trim().substringBefore(' ')
-    val places = listOf(
+    val studioPlaces = listOf(
         Category("Audio", "settings/audio", rememberVectorPainter(Icons.Rounded.GraphicEq)),
         Category("Customisation", "settings/customize", painterResource(R.drawable.palette)),
+    )
+    val systemPlaces = listOf(
         Category(stringResource(R.string.settings), "settings", painterResource(R.drawable.settings)),
         Category("Integrations", "settings/integrations", painterResource(R.drawable.link)),
     )
     SettingsPage(title = if (first.isNotBlank()) "Hey, $first!" else "Hey there!", navController = navController, search = false) {
-        places.forEach { c ->
-            item(key = "hub_${c.route}") { CategoryRow(c) { navController.navigate(c.route) } }
+        if (accountEmail.isNotBlank()) {
+            item(key = "account_email") { SettingsIntro(accountEmail) }
+        }
+        item(key = "hub_studio") {
+            SettingsSection(title = "Studio") {
+                studioPlaces.forEachIndexed { i, item ->
+                    CategoryNavRow(item, divider = i != studioPlaces.lastIndex) { navController.navigate(item.route) }
+                }
+            }
+        }
+        item(key = "hub_app") {
+            SettingsSection(title = "System") {
+                systemPlaces.forEachIndexed { i, item ->
+                    CategoryNavRow(item, divider = i != systemPlaces.lastIndex) { navController.navigate(item.route) }
+                }
+            }
         }
         item(key = "tail") { SettingsTailSpace(40.dp) }
     }
 }
 
 @Composable
-private fun cardModifier(): Modifier = Modifier
-    .padding(horizontal = SettingsCardMargin, vertical = 7.dp)
-    .fillMaxWidth()
-    .clip(RoundedCornerShape(26.dp))
-    .background(settingsCard())
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SuggestionCard(title: String, crumb: String, onClick: () -> Unit) {
-    val colors = Liquid.colors
-    val interaction = remember { MutableInteractionSource() }
-    Column(
-        cardModifier()
-            .pressScale(interaction, 0.98f)
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(if (colors.isDark) Color(0xFF2C2C2E) else colors.quaternaryFill),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.MoreHoriz, null, tint = colors.label, modifier = Modifier.size(22.dp)) }
-            Spacer(Modifier.width(16.dp))
-            Column {
-                Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, color = colors.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(crumb, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
-// one place to go: a round plate with its glyph and its name, nothing else
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun CategoryRow(category: Category, onClick: () -> Unit) {
-    val colors = Liquid.colors
-    val interaction = remember { MutableInteractionSource() }
-    Row(
-        Modifier
-            .padding(horizontal = SettingsCardMargin, vertical = 7.dp)
-            .fillMaxWidth()
-            .height(72.dp)
-            .pressScale(interaction, 0.98f)
-            .clip(RoundedCornerShape(24.dp))
-            .background(settingsCard())
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Start,
-    ) {
-        Box(
-            Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(if (colors.isDark) Color(0xFF2C2C2E) else colors.quaternaryFill),
-            contentAlignment = Alignment.Center,
-        ) { Icon(category.glyph, null, tint = colors.label, modifier = Modifier.size(21.dp)) }
-        Spacer(Modifier.width(16.dp))
-        Text(category.title, fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, color = colors.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (category.badge) {
-            Box(
-                Modifier
-                    .size(9.dp)
-                    .clip(CircleShape)
-                    .background(colors.destructive),
+private fun CategoryNavRow(
+    category: Category,
+    divider: Boolean,
+    onClick: () -> Unit,
+) {
+    SettingsNavRow(
+        title = category.title,
+        value = category.value,
+        badge = category.badge,
+        divider = divider,
+        glyph = {
+            Icon(
+                painter = category.glyph,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
             )
-        }
-    }
+        },
+        onClick = onClick,
+    )
 }
 
-// the settings that moved onto app behaviour, by their catalog names
 private val BehaviourTitles = setOf(
     "Data Saver", "Skip silence", "Count a listen after", "Skip tracks that fail", "Stop when Shiny is swiped away",
     "Volume slider", "Keep screen on", "Keep screen on while playing", "Content country", "App language",
 )
 
-// the names these rows carry on app behaviour
 private val BehaviourNames = mapOf("Count a listen after" to "Count songs after", "Content country" to "Default country", "Stop when Shiny is swiped away" to "Stop when SHINY is swiped away")
 
 private val VisibleRoutes = setOf(
@@ -240,8 +226,6 @@ private val VisibleRoutes = setOf(
     "settings/integrations/listen_together", "settings/supported_links", "settings/about", "settings/changelog", "settings/update",
 )
 
-// search and the suggestion only point at settings that are on screen: the moved ones go to
-// app behaviour, the hidden pages drop out
 private fun visibleCatalog(all: List<SettingsEntry>): List<SettingsEntry> = all.mapNotNull { e ->
     when {
         e.title in BehaviourTitles -> e.copy(title = BehaviourNames[e.title] ?: e.title, page = "App Behaviour", route = "settings/behaviour")
