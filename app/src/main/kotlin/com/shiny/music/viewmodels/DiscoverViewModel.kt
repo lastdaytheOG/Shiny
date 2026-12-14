@@ -111,7 +111,7 @@ class DiscoverViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    private val visible = MutableStateFlow(false)
+    private val visibleViewers = MutableStateFlow<Map<Any, Boolean>>(emptyMap())
     private val loadedRegion = MutableStateFlow<ChartRegion?>(null)
     private val slots = MutableStateFlow(ChartKind.entries.associateWith { ChartSlot() })
 
@@ -150,17 +150,23 @@ class DiscoverViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            combine(region.filterNotNull(), visible) { r, v -> r to v }
+            combine(region.filterNotNull(), visibleViewers) { r, viewers -> r to viewers }
                 .distinctUntilChanged()
-                .collectLatest { (r, isVisible) -> load(r, force = false, network = isVisible) }
+                .collectLatest { (r, viewers) ->
+                    load(
+                        r,
+                        force = false,
+                        network = viewers.isNotEmpty(),
+                        includeVideos = viewers.values.any { it },
+                    )
+                }
         }
     }
 
-    private val viewers = mutableSetOf<Any>()
-
-    fun setVisible(viewer: Any, isVisible: Boolean) {
-        if (isVisible) viewers += viewer else viewers -= viewer
-        visible.value = viewers.isNotEmpty()
+    fun setVisible(viewer: Any, isVisible: Boolean, includeVideos: Boolean = false) {
+        visibleViewers.update { viewers ->
+            if (isVisible) viewers + (viewer to includeVideos) else viewers - viewer
+        }
     }
 
     fun refresh() {
@@ -170,23 +176,34 @@ class DiscoverViewModel @Inject constructor(
         viewModelScope.launch {
             isRefreshing.value = true
             try {
-                load(r, force = true, network = true)
+                load(
+                    r,
+                    force = true,
+                    network = true,
+                    includeVideos = visibleViewers.value.values.any { it },
+                )
             } finally {
                 isRefreshing.value = false
             }
         }
     }
 
-    private suspend fun load(r: ChartRegion, force: Boolean, network: Boolean) = coroutineScope {
+    private suspend fun load(
+        r: ChartRegion,
+        force: Boolean,
+        network: Boolean,
+        includeVideos: Boolean = false,
+    ) = coroutineScope {
+        val kinds = if (includeVideos) ChartKind.entries else ChartKind.entries.filter { it != ChartKind.Videos }
         if (loadedRegion.value != r) {
             val held = ChartKind.entries.associateWith { kind ->
-                ChartSlot(chart = repository.cached(r.storefront, kind), loading = network)
+                ChartSlot(chart = repository.cached(r.storefront, kind), loading = network && kind in kinds)
             }
             slots.value = held
             loadedRegion.value = r
         }
         if (!network) return@coroutineScope
-        ChartKind.entries.forEach { kind ->
+        kinds.forEach { kind ->
             launch {
                 val held = repository.cached(r.storefront, kind)
                 val needsNetwork = force || held == null || !repository.isFresh(held)
