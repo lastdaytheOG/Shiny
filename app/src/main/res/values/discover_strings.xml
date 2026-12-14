@@ -13,6 +13,15 @@
     <string name="discover_trending_artists">Trending Artists</string>
     <string name="discover_top_albums">Top Albums</string>
     <string name="discover_top_videos">Top Music Videos</string>
+    <string name="discover_trending">Trending</string>
+    <string name="discover_tab_songs">Songs</string>
+    <string name="discover_tab_artists">Artists</string>
+    <string name="discover_tab_albums">Albums</string>
+    <string name="discover_region_title">Chart region</string>
+    <string name="discover_region_automatic">Automatic</string>
+    <string name="discover_region_using">Using %1$s</string>
+    <string name="discover_region_search">Search countries</string>
+    <string name="discover_region_no_results">No countries found</string>
 
     <plurals name="discover_artist_songs">
         <item quantity="one">%d song in the Top 100</item>
