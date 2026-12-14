@@ -243,7 +243,7 @@ private fun PlayDisc(isPlaying: Boolean, size: Dp, enabled: Boolean, onClick: ()
                             scaleY = s
                         }
                         .discGlow(press = { press.value })
-                        .liquidGlass(CircleShape, GlassKind.Clear, tint = Color.White.copy(alpha = 0.13f), pressProgress = { press.value })
+                        .liquidGlass(CircleShape, GlassKind.Clear, tint = Color.White.copy(alpha = 0.08f), pressProgress = { press.value })
                 }
             )
             .then(
@@ -297,7 +297,7 @@ private fun SkipDisc(forward: Boolean, size: Dp, enabled: Boolean, onClick: () -
                             scaleY = s
                         }
                         .discGlow(press = { press.value })
-                        .liquidGlass(CircleShape, GlassKind.Clear, tint = Color.White.copy(alpha = 0.08f), pressProgress = { press.value })
+                        .liquidGlass(CircleShape, GlassKind.Clear, tint = Color.White.copy(alpha = 0.05f), pressProgress = { press.value })
                 }
             )
             .then(
