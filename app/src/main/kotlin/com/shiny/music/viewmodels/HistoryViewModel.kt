@@ -53,6 +53,15 @@ constructor(
                 database
                     .events()
                     .map { events ->
+                        val dateComparator = compareBy<DateAgo> { dateAgo ->
+                            when (dateAgo) {
+                                DateAgo.Today -> 0L
+                                DateAgo.Yesterday -> 1L
+                                DateAgo.ThisWeek -> 2L
+                                DateAgo.LastWeek -> 3L
+                                is DateAgo.Other -> ChronoUnit.DAYS.between(dateAgo.date, today)
+                            }
+                        }
                         events
                             .filter { !hideVideoSongs || !it.song.song.isVideo }
                             .groupBy {
@@ -65,18 +74,36 @@ constructor(
                                     date >= lastMonday -> DateAgo.LastWeek
                                     else -> DateAgo.Other(date.withDayOfMonth(1))
                                 }
-                            }.toSortedMap(
-                                compareBy { dateAgo ->
-                                    when (dateAgo) {
-                                        DateAgo.Today -> 0L
-                                        DateAgo.Yesterday -> 1L
-                                        DateAgo.ThisWeek -> 2L
-                                        DateAgo.LastWeek -> 3L
-                                        is DateAgo.Other -> ChronoUnit.DAYS.between(dateAgo.date, today)
+                            }.toSortedMap(dateComparator)
+                            .mapValues { entry ->
+                                val seenNames = HashSet<String>()
+                                entry.value
+                                    .distinctBy { it.song.id }
+                                    .filter { ev ->
+                                        val title = ev.song.title.trim().lowercase()
+                                        if (title.isEmpty()) true
+                                        else {
+                                            val artist = ev.song.artists.firstOrNull()?.name?.trim()?.lowercase().orEmpty()
+                                            seenNames.add("$title|$artist")
+                                        }
                                     }
-                                },
-                            ).mapValues { entry ->
-                                entry.value.distinctBy { it.song.id }
+                            }.let { grouped ->
+                                var lastSongId: String? = null
+                                var lastNameKey: String? = null
+                                grouped.mapValues { (_, list) ->
+                                    list.filter { ev ->
+                                        val title = ev.song.title.trim().lowercase()
+                                        val nameKey = if (title.isEmpty()) null else {
+                                            "$title|${ev.song.artists.firstOrNull()?.name?.trim()?.lowercase().orEmpty()}"
+                                        }
+                                        val consecutive = ev.song.id == lastSongId || (nameKey != null && nameKey == lastNameKey)
+                                        if (!consecutive) {
+                                            lastSongId = ev.song.id
+                                            lastNameKey = nameKey
+                                        }
+                                        !consecutive
+                                    }
+                                }.filterValues { it.isNotEmpty() }.toSortedMap(dateComparator)
                             }
                     }
             }.stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
