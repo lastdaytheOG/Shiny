@@ -71,7 +71,7 @@ fun LiquidAlbumScreen(
         return
     }
     if (album == null) {
-        Box(Modifier.fillMaxSize().background(Color(0xFF232327))) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF0E0F13))) {
             ActivityIndicator(color = Color.White.copy(alpha = 0.7f), modifier = Modifier.align(Alignment.Center))
             GlassIconButton(
                 icon = Icons.Rounded.ChevronLeft,
