@@ -24,6 +24,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.snapping.SnapPosition
@@ -399,9 +400,10 @@ private fun ArtistListCard(group: ArtistGroup, actions: LiquidActions) {
             (cachedArtworkTones(small) ?: loadArtworkTones(context, small))?.vivid
         }.distinct().take(3)
     }
-    val c1 by animateColorAsState(tones.getOrNull(0)?.let { lerp(it, Color.Black, 0.65f) } ?: fallback[0], tween(800), label = "box1")
-    val c2 by animateColorAsState(tones.getOrNull(1)?.let { lerp(it, Color.Black, 0.75f) } ?: fallback[1], tween(800), label = "box2")
-    val c3 by animateColorAsState(tones.getOrNull(2)?.let { lerp(it, Color.Black, 0.85f) } ?: fallback[2], tween(800), label = "box3")
+    val c1 by animateColorAsState(tones.getOrNull(0)?.let { lerp(it, Color.Black, 0.42f) } ?: fallback[0], tween(800), label = "box1")
+    val c2 by animateColorAsState(tones.getOrNull(1)?.let { lerp(it, Color.Black, 0.58f) } ?: fallback[1], tween(800), label = "box2")
+    val c3 by animateColorAsState(tones.getOrNull(2)?.let { lerp(it, Color.Black, 0.78f) } ?: fallback[2], tween(800), label = "box3")
+    val sheen by animateColorAsState(tones.firstOrNull()?.copy(alpha = 0.24f) ?: Color.Transparent, tween(800), label = "boxSheen")
     val brushCache = remember {
         object {
             var k1 = Color.Unspecified
@@ -418,14 +420,38 @@ private fun ArtistListCard(group: ArtistGroup, actions: LiquidActions) {
             }
         }
     }
+    val cardShape = RoundedCornerShape(20.dp)
+    val rim = remember {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.22f),
+            0.5f to Color.White.copy(alpha = 0.05f),
+            1f to Color.White.copy(alpha = 0.08f),
+        )
+    }
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
             .width(276.dp)
             .height(344.dp)
             .pressScale(interaction, 0.97f)
-            .clip(RoundedCornerShape(20.dp))
-            .drawBehind { drawRect(brushCache.get(c1, c2, c3)) }
+            .clip(cardShape)
+            .drawBehind {
+                drawRect(brushCache.get(c1, c2, c3))
+                if (sheen.alpha > 0.01f) {
+                    val center = androidx.compose.ui.geometry.Offset(size.width * 0.85f, size.height * 0.08f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to sheen,
+                            1f to Color.Transparent,
+                            center = center,
+                            radius = size.width * 0.95f,
+                        ),
+                        radius = size.width * 0.95f,
+                        center = center,
+                    )
+                }
+            }
+            .border(0.5.dp, rim, cardShape)
             .clickable(interactionSource = interaction, indication = null) {
                 group.artistId?.let { id ->
                     SimilarPicks.put(id, group)
