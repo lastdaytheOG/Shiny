@@ -27,7 +27,7 @@ constructor(
     @ApplicationContext val context: Context,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
-    private val browseId = savedStateHandle.get<String>("browseId")!!
+    val browseId: String = savedStateHandle.get<String>("browseId")!!
     private val params = savedStateHandle.get<String>("params")
 
     val result = MutableStateFlow<BrowseResult?>(null)
@@ -46,6 +46,7 @@ constructor(
                         .filterYoutubeShorts(hideYoutubeShorts)
                 }.onFailure {
                     reportException(it)
+                    result.value = BrowseResult(title = null, items = emptyList())
                 }
         }
     }
