@@ -16,6 +16,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -48,13 +49,16 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -66,8 +70,10 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -90,14 +96,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
@@ -138,6 +147,7 @@ import com.shiny.music.ui.component.backdrop.backdrops.layerBackdrop
 import com.shiny.music.ui.component.backdrop.backdrops.rememberLayerBackdrop
 import com.shiny.music.ui.liquid.Artwork
 import com.shiny.music.ui.liquid.GlassKind
+import com.shiny.music.ui.liquid.Hairline
 import com.shiny.music.ui.liquid.InterDisplay
 import com.shiny.music.ui.liquid.InterText
 import com.shiny.music.ui.liquid.Liquid
@@ -170,11 +180,14 @@ import com.shiny.music.ui.liquid.customize.rememberCustomisePreviewSong
 import com.shiny.music.ui.liquid.customize.rememberPlayerStyle
 import com.shiny.music.ui.liquid.appearance.LocalShinyAppearance
 import com.shiny.music.ui.liquid.appearance.PageTransitions
+import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
 import com.shiny.music.ui.liquid.glassPressScale
 import com.shiny.music.ui.liquid.liquidBottomPadding
 import com.shiny.music.ui.liquid.player.styles.ring.BlurEffectCache
 import com.shiny.music.ui.liquid.rememberGlassPress
 import com.shiny.music.ui.liquid.statusBarHeight
+import com.shiny.music.ui.theme.AppMotion
+import com.shiny.music.ui.theme.pressScale
 import com.shiny.music.utils.rememberEnumPreference
 import com.shiny.music.utils.dataStore
 import com.shiny.music.utils.rememberPreference
@@ -190,29 +203,23 @@ private val CardPadding = 20.dp
 private const val MaxCoverRadius = 45f
 private val CardShape = RoundedCornerShape(22.dp)
 private val SliderCardShape = RoundedCornerShape(20.dp)
-private val RoundingCardHeight = 186.dp
-private val StyleCardHeight = 187.dp
-private val CardTextInset = 22.dp
-private val SwatchWidth = 146.dp
-private val SwatchHeight = 135.dp
-private val SwatchColor = Color(0xFFD9D9D9)
-private val ArcGap = 19.dp
-private val ArcTail = 12.dp
+private val StyleCardHeight = 204.dp
+private val CardTextInset = 20.dp
 private val HighlightColor = Color.White.copy(alpha = 0.9f)
-private val PreviewWidth = 133.dp
+private val PreviewWidth = 130.dp
 private val BlurPreviewWidth = 104.dp
 private val FrameShape = RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp)
 private val FloatingFrameShape = RoundedCornerShape(15.dp)
-private val FrameFill = Color(0xFF2B2B2D)
-private val ArtFill = Brush.verticalGradient(listOf(Color(0xFF636365), Color(0xFF3F3F41)))
-private val SoftArtFill = Brush.verticalGradient(listOf(Color(0xFF545456), FrameFill))
+private val FrameFill = Color(0xFF232326)
+private val ArtFill = Brush.verticalGradient(listOf(Color(0xFF56565B), Color(0xFF343438)))
+private val SoftArtFill = Brush.verticalGradient(listOf(Color(0xFF48484D), FrameFill))
 private val ArtLight = Color(0xFF7C7C7E)
 private val Ink = Color.White.copy(alpha = 0.92f)
 private val Bone = Color.White.copy(alpha = 0.2f)
 private val BoneDim = Color.White.copy(alpha = 0.1f)
 private val Pill = RoundedCornerShape(50)
 private val PillShape = RoundedCornerShape(14.dp)
-private val CardFill = Color(0xFF1C1C1E)
+private val CardFill = Color(0xFF19191C)
 private val RowFill = Color(0xFF26262A)
 private val Secondary = Color(0xFF9A9AA0)
 private val PreviewArt = Brush.linearGradient(listOf(Color(0xFFF28BA8), Color(0xFF8C9EF2), Color(0xFFF2A46B)))
@@ -262,18 +269,19 @@ fun CustomizeStudioScreen(navController: NavController) {
     val shown = remember(query) { CustomiseSection.entries.filter { it.matches(query) } }
     var selectedSection by rememberSaveable { mutableStateOf(CustomiseSection.Rounding) }
     val activeSection = shown.firstOrNull { it == selectedSection } ?: shown.firstOrNull()
-    val reduceMotion = LocalShinyAppearance.current.transitions == PageTransitions.Instant || !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
+    val reduceMotion = rememberReducedMotion() || !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
     val pageScrollState = rememberScrollState()
     var tabsTopPx by remember { mutableIntStateOf(0) }
     var focusPlayerTrigger by remember { mutableIntStateOf(0) }
-    val safeTabsTopPx = with(LocalDensity.current) { (statusBarHeight() + 12.dp).roundToPx() }
+    val topBarHeight = statusBarHeight()
+    val safeTabsTopPx = with(LocalDensity.current) { (topBarHeight + 14.dp).roundToPx() }
     LaunchedEffect(focusPlayerTrigger) {
         if (focusPlayerTrigger > 0) {
             delay(50)
             val target = (tabsTopPx - safeTabsTopPx).coerceIn(0, pageScrollState.maxValue)
             pageScrollState.animateScrollTo(
                 value = target,
-                animationSpec = tween(if (reduceMotion) 0 else 360, easing = FastOutSlowInEasing),
+                animationSpec = if (reduceMotion) snap() else tween(320, easing = FastOutSlowInEasing),
             )
         }
     }
@@ -284,67 +292,86 @@ fun CustomizeStudioScreen(navController: NavController) {
         LocalPreviewArtist provides (metadata?.artists?.joinToString { it.name }.orEmpty()),
     ) {
         Box(
-            contentAlignment = Alignment.TopCenter,
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
-                .verticalScroll(pageScrollState),
+                .background(Color.Black),
         ) {
-            Column(
+            Box(
+                contentAlignment = Alignment.TopCenter,
                 modifier = Modifier
-                    .widthIn(max = PageMaxWidth)
-                    .fillMaxWidth()
-                    .padding(horizontal = PageMargin)
-                    .padding(top = statusBarHeight() + 18.dp, bottom = liquidBottomPadding() + 32.dp),
+                    .fillMaxSize()
+                    .verticalScroll(pageScrollState),
             ) {
-                LiquidBackButton(onClick = { navController.navigateUp() })
-                Spacer(Modifier.height(14.dp))
-                Text(text = "Customise", style = PageTitleStyle, color = Color.White)
-                Spacer(Modifier.height(16.dp))
-                CustomiseSearchBar(query = query, onQueryChange = { query = it })
-                Spacer(Modifier.height(14.dp))
-                CustomiseSectionTabs(
-                    sections = shown,
-                    selected = activeSection,
-                    reduceMotion = reduceMotion,
-                    onSelect = { section ->
-                        selectedSection = section
-                        if (section == CustomiseSection.Player) {
-                            focusPlayerTrigger++
-                        }
-                    },
-                    modifier = Modifier.onGloballyPositioned { tabsTopPx = it.positionInParent().y.roundToInt() },
-                )
-                Spacer(Modifier.height(if (activeSection == CustomiseSection.Player) 14.dp else 24.dp))
-                if (shown.isEmpty()) {
-                    Text(
-                        text = "Nothing here matches “$query”. Try another word.",
-                        fontFamily = InterText,
-                        fontSize = 15.sp,
-                        color = Color.White.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
-                    )
-                } else if (reduceMotion) {
-                    activeSection?.let { CustomiseSectionContent(it, navController) }
-                }
-                if (!reduceMotion && activeSection != null) {
-                    AnimatedContent(
-                        targetState = activeSection,
-                        transitionSpec = {
-                            (fadeIn(tween(240, delayMillis = 35)) + slideInVertically(
-                                animationSpec = tween(320, easing = FastOutSlowInEasing),
-                                initialOffsetY = { it / 28 },
-                            )) togetherWith (fadeOut(tween(140)) + slideOutVertically(
-                                animationSpec = tween(180, easing = FastOutSlowInEasing),
-                                targetOffsetY = { -it / 32 },
-                            ))
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = PageMaxWidth)
+                        .fillMaxWidth()
+                        .padding(horizontal = PageMargin)
+                        .padding(top = topBarHeight + 18.dp, bottom = liquidBottomPadding() + 32.dp),
+                ) {
+                    LiquidBackButton(onClick = { navController.navigateUp() })
+                    Spacer(Modifier.height(14.dp))
+                    Text(text = "Customise", style = PageTitleStyle, color = Color.White)
+                    Spacer(Modifier.height(16.dp))
+                    CustomiseSearchBar(query = query, onQueryChange = { query = it })
+                    Spacer(Modifier.height(14.dp))
+                    CustomiseSectionTabs(
+                        sections = shown,
+                        selected = activeSection,
+                        reduceMotion = reduceMotion,
+                        onSelect = { section ->
+                            selectedSection = section
+                            if (section == CustomiseSection.Player) {
+                                focusPlayerTrigger++
+                            }
                         },
-                        label = "customiseSection",
-                    ) { section ->
-                        CustomiseSectionContent(section, navController)
+                        modifier = Modifier.onGloballyPositioned { tabsTopPx = it.positionInParent().y.roundToInt() },
+                    )
+                    Spacer(Modifier.height(if (activeSection == CustomiseSection.Player) 14.dp else 24.dp))
+                    if (shown.isEmpty()) {
+                        Text(
+                            text = "Nothing here matches “$query”. Try another word.",
+                            fontFamily = InterText,
+                            fontSize = 15.sp,
+                            color = Color.White.copy(alpha = 0.6f),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
+                        )
+                    } else if (reduceMotion) {
+                        activeSection?.let { CustomiseSectionContent(it, navController) }
+                    }
+                    if (!reduceMotion && activeSection != null) {
+                        AnimatedContent(
+                            targetState = activeSection,
+                            transitionSpec = {
+                                (fadeIn(tween(240, delayMillis = 35)) + slideInVertically(
+                                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                                    initialOffsetY = { it / 28 },
+                                )) togetherWith (fadeOut(tween(140)) + slideOutVertically(
+                                    animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                    targetOffsetY = { -it / 32 },
+                                ))
+                            },
+                            label = "customiseSection",
+                        ) { section ->
+                            CustomiseSectionContent(section, navController)
+                        }
                     }
                 }
             }
+            // Keep system status-bar legibility clean as content scrolls or focuses Player styles.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(topBarHeight + 22.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black,
+                            0.68f to Color.Black,
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            )
         }
     }
 }
@@ -357,53 +384,91 @@ private fun CustomiseSectionTabs(
     onSelect: (CustomiseSection) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tabsBackdrop = rememberLayerBackdrop()
-    Box(modifier = modifier.fillMaxWidth()) {
-        Box(
-            Modifier
-                .matchParentSize()
-                .layerBackdrop(tabsBackdrop)
-                .background(Color.Black),
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    val colors = Liquid.colors
+    val listState = rememberLazyListState()
+    LaunchedEffect(selected, sections) {
+        val index = selected?.let(sections::indexOf) ?: -1
+        if (index >= 0) {
+            if (reduceMotion) listState.scrollToItem(index) else listState.animateScrollToItem(index)
+        }
+    }
+    Box(modifier = modifier.bleedHorizontally(PageMargin)) {
+        LazyRow(
+            state = listState,
+            contentPadding = PaddingValues(horizontal = PageMargin),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val fadePx = 24.dp.toPx()
+                    if (listState.canScrollBackward) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0f to Color.Transparent,
+                                1f to Color.Black,
+                                startX = 0f,
+                                endX = fadePx,
+                            ),
+                            size = Size(fadePx, size.height),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                    if (listState.canScrollForward) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0f to Color.Black,
+                                1f to Color.Transparent,
+                                startX = size.width - fadePx,
+                                endX = size.width,
+                            ),
+                            topLeft = Offset(size.width - fadePx, 0f),
+                            size = Size(fadePx, size.height),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                },
         ) {
-            sections.forEach { section ->
+            items(sections, key = { it.name }) { section ->
                 val active = section == selected
+                val interaction = remember(section) { MutableInteractionSource() }
+                val bg by animateColorAsState(
+                    targetValue = if (active) Color.White else CardFill,
+                    animationSpec = if (reduceMotion) snap() else tween(160),
+                    label = "customiseTabBg",
+                )
                 val ink by animateColorAsState(
-                    targetValue = if (active) Color.White else Color.White.copy(alpha = 0.68f),
-                    animationSpec = tween(if (reduceMotion) 0 else 180),
+                    targetValue = if (active) Color(0xFF0A0A0C) else Color.White.copy(alpha = 0.78f),
+                    animationSpec = if (reduceMotion) snap() else tween(160),
                     label = "customiseTabText",
                 )
-                val rim = remember(active) {
-                    Brush.linearGradient(
-                        if (active) listOf(Color.White.copy(alpha = 0.54f), Color.White.copy(alpha = 0.16f))
-                        else listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.04f)),
+                val borderBrush = remember(active) {
+                    if (active) Brush.linearGradient(listOf(Color.White, Color.White))
+                    else Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f)))
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .height(38.dp)
+                        .pressScale(interaction, 0.96f)
+                        .clip(CircleShape)
+                        .background(bg)
+                        .border(0.75.dp, borderBrush, CircleShape)
+                        .clickable(interactionSource = interaction, indication = null) { onSelect(section) }
+                        .padding(horizontal = 16.dp),
+                ) {
+                    Text(
+                        text = section.title,
+                        fontFamily = InterText,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        color = ink,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
-                val interaction = remember(section) { MutableInteractionSource() }
-                Text(
-                    text = section.title,
-                    fontFamily = InterText,
-                    fontSize = 13.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    color = ink,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .liquidGlass(
-                            shape = CircleShape,
-                            kind = if (active) GlassKind.Clear else GlassKind.Regular,
-                            tint = Color.White.copy(alpha = if (active) 0.16f else 0.05f),
-                            backdrop = tabsBackdrop,
-                            shadow = false,
-                        )
-                        .border(1.dp, rim, CircleShape)
-                        .clickable(interaction, indication = null) { onSelect(section) }
-                        .padding(horizontal = 15.dp, vertical = 10.dp),
-                )
             }
         }
     }
@@ -445,7 +510,7 @@ private fun CustomiseSectionContent(section: CustomiseSection, navController: Na
                     previewSong = previewSong,
                     onFocusedChange = { focusedStyle = it },
                 )
-                StyleCaption("Swipe to compare, tap to select", Modifier.padding(top = 4.dp))
+                StyleCaption("Swipe to compare · Tap to select", Modifier.padding(top = 4.dp))
                 Spacer(Modifier.height(12.dp))
                 PlayerStyleDetailCard(
                     focusedStyle = focusedStyle,
@@ -510,16 +575,27 @@ private fun Modifier.bleedHorizontally(amount: Dp): Modifier = layout { measurab
 
 @Composable
 private fun CustomiseSearchBar(query: String, onQueryChange: (String) -> Unit) {
+    val rim = remember {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.04f)))
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .clip(RoundedCornerShape(26.dp))
+            .height(48.dp)
+            .clip(CircleShape)
             .background(CardFill)
-            .padding(horizontal = 20.dp),
+            .border(0.5.dp, rim, CircleShape)
+            .padding(start = 16.dp, end = 8.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.5f),
+                modifier = Modifier.size(19.dp),
+            )
+            Spacer(Modifier.width(10.dp))
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
@@ -533,15 +609,20 @@ private fun CustomiseSearchBar(query: String, onQueryChange: (String) -> Unit) {
                 },
             )
             AnimatedVisibility(visible = query.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
-                Icon(
-                    painter = painterResource(R.drawable.close),
-                    contentDescription = "Clear search",
-                    tint = Color.White.copy(alpha = 0.7f),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .padding(start = 8.dp)
-                        .size(20.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
                         .clickable { onQueryChange("") },
-                )
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.close),
+                        contentDescription = "Clear search",
+                        tint = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }
@@ -549,53 +630,215 @@ private fun CustomiseSearchBar(query: String, onQueryChange: (String) -> Unit) {
 
 @Composable
 private fun CoverRoundingSection(radiusPx: Float, onRadiusChange: (Float) -> Unit) {
+    val colors = Liquid.colors
     val haptic = LocalHapticFeedback.current
     var lastTick by remember { mutableIntStateOf((radiusPx / 5f).roundToInt()) }
     var dragging by remember { mutableStateOf<Float?>(null) }
     val shownRadius = dragging ?: radiusPx
-    Column(Modifier.fillMaxWidth()) {
-        Box(
+    val roundedDisplay = shownRadius.roundToInt()
+    val rim = remember {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.04f)))
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(CardFill)
+            .border(0.5.dp, rim, CardShape),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(RoundingCardHeight)
-                .clip(CardShape)
-                .background(CardFill),
+                .padding(start = CardTextInset, end = CardTextInset, top = 18.dp, bottom = 14.dp),
         ) {
-            RoundingSwatch(radiusPx = shownRadius, modifier = Modifier.matchParentSize())
             Text(
-                text = "Cover\nrounding",
-                style = CardLabelStyle,
-                color = Color.White.copy(alpha = 0.9f),
-                modifier = Modifier.padding(start = CardTextInset, top = CardTextInset),
+                text = "Cover rounding",
+                style = CardLabelStyle.copy(fontSize = 16.sp),
+                color = Color.White,
+                modifier = Modifier.weight(1f),
             )
-            BasicText(
-                text = "${shownRadius.roundToInt()}px",
-                style = CardValueStyle,
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = CardTextInset, bottom = 24.dp),
-            )
+                    .clip(CircleShape)
+                    .background(colors.accent.copy(alpha = 0.16f))
+                    .border(0.75.dp, colors.accent.copy(alpha = 0.4f), CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = "${roundedDisplay} px",
+                    fontFamily = InterText,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+            }
         }
-        Spacer(Modifier.height(11.dp))
-        CustomiseSliderCard(
-            title = "customize it",
-            startLabel = "square",
-            endLabel = "more rounded",
-            fraction = shownRadius / MaxCoverRadius,
-            onFractionChange = { f ->
-                val next = f * MaxCoverRadius
-                val tick = (next / 5f).roundToInt()
-                if (tick != lastTick) {
-                    lastTick = tick
-                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                }
-                dragging = next
-            },
-            onFinished = {
-                dragging?.let { onRadiusChange(it.roundToInt().toFloat()) }
-                dragging = null
-            },
+
+        CoverRoundingAppStage(
+            radiusPx = shownRadius,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
         )
+
+        Spacer(Modifier.height(14.dp))
+        Hairline(startIndent = CardTextInset, color = colors.panelSeparator, modifier = Modifier.padding(end = CardTextInset))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CardTextInset, vertical = 14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Corner radius",
+                    style = SliderTitleStyle,
+                    color = Color.White.copy(alpha = 0.88f),
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "${roundedDisplay} px",
+                    style = SliderTitleStyle.copy(fontFeatureSettings = "tnum"),
+                    color = colors.accent,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            BareSlider(
+                fraction = shownRadius / MaxCoverRadius,
+                onFractionChange = { f ->
+                    val next = f * MaxCoverRadius
+                    val tick = (next / 5f).roundToInt()
+                    if (tick != lastTick) {
+                        lastTick = tick
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    }
+                    dragging = next
+                },
+                onFinished = {
+                    dragging?.let { onRadiusChange(it.roundToInt().toFloat()) }
+                    dragging = null
+                },
+                enabled = true,
+            )
+            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Text("Sharp · 0 px", style = SmallLabelStyle.copy(fontSize = 11.sp), color = Secondary)
+                Text("Rounded · 45 px", style = SmallLabelStyle.copy(fontSize = 11.sp), color = Secondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverRoundingAppStage(radiusPx: Float, modifier: Modifier = Modifier) {
+    val colors = Liquid.colors
+    val ratio = (radiusPx / CustomizePrefs.CoverRoundingDefault).coerceIn(0f, MaxCoverRadius / CustomizePrefs.CoverRoundingDefault)
+    val playerRadius = (12f * ratio).coerceIn(0f, 22f).dp
+    val tileRadius = (10f * ratio).coerceIn(0f, 18f).dp
+    val rowRadius = (6f * ratio).coerceIn(0f, 12f).dp
+    val stageShape = RoundedCornerShape(16.dp)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .clip(stageShape)
+            .background(Color(0xFF101013))
+            .border(0.5.dp, Color.White.copy(alpha = 0.08f), stageShape)
+            .padding(14.dp),
+    ) {
+        val wide = maxWidth >= 300.dp
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            // 1. Now Playing card representation
+            Column(
+                modifier = Modifier
+                    .weight(1.05f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF1A1A1E))
+                    .padding(10.dp),
+            ) {
+                PreviewArtwork(
+                    shape = RoundedCornerShape(playerRadius),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (wide) 92.dp else 78.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = LocalPreviewTitle.current,
+                    fontFamily = InterText,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = LocalPreviewArtist.current.ifBlank { "Now Playing" },
+                    fontFamily = InterText,
+                    fontSize = 10.sp,
+                    color = Secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f)),
+                ) {
+                    Box(Modifier.fillMaxWidth(0.42f).fillMaxHeight().background(colors.accent, CircleShape))
+                }
+            }
+
+            // 2. Home tile + track list row representation
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF1A1A1E))
+                        .padding(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PreviewArtwork(
+                            shape = RoundedCornerShape(tileRadius),
+                            modifier = Modifier.size(44.dp),
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Home card", fontFamily = InterText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                            Bar(42.dp, 4.dp, Bone)
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF1A1A1E))
+                        .padding(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PreviewArtwork(
+                            shape = RoundedCornerShape(rowRadius),
+                            modifier = Modifier.size(34.dp),
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("List track", fontFamily = InterText, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
+                            Bar(36.dp, 3.5.dp, BoneDim)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -610,72 +853,52 @@ private fun CustomiseSliderCard(
     valueText: String? = null,
     enabled: Boolean = true,
 ) {
+    val rim = remember {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.04f)))
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(SliderCardShape)
             .background(CardFill)
+            .border(0.5.dp, rim, SliderCardShape)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .padding(start = CardTextInset, end = CardTextInset, top = 16.dp, bottom = 12.dp),
+            .padding(start = CardTextInset, end = CardTextInset, top = 14.dp, bottom = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text(text = title, style = SliderTitleStyle, color = Color.White, modifier = Modifier.weight(1f))
-            if (valueText != null) Text(text = valueText, style = SliderTitleStyle, color = Color.White.copy(alpha = 0.7f))
+            if (valueText != null) {
+                Text(
+                    text = valueText,
+                    style = SliderTitleStyle.copy(fontFeatureSettings = "tnum"),
+                    color = Liquid.colors.accent,
+                )
+            }
         }
         Spacer(Modifier.height(4.dp))
         BareSlider(fraction = fraction, onFractionChange = onFractionChange, onFinished = onFinished, enabled = enabled)
         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text(startLabel, style = SmallLabelStyle, color = Color.White.copy(alpha = 0.5f))
-            Text(endLabel, style = SmallLabelStyle, color = Color.White.copy(alpha = 0.5f))
+            Text(startLabel, style = SmallLabelStyle.copy(fontSize = 11.sp), color = Secondary)
+            Text(endLabel, style = SmallLabelStyle.copy(fontSize = 11.sp), color = Secondary)
         }
     }
 }
 
 @Composable
-private fun RoundingSwatch(radiusPx: Float, modifier: Modifier) {
-    val clampedRadius = radiusPx.coerceIn(0f, MaxCoverRadius)
-    Box(
-        modifier = modifier.drawWithCache {
-            val r = clampedRadius.dp.toPx()
-            val left = size.width - SwatchWidth.toPx()
-            val bottom = SwatchHeight.toPx()
-            val gap = ArcGap.toPx()
-            val tail = ArcTail.toPx()
-            val arcR = r + gap
-            val x = left - gap
-            val y = bottom + gap
-            val path = Path().apply {
-                moveTo(x, y - arcR - tail)
-                lineTo(x, y - arcR)
-                arcTo(
-                    rect = Rect(left = x, top = y - arcR * 2f, right = x + arcR * 2f, bottom = y),
-                    startAngleDegrees = 180f,
-                    sweepAngleDegrees = -90f,
-                    forceMoveTo = false,
-                )
-                lineTo(x + arcR + tail, y)
-            }
-            val stroke = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
-            onDrawBehind {
-                drawRoundRect(
-                    color = SwatchColor,
-                    topLeft = Offset(left, -r),
-                    size = Size(size.width - left + r, bottom + r),
-                    cornerRadius = CornerRadius(r, r),
-                )
-                drawPath(path = path, color = Color.White, style = stroke)
-            }
-        },
-    )
-}
-
-@Composable
 private fun BareSlider(fraction: Float, onFractionChange: (Float) -> Unit, onFinished: () -> Unit, enabled: Boolean) {
+    val colors = Liquid.colors
+    val reduceMotion = rememberReducedMotion()
     var widthPx by remember { mutableFloatStateOf(1f) }
     val shown = fraction.coerceIn(0f, 1f)
     val currentShown by rememberUpdatedState(shown)
     val currentOnChange by rememberUpdatedState(onFractionChange)
     val currentFinished by rememberUpdatedState(onFinished)
+    var dragging by remember { mutableStateOf(false) }
+    val thumbDiameter by animateDpAsState(
+        targetValue = if (dragging) 22.dp else 18.dp,
+        animationSpec = if (reduceMotion) snap() else AppMotion.ControlDp,
+        label = "studioSliderThumb",
+    )
     fun updateFromX(x: Float) = currentOnChange((x / widthPx).coerceIn(0f, 1f))
     var dragX by remember { mutableFloatStateOf(0f) }
     val dragState = rememberDraggableState { delta ->
@@ -685,7 +908,7 @@ private fun BareSlider(fraction: Float, onFractionChange: (Float) -> Unit, onFin
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(20.dp)
+            .height(36.dp)
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(enabled) {
                 if (enabled) detectTapGestures { offset ->
@@ -697,16 +920,44 @@ private fun BareSlider(fraction: Float, onFractionChange: (Float) -> Unit, onFin
                 state = dragState,
                 orientation = Orientation.Horizontal,
                 enabled = enabled,
-                onDragStarted = { dragX = currentShown * widthPx },
-                onDragStopped = { currentFinished() },
+                onDragStarted = {
+                    dragging = true
+                    dragX = currentShown * widthPx
+                },
+                onDragStopped = {
+                    dragging = false
+                    currentFinished()
+                },
             ),
     ) {
         val y = size.height / 2f
-        val stroke = 3.dp.toPx()
-        val start = stroke / 2f
-        val end = size.width - stroke / 2f
-        drawLine(Color.White.copy(alpha = 0.2f), Offset(start, y), Offset(end, y), stroke, StrokeCap.Round)
-        drawLine(Color.White, Offset(start, y), Offset(start + (end - start) * shown, y), stroke, StrokeCap.Round)
+        val thumbPx = thumbDiameter.toPx()
+        val trackHeight = 4.5.dp.toPx()
+        val usable = (size.width - thumbPx).coerceAtLeast(1f)
+        val thumbX = thumbPx / 2f + usable * shown
+
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.18f),
+            topLeft = Offset(0f, y - trackHeight / 2f),
+            size = Size(size.width, trackHeight),
+            cornerRadius = CornerRadius(trackHeight / 2f),
+        )
+        drawRoundRect(
+            color = colors.accent,
+            topLeft = Offset(0f, y - trackHeight / 2f),
+            size = Size(thumbX, trackHeight),
+            cornerRadius = CornerRadius(trackHeight / 2f),
+        )
+        drawCircle(
+            color = Color.Black.copy(alpha = 0.28f),
+            radius = thumbPx / 2f + 1.5.dp.toPx(),
+            center = Offset(thumbX, y + 1.dp.toPx()),
+        )
+        drawCircle(
+            color = Color.White,
+            radius = thumbPx / 2f,
+            center = Offset(thumbX, y),
+        )
     }
 }
 
@@ -750,7 +1001,33 @@ private fun <T> StylePagerSection(
                 },
             ) { preview(style) }
         }
-        StyleCaption("swipe, then tap one to use it", Modifier.padding(start = PageMargin))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = PageMargin, end = PageMargin, top = 10.dp),
+        ) {
+            Text("Swipe to compare · Tap to select", style = CaptionStyle.copy(fontSize = 11.sp), color = Color.White.copy(alpha = 0.52f))
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                styles.forEachIndexed { i, style ->
+                    val current = pagerState.currentPage == i
+                    val active = style == selected
+                    Box(
+                        Modifier
+                            .size(width = if (current) 14.dp else 5.dp, height = 5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    active -> Liquid.colors.accent
+                                    current -> Color.White.copy(alpha = 0.65f)
+                                    else -> Color.White.copy(alpha = 0.20f)
+                                },
+                            ),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -962,35 +1239,65 @@ private fun StyleCard(
     onClick: () -> Unit,
     preview: @Composable BoxScope.() -> Unit,
 ) {
-    val ring by animateColorAsState(if (highlighted) HighlightColor else Color.Transparent, tween(220), label = "styleHighlight")
+    val colors = Liquid.colors
+    val reduceMotion = rememberReducedMotion()
+    val ring by animateColorAsState(
+        targetValue = if (highlighted) colors.accent else Color.White.copy(alpha = 0.10f),
+        animationSpec = if (reduceMotion) snap() else tween(180),
+        label = "styleHighlight",
+    )
     val interaction = remember { MutableInteractionSource() }
-    val press = rememberGlassPress(interaction)
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
-            .glassPressScale(press, 0.02f)
             .fillMaxWidth()
             .height(StyleCardHeight)
+            .pressScale(interaction, 0.98f)
             .clip(CardShape)
             .background(CardFill)
+            .border(if (highlighted) 1.75.dp else 0.75.dp, ring, CardShape)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
-        PreviewFrame(modifier = Modifier.align(Alignment.BottomEnd), content = preview)
-        Text(
-            text = category,
-            style = CardLabelStyle,
-            color = Color.White.copy(alpha = 0.9f),
-            modifier = Modifier.padding(start = CardTextInset, top = CardTextInset),
-        )
+        val previewW = (maxWidth * 0.36f).coerceIn(104.dp, PreviewWidth)
+        PreviewFrame(width = previewW, top = 50.dp, modifier = Modifier.align(Alignment.BottomEnd), content = preview)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = CardTextInset, top = CardTextInset, end = 18.dp),
+        ) {
+            Text(
+                text = category,
+                style = CardLabelStyle,
+                color = Color.White.copy(alpha = 0.78f),
+                modifier = Modifier.weight(1f),
+            )
+            if (highlighted) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Selected",
+                        tint = colors.onAccent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
         BasicText(
             text = title,
             style = CardValueStyle,
             maxLines = 1,
-            autoSize = TextAutoSize.StepBased(minFontSize = 20.sp, maxFontSize = 32.sp),
+            autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 30.sp),
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = CardTextInset, bottom = 24.dp, end = PreviewWidth + 28.dp),
+                .padding(start = CardTextInset, bottom = 24.dp, end = previewW + 26.dp),
         )
-        Box(modifier = Modifier.matchParentSize().border(2.dp, ring, CardShape))
     }
 }
 
@@ -1135,8 +1442,8 @@ private fun AnimationSection() {
         CustomiseSliderCard(
             title = "Animation speed",
             valueText = animationSpeedLabel(speed),
-            startLabel = "slower",
-            endLabel = "faster",
+            startLabel = "Slower",
+            endLabel = "Faster",
             fraction = index / stops.lastIndex.toFloat(),
             onFractionChange = { f ->
                 val next = stops[(f * stops.lastIndex).roundToInt()]
@@ -1162,16 +1469,21 @@ private fun EffectCard(
     preview: @Composable BoxScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Box(
+    val rim = remember {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.04f)))
+    }
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .height(StyleCardHeight)
             .clip(CardShape)
-            .background(CardFill),
+            .background(CardFill)
+            .border(0.5.dp, rim, CardShape),
     ) {
+        val responsivePreview = (maxWidth * 0.34f).coerceIn(92.dp, previewWidth)
         PreviewFrame(
             modifier = Modifier.align(Alignment.BottomEnd),
-            width = previewWidth,
+            width = responsivePreview,
             top = 58.dp,
             floating = floatingPreview,
             content = preview,
@@ -1188,7 +1500,7 @@ private fun EffectCard(
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 18.dp),
         )
         Column(
-            modifier = Modifier.padding(start = CardTextInset, top = 52.dp, end = previewWidth + 30.dp),
+            modifier = Modifier.padding(start = CardTextInset, top = 52.dp, end = responsivePreview + 26.dp),
             content = content,
         )
         if (value != null) {
@@ -1228,6 +1540,7 @@ private fun PillSwitchRow(title: String, checked: Boolean, onCheckedChange: (Boo
 
 @Composable
 private fun MiniSegmented(options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit, enabled: Boolean) {
+    val reduceMotion = rememberReducedMotion()
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -1237,7 +1550,11 @@ private fun MiniSegmented(options: List<String>, selectedIndex: Int, onSelect: (
             .padding(2.dp),
     ) {
         val segment = maxWidth / options.size
-        val offset by animateDpAsState(segment * selectedIndex, spring(dampingRatio = 0.82f, stiffness = 520f), label = "miniSegment")
+        val offset by animateDpAsState(
+            targetValue = segment * selectedIndex,
+            animationSpec = if (reduceMotion) snap() else AppMotion.ControlDp,
+            label = "miniSegment",
+        )
         Box(
             Modifier
                 .offset(x = offset)
@@ -1248,7 +1565,11 @@ private fun MiniSegmented(options: List<String>, selectedIndex: Int, onSelect: (
         )
         Row(Modifier.fillMaxWidth().fillMaxHeight()) {
             options.forEachIndexed { index, label ->
-                val color by animateColorAsState(if (index == selectedIndex) Color.Black else Color.White, tween(160), label = "miniSegmentText")
+                val color by animateColorAsState(
+                    targetValue = if (index == selectedIndex) Color(0xFF0A0A0C) else Color.White,
+                    animationSpec = if (reduceMotion) snap() else tween(150),
+                    label = "miniSegmentText",
+                )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -1585,11 +1906,15 @@ private fun GestureSection() {
 
 @Composable
 private fun LabCard(content: @Composable ColumnScope.() -> Unit) {
+    val rim = remember {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.04f)))
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(CardFill)
+            .border(0.5.dp, rim, RoundedCornerShape(20.dp))
             .padding(CardPadding),
         content = content,
     )
@@ -1611,7 +1936,7 @@ private fun SwipeCard(
             Text(title, style = SwipeTitleStyle, color = Color.White)
             Text(subtitle, style = SwipeSubtitleStyle, color = Secondary, modifier = Modifier.padding(top = 2.dp))
             Spacer(Modifier.height(20.dp))
-            SwipePreview(action, toRight, Modifier.bleedHorizontally(CardPadding))
+            SwipePreview(action, toRight, enabled = enabled, Modifier.bleedHorizontally(CardPadding))
             Spacer(Modifier.height(20.dp))
             ActionDropdown(action, open, enabled) { open = !open }
             AnimatedVisibility(
@@ -1757,9 +2082,10 @@ private fun pullAt(seconds: Float): Float {
 }
 
 @Composable
-private fun loopSeconds(periodSeconds: Float): () -> Float {
+private fun loopSeconds(periodSeconds: Float, active: Boolean = true): () -> Float {
     val covered = LocalPageCovered.current.value
-    if (covered) return { 0f }
+    val reduceMotion = rememberReducedMotion()
+    if (covered || !active || reduceMotion) return { if (!active) 0f else 1.4f }
     val infinite = rememberInfiniteTransition(label = "customiseLoop")
     val t = infinite.animateFloat(
         initialValue = 0f,
@@ -1771,9 +2097,9 @@ private fun loopSeconds(periodSeconds: Float): () -> Float {
 }
 
 @Composable
-private fun SwipePreview(action: SongSwipeAction, toRight: Boolean, modifier: Modifier = Modifier) {
+private fun SwipePreview(action: SongSwipeAction, toRight: Boolean, enabled: Boolean = true, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
-    val time = loopSeconds(LoopSeconds)
+    val time = loopSeconds(LoopSeconds, active = enabled)
     var width by remember { mutableIntStateOf(0) }
     val line = (width * 0.42f).coerceIn(with(density) { 150.dp.toPx() }, with(density) { 200.dp.toPx() })
     val pull = { pullAt(time()) }
@@ -1874,15 +2200,17 @@ private fun TitleBars(modifier: Modifier = Modifier) {
 @Composable
 private fun PlaylistStylePreview(style: PlaylistStyle, coverRadius: Dp) {
     when (style) {
-        PlaylistStyle.Flow -> Box(Modifier.fillMaxSize().background(ArtFill)) {
+        PlaylistStyle.Flow -> Box(Modifier.fillMaxSize()) {
+            PreviewArtwork(Modifier.fillMaxSize(), RoundedCornerShape(0.dp))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, FrameFill.copy(alpha = 0.85f)))))
             TitleBars(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 38.dp))
         }
         PlaylistStyle.Classic -> Column(Modifier.fillMaxSize().background(SoftArtFill).padding(top = 14.dp)) {
-            Box(
-                Modifier
+            PreviewArtwork(
+                shape = RoundedCornerShape(scaledRadius(coverRadius, 0.28f)),
+                modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .size(78.dp)
-                    .background(ArtLight, RoundedCornerShape(scaledRadius(coverRadius, 0.28f))),
+                    .size(78.dp),
             )
             Spacer(Modifier.height(10.dp))
             TitleBars(Modifier.padding(start = 12.dp))
@@ -1894,7 +2222,7 @@ private fun PlaylistStylePreview(style: PlaylistStyle, coverRadius: Dp) {
             Spacer(Modifier.height(12.dp))
             repeat(4) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(16.dp).background(Bone, RoundedCornerShape(scaledRadius(coverRadius, 0.12f))))
+                    PreviewArtwork(Modifier.size(16.dp), RoundedCornerShape(scaledRadius(coverRadius, 0.12f)))
                     Spacer(Modifier.width(6.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Bar(48.dp, 4.dp)
@@ -1989,7 +2317,7 @@ private fun SongListStylePreview(style: SongListStyle, coverRadius: Dp) {
             Spacer(Modifier.height(10.dp))
             repeat(5) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Box(Modifier.size(20.dp).background(Bone, radius))
+                    PreviewArtwork(Modifier.size(20.dp), radius)
                     Spacer(Modifier.width(6.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Bar(56.dp, 4.dp)
@@ -2172,11 +2500,15 @@ private fun BlurPreviewPage(modifier: Modifier) {
 
 @Composable
 private fun ElementBlurPreview(on: Boolean) {
-    val focus = remember { Animatable(0f) }
+    val reduceMotion = rememberReducedMotion()
+    val focus = remember { Animatable(if (reduceMotion) 1f else 0f) }
     val blurOn by rememberUpdatedState(on)
     val covered by LocalPageCovered.current
-    LaunchedEffect(covered) {
-        if (covered) return@LaunchedEffect
+    LaunchedEffect(covered, reduceMotion) {
+        if (covered || reduceMotion) {
+            focus.snapTo(1f)
+            return@LaunchedEffect
+        }
         while (true) {
             focus.animateTo(1f, tween(700, easing = FastOutSlowInEasing))
             delay(900)
@@ -2211,8 +2543,8 @@ private fun AnimationPreview(enabled: Boolean) {
         if (covered) return@LaunchedEffect
         var target = if (travel.value > 0.5f) 0f else 1f
         while (true) {
-            if (enabled) travel.animateTo(target, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessLow)) else travel.snapTo(target)
-            delay(650)
+            if (enabled) travel.animateTo(target, spring(dampingRatio = 0.85f, stiffness = 360f)) else travel.snapTo(target)
+            delay(750)
             target = 1f - target
         }
     }
@@ -2346,7 +2678,12 @@ private fun LyricPreviewLine(style: LyricsStyle, index: Int, start: Float, end: 
 
 @Composable
 private fun StatusBarPreview(shown: Boolean) {
-    val visible by animateFloatAsState(if (shown) 1f else 0f, tween(260), label = "statusBarPreview")
+    val reduceMotion = rememberReducedMotion()
+    val visible by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else tween(220),
+        label = "statusBarPreview",
+    )
     Column(Modifier.fillMaxSize()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -2363,12 +2700,12 @@ private fun StatusBarPreview(shown: Boolean) {
             Spacer(Modifier.weight(1f))
             repeat(3) { Box(Modifier.padding(start = 2.5.dp).size(4.dp).background(Ink, CircleShape)) }
         }
-        Box(
-            Modifier
+        PreviewArtwork(
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier
                 .padding(horizontal = 10.dp)
                 .fillMaxWidth()
-                .height(72.dp)
-                .background(ArtFill, RoundedCornerShape(8.dp)),
+                .height(72.dp),
         )
         Spacer(Modifier.height(10.dp))
         TitleBars(Modifier.padding(start = 10.dp))
@@ -2377,7 +2714,12 @@ private fun StatusBarPreview(shown: Boolean) {
 
 @Composable
 private fun NavBarPreview(shown: Boolean) {
-    val visible by animateFloatAsState(if (shown) 1f else 0f, tween(260), label = "navBarPreview")
+    val reduceMotion = rememberReducedMotion()
+    val visible by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else tween(220),
+        label = "navBarPreview",
+    )
     Spacer(
         Modifier
             .fillMaxSize()
