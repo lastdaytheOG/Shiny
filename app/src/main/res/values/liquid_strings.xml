@@ -172,6 +172,22 @@
     <string name="liquid_glass_title">Liquid Glass</string>
     <string name="liquid_glass_body">Refracting glass on the tab bar, player and buttons</string>
     <string name="liquid_get_started">Get Started</string>
+    <string name="onboarding_appearance_title">Set your vibe</string>
+    <string name="onboarding_appearance_subtitle">Start with your preferred theme and glass look. You can adjust this anytime in Settings.</string>
+    <string name="onboarding_appearance_continue">Continue</string>
+    <string name="onboarding_artists_skip">Skip</string>
+    <string name="onboarding_artists_title">Build your Home</string>
+    <string name="onboarding_artists_subtitle">Select 3 or more artists you love so Shiny can personalize your feed right away.</string>
+    <string name="onboarding_artists_subtitle_country">Select 3 or more artists popular in %1$s to tune your Home feed right away.</string>
+    <string name="onboarding_artists_search">Search any artist</string>
+    <string name="onboarding_artists_loading">Finding artists for you…</string>
+    <string name="onboarding_artists_empty">Could not load suggestions. Search above or tap Skip.</string>
+    <string name="onboarding_artists_retry">Try again</string>
+    <string name="onboarding_artists_no_matches">No matching artists found</string>
+    <string name="onboarding_artists_pick_n">Pick %1$d artists</string>
+    <string name="onboarding_artists_more_n">Select %1$d more</string>
+    <string name="onboarding_artists_continue">Continue (%1$d)</string>
+    <string name="onboarding_artists_saving">Personalizing Home…</string>
 
     <!-- Music on this device -->
     <string name="local_sources_title">Music sources</string>
