@@ -9,6 +9,7 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -164,7 +165,10 @@ fun LiquidArtistScreen(
         }
     }
 
-    val tones = rememberArtworkTones(thumbnail?.resize(544, 544), ArtworkTones(Color(0xFF1E1E22), Color(0xFF3A3A40)))
+    val tones = rememberArtworkTones(
+        thumbnail?.resize(544, 544),
+        ArtworkTones(Color(0xFF0E0F13), Color(0xFF282C36), Color(0xFF3A3F4E), isMonochrome = true),
+    )
     val pageColor = tones.deep
 
     // Light status bar icons on the coloured page, restored on the way out.
@@ -263,6 +267,8 @@ fun LiquidArtistScreen(
                     item(key = "featured") {
                         FeaturedRelease(
                             album = album,
+                            vivid = tones.vivid,
+                            isMonochrome = tones.isMonochrome,
                             onClick = { actions.open(album) },
                             onLongClick = { actions.menu(album) },
                         )
@@ -593,14 +599,14 @@ private fun HeroPlayButton(enabled: Boolean, onClick: () -> Unit) {
             .height(44.dp)
             .glassPressScale(press, 0.05f)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.64f))
+            .background(Color.White.copy(alpha = 0.92f))
             .combinedClickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
             .padding(start = 24.dp, end = 28.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFF2F2F2F), modifier = Modifier.size(22.dp))
+        Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFF141416), modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(6.dp))
-        Text(stringResource(R.string.liquid_play), color = Color(0xFF2F2F2F), fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
+        Text(stringResource(R.string.liquid_play), color = Color(0xFF141416), fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
     }
 }
 
@@ -609,18 +615,37 @@ private fun HeroPlayButton(enabled: Boolean, onClick: () -> Unit) {
 @Composable
 private fun FeaturedRelease(
     album: AlbumItem,
+    vivid: Color,
+    isMonochrome: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val cardShape = RoundedCornerShape(18.dp)
+    val rim = remember {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.24f),
+            0.5f to Color.White.copy(alpha = 0.06f),
+            1f to Color.White.copy(alpha = 0.10f),
+        )
+    }
+    val tintAlpha = if (isMonochrome) 0.16f else 0.28f
     Row(
         modifier = Modifier
             .padding(horizontal = PageMargin)
             .padding(top = 18.dp)
             .fillMaxWidth()
             .pressScale(interaction, 0.98f)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.White.copy(alpha = 0.12f))
+            .clip(cardShape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        vivid.copy(alpha = tintAlpha),
+                        Color.White.copy(alpha = 0.08f),
+                    )
+                )
+            )
+            .border(0.5.dp, rim, cardShape)
             .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
