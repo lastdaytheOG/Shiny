@@ -97,5 +97,72 @@ class AppearanceColorTest {
         }
     }
 
+    @Test
+    fun stageTonesOfMonochromeCoverWithSmallRedBadgeStaysObsidianSlate() {
+        val swatches = listOf(
+            0xFF202020.toInt() to 450,
+            0xFF565656.toInt() to 320,
+            0xFFB8B8B8.toInt() to 170,
+            0xFFD43822.toInt() to 60, // tiny red graphic badge
+        )
+        val tones = AppearanceColor.stageTonesOf(swatches, fallbackArgb = 0xFF202024.toInt())
+        assertTrue("Expected monochrome cover to stay monochrome", tones.monochrome)
+
+        val (_, baseS, baseL) = hslOf(tones.deepBase)
+        assertTrue("deepBase should remain velvet dark, got l=$baseL", baseL <= 0.12f)
+        assertTrue("deepBase should stay neutral obsidian/slate, got s=$baseS", baseS <= 0.20f)
+    }
+
+    @Test
+    fun stageTonesOfColorfulAndWhiteCoverExtractsJewelTones() {
+        val swatches = listOf(
+            0xFFF7F7F7.toInt() to 520, // white clothing
+            0xFF241E1C.toInt() to 280, // dark hair / cliff shadow
+            0xFFE25D16.toInt() to 220, // sunset orange sky
+            0xFFB82124.toInt() to 190, // deep crimson accent
+        )
+        val tones = AppearanceColor.stageTonesOf(swatches, fallbackArgb = 0xFF1F1616.toInt())
+        assertTrue("Expected colorful cover not to be monochrome", !tones.monochrome)
+
+        val (_, _, baseL) = hslOf(tones.deepBase)
+        assertTrue("deepBase should be dark velvet, got l=$baseL", baseL <= 0.12f)
+
+        val (_, primaryS, _) = hslOf(tones.primaryOrb)
+        val (_, accentS, _) = hslOf(tones.accentOrb)
+        assertTrue("primaryOrb should retain rich saturation, got s=$primaryS", primaryS >= 0.45f)
+        assertTrue("accentOrb should retain rich saturation, got s=$accentS", accentS >= 0.45f)
+    }
+
+    @Test
+    fun enrichFieldPixelTamesWashedHighlightsAndBoostsChroma() {
+        val brightGrey = AppearanceColor.enrichFieldPixel(0xFFF5F0EE.toInt())
+        val (_, _, brightL) = hslOf(brightGrey)
+        assertTrue("Washed near-white should be compressed below 0.75, got $brightL", brightL < 0.75f)
+
+        val crimsonInput = 0xFFC83A28.toInt()
+        val enrichedCrimson = AppearanceColor.enrichFieldPixel(crimsonInput)
+        val (_, inS, _) = hslOf(crimsonInput)
+        val (_, outS, _) = hslOf(enrichedCrimson)
+        assertTrue("Chromatic pixels should keep or boost saturation ($inS -> $outS)", outS >= inS)
+    }
+
+    private fun hslOf(argb: Int): Triple<Float, Float, Float> {
+        val r = ((argb ushr 16) and 0xFF) / 255f
+        val g = ((argb ushr 8) and 0xFF) / 255f
+        val b = (argb and 0xFF) / 255f
+        val max = maxOf(r, g, b)
+        val min = minOf(r, g, b)
+        val l = (max + min) / 2f
+        val d = max - min
+        if (d < 1e-6f) return Triple(0f, 0f, l)
+        val s = d / (1f - kotlin.math.abs(2f * l - 1f))
+        val rawH = when (max) {
+            r -> ((g - b) / d + if (g < b) 6f else 0f) * 60f
+            g -> ((b - r) / d + 2f) * 60f
+            else -> ((r - g) / d + 4f) * 60f
+        }
+        return Triple(rawH, s.coerceIn(0f, 1f), l.coerceIn(0f, 1f))
+    }
+
     private fun hex(argb: Int) = "#%08X".format(argb)
 }
