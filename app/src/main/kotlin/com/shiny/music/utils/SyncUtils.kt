@@ -854,6 +854,7 @@ class SyncUtils @Inject constructor(
                         .filterNot { it.id == "LM" || it.id == "SE" }
                         .reversed()
                     val remoteIds = remotePlaylists.map { it.id }.toSet()
+                    var failed = false
 
                     val localPlaylists = database.playlistsByNameAsc().first()
                     localPlaylists.filterNot { it.playlist.browseId in remoteIds }
@@ -863,6 +864,8 @@ class SyncUtils @Inject constructor(
                                 database.update(playlist.playlist.localToggleLike())
                                 delay(DB_OPERATION_DELAY_MS)
                             } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                failed = true
                                 Timber.e(e, "Failed to update playlist: ${playlist.id}")
                             }
                         }
@@ -895,10 +898,13 @@ class SyncUtils @Inject constructor(
                             executeSyncPlaylist(playlist.id, playlistEntity.id)
                             delay(DB_OPERATION_DELAY_MS)
                         } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            failed = true
                             Timber.e(e, "Failed to sync playlist ${playlist.title}")
                         }
                     }
 
+                    check(!failed) { "Some saved playlists could not be synced" }
                     updateState { copy(playlists = SyncStatus.Completed) }
                     Timber.d("Synced ${remotePlaylists.size} saved playlists")
                 } catch (e: Exception) {
@@ -932,10 +938,14 @@ class SyncUtils @Inject constructor(
                     executeSyncPlaylist(playlist.playlist.browseId!!, playlist.playlist.id)
                     delay(DB_OPERATION_DELAY_MS)
                 } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    updateState { copy(playlists = SyncStatus.Error("Playlist sync incomplete")) }
                     Timber.e(e, "Failed to sync playlist ${playlist.playlist.name}")
                 }
             }
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            updateState { copy(playlists = SyncStatus.Error("Playlist sync incomplete")) }
             Timber.e(e, "Error syncing auto-sync playlists")
         }
     }
@@ -990,12 +1000,15 @@ class SyncUtils @Inject constructor(
                     Timber.d("syncPlaylist: Successfully synced playlist")
                 } catch (e: Exception) {
                     Timber.e(e, "Error processing playlist sync")
+                    throw e
                 }
             }.onFailure { e ->
                 Timber.e(e, "syncPlaylist: Failed to fetch playlist from YouTube")
+                throw e
             }
         }.onFailure { e ->
             Timber.e(e, "syncPlaylist: Failed after retries")
+            throw e
         }
     }
 
