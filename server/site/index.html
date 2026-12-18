@@ -125,31 +125,11 @@ h1, h2, h3 { text-wrap: balance; }
 p, li { text-wrap: pretty; }
 :focus-visible { outline: 2px solid var(--link); outline-offset: 3px; border-radius: 8px; }
 
-.top {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  padding: 12px var(--gutter) 0;
-  pointer-events: none;
-}
-.bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  max-width: 1120px;
-  height: 56px;
-  margin: 0 auto;
-  padding: 0 8px 0 10px;
-  border-radius: 999px;
-  background: var(--glass);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  backdrop-filter: blur(20px) saturate(180%);
-  box-shadow:
-    inset 0 0 0 1px var(--glass-edge),
-    inset 0 1px 0 var(--glass-rim),
-    0 8px 24px -12px rgba(0, 0, 0, .18);
-  pointer-events: auto;
-}
+.top { position:absolute; inset:0 0 auto; z-index:10; padding:20px var(--gutter) }
+.bar { display:flex; align-items:center; justify-content:space-between; max-width:1152px; margin:auto; color:white }
+.bar .brand { font-size:23px;letter-spacing:-.055em }
+.bar .github,.bar .theme { background:#ffffff0e;box-shadow:inset 0 0 0 1px #ffffff36;color:white }
+.bar .theme svg {color:white}
 .brand {
   display: inline-flex;
   align-items: center;
@@ -213,171 +193,72 @@ p, li { text-wrap: pretty; }
 }
 
 .hero {
-  --w: clamp(210px, (100vh - 110px) / 2.6, 300px);
-  --w: clamp(210px, (100svh - 110px) / 2.6, 300px);
-  position: relative;
-  overflow: hidden;
-  margin-top: -68px;
-  padding-top: 68px;
-  background: linear-gradient(180deg, var(--stage-top), var(--bg) 78%);
+  position:relative; isolation:isolate; overflow:hidden; color:#fffbfa;
+  background:radial-gradient(ellipse at 75% 46%,#833369 0%,#39154c 28%,transparent 59%),
+    radial-gradient(ellipse at 16% 98%,#322070,transparent 52%),#0d0919;
 }
+.hero::after {
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(90deg,#10092099,transparent 55%),linear-gradient(transparent 78%,#0d0919);
+}
+.silk { position:absolute;inset:0;width:100%;height:100%;z-index:-2;pointer-events:none }
+.silk > g {transform-origin:70% 55%;animation:drift 15s ease-in-out infinite alternate}
+.hero:has(.album-view) .silk {filter:hue-rotate(38deg)}
+:root[data-theme="light"] .hero {background:radial-gradient(ellipse at 79% 42%,#ffaeac,transparent 55%),#fff4ea;color:#25142e}
+:root[data-theme="light"] .hero::after {background:linear-gradient(90deg,#fff4ead9,transparent 58%),linear-gradient(transparent 80%,white)}
+:root[data-theme="light"] h1 em {background:linear-gradient(95deg,#962541,#692a98);background-clip:text}
+:root[data-theme="light"] :is(.bar,.bar .github,.bar .theme svg,.lede,.meta) {color:#37213e}
+:root[data-theme="light"] .bar :is(.github,.theme) {background:#ffffff88;box-shadow:inset 0 0 0 1px #301a3422}
+:root[data-theme="light"] .download {background:#25142e;color:white}
 .hero-inner {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-  align-items: end;
-  gap: 32px;
-  max-width: 1120px;
-  min-height: calc(100vh - 68px);
-  min-height: calc(100svh - 68px);
-  margin: 0 auto;
-  padding: 24px var(--gutter) 0;
+  display:grid; grid-template-columns: 1.1fr 1fr; align-items:center;
+  max-width:1240px; margin:auto; padding:128px var(--gutter) 64px;
+  min-height:min(100svh,1020px);
 }
-.copy { align-self: center; padding-bottom: calc(var(--w) * .45); }
-h1 {
-  font-size: clamp(40px, 4.6vw, 64px);
-  font-weight: 650;
-  line-height: 1.04;
-  letter-spacing: -.035em;
+.copy {animation:arrive .85s var(--ease) both}
+h1 {font-size:clamp(72px,8.7vw,128px);font-weight:600;line-height:.98;letter-spacing:-.075em}
+h1 span,h1 em {display:block}
+h1 em {
+  font:italic 1.09em/1.03 Georgia,serif; letter-spacing:-.073em; padding:0 .1em .05em 0;
+  color:#ffb9b8;background:linear-gradient(105deg,#ffe6ce,#ffabb6 58%,#d4acff);
+  background-clip:text;-webkit-text-fill-color:transparent;
 }
-h1 span { display: block; }
-.lede {
-  max-width: 34ch;
-  margin-top: 20px;
-  color: var(--muted);
-  font-size: clamp(17px, 1.5vw, 20px);
-  line-height: 1.45;
-}
+.lede {color:#eee6fa;font-size:clamp(17px,1.45vw,21px);max-width:21em;margin:24px 0 34px}
 .download {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  height: 56px;
-  margin-top: 32px;
-  padding: 0 28px 0 24px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #ff5577 0%, #e3204b 50%, #c5163d 100%);
-  color: #fff;
-  font-size: 17px;
-  font-weight: 600;
-  text-decoration: none;
-  text-shadow: 0 1px 1px rgba(110, 0, 25, .35);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .5),
-    inset 0 -1px 0 rgba(90, 0, 20, .25),
-    0 1px 2px rgba(120, 0, 30, .3),
-    0 12px 28px -10px rgba(227, 32, 75, .75);
-  transition: transform .25s var(--ease), box-shadow .25s var(--ease);
+  display:inline-flex;align-items:center;gap:12px;padding:17px 28px;
+  background:#fff6ed;color:#1d1125;border-radius:40px;
+  text-decoration:none;font-size:17px;font-weight:650;
+  transition:transform .32s var(--ease),box-shadow .32s;
 }
-.download::before {
-  content: "";
-  position: absolute;
-  inset: 1px 1px 52% 1px;
-  z-index: -1;
-  border-radius: 999px 999px 24px 24px / 999px 999px 12px 12px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .34), rgba(255, 255, 255, .04));
-}
-.download::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, .32) 50%, transparent 65%);
-  transform: translateX(-110%);
-}
-.download:hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -1px 0 rgba(90, 0, 20, .25), 0 1px 2px rgba(120, 0, 30, .3), 0 16px 34px -10px rgba(227, 32, 75, .85); }
-.download:hover::after { transform: translateX(110%); transition: transform .9s var(--ease); }
-.download:active { transform: translateY(0) scale(.98); }
-.download svg { width: 20px; height: 20px; }
-.meta { margin-top: 16px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
-
-.stage {
-  position: relative;
-  display: flex;
-  justify-content: center;
-  align-items: flex-end;
-  padding-bottom: calc(var(--w) * .45);
-}
-.stage::before {
-  content: "";
-  position: absolute;
-  left: -10%;
-  right: -10%;
-  bottom: calc(var(--w) * .45 - var(--w) * .3);
-  height: calc(var(--w) * .6);
-  background: radial-gradient(closest-side, var(--floor), transparent);
-  pointer-events: none;
-}
-.device { position: relative; margin: 0; }
-.device::after {
-  content: "";
-  position: absolute;
-  left: 8%;
-  right: 8%;
-  bottom: -6px;
-  height: 12px;
-  background: radial-gradient(closest-side, var(--drop), transparent);
-  pointer-events: none;
-}
-.device-back {
-  z-index: 0;
-  margin-right: calc(var(--w) * -.36);
-  margin-bottom: calc(var(--w) * .07);
-  transform: scale(.9);
-  transform-origin: 50% 100%;
-  filter: brightness(.86);
-}
-.device-front { z-index: 1; }
+.download:hover {transform:translateY(-3px);box-shadow:0 8px 40px #ffa49366}
+.download:active {transform:scale(.97)}
+.download svg {width:21px;height:21px}
+.meta {font-size:13px;color:#d9cfe7;margin-top:14px}
+.stage {display:grid;justify-items:center;--w:clamp(232px,min(21vw,32svh),302px)}
 .phone {
-  position: relative;
-  width: var(--w);
-  padding: calc(var(--w) * .032);
-  border-radius: calc(var(--w) * .16);
-  background: linear-gradient(145deg, #55555b 0%, #1d1d20 20%, #0c0c0e 58%, #2c2c31 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, .16),
-    inset 0 1.5px 0 rgba(255, 255, 255, .24),
-    0 40px 60px -30px rgba(0, 0, 0, .5);
+  position:relative;width:var(--w);aspect-ratio:9/20;border-radius:calc(var(--w) * .153);
+  box-shadow:0 0 0 5px #08060c,0 0 0 6px #ead8fcaa,0 0 0 8px #34263c,0 32px 76px #070112bb;
+  overflow:hidden;transform:rotate(5deg);transition:transform .75s var(--ease);animation:arrive 1s var(--ease);
 }
-.screen {
-  position: relative;
-  overflow: hidden;
-  aspect-ratio: 9 / 20;
-  border-radius: calc(var(--w) * .13);
-  background: #000;
+.phone.album-view {transform:rotate(-4deg)}
+.phone img {position:absolute;inset:0;width:100%;height:100%;transition:opacity .4s,transform .65s var(--ease)}
+.phone img+img {opacity:0;transform:scale(1.08)}
+.album-view img+img {opacity:1;transform:scale(1)}
+.preview {margin-top:40px;display:flex;gap:5px;border-radius:30px;padding:4px;background:#12091f99;box-shadow:inset 0 0 0 1px #ffffff30}
+.preview button {background:transparent;color:white;font:500 14px var(--font);border:0;border-radius:30px;padding:11px 20px;cursor:pointer}
+.preview [aria-pressed=true] {background:#fff2ed;color:#170d20}
+@keyframes arrive {from{opacity:0;translate:0 22px}to{opacity:1;translate:0 0}}
+@keyframes drift {to{transform:translateY(-3%) scale(1.06) rotate(-3deg)}}
+@media(max-width:860px){
+  .hero-inner {grid-template-columns:1fr;gap:54px;text-align:center;padding:110px 20px 40px}
+  .lede {margin:18px auto 24px}
+  .stage {--w:min(49vw,240px)}
+  .silk {top:24%;height:76%;width:185%;left:-59%}
+  h1 {font-size:clamp(60px,16vw,98px)}
 }
-.screen img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.screen::before {
-  content: "";
-  position: absolute;
-  top: calc(var(--w) * .03);
-  left: 50%;
-  width: calc(var(--w) * .042);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #2a2a33, #050506 70%);
-  transform: translateX(-50%);
+@media(prefers-reduced-motion:reduce){
+  .phone,.phone img,.silk g,.copy,.download {transition:none;animation:none}
 }
-.screen::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(118deg, rgba(255, 255, 255, .14) 0%, rgba(255, 255, 255, .04) 36%, transparent 36.3%);
-  pointer-events: none;
-}
-.mirror {
-  position: absolute;
-  top: calc(100% + 2px);
-  left: 0;
-  transform: scaleY(-1);
-  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, var(--reflect)) 0%, transparent 21%);
-  mask-image: linear-gradient(to top, rgba(0, 0, 0, var(--reflect)) 0%, transparent 21%);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16);
-  pointer-events: none;
-}
-.mirror .screen::after { display: none; }
 
 .band { max-width: 1120px; margin: 0 auto; padding: 0 var(--gutter); }
 .band h2 {
@@ -563,10 +444,7 @@ footer a:hover { color: var(--text); }
   .features ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 860px) {
-  .hero { --w: min(52vw, 250px); }
-  .hero-inner { grid-template-columns: minmax(0, 1fr); gap: 48px; min-height: 0; padding-top: 48px; }
-  .copy { padding-bottom: 0; text-align: center; }
-  .lede { margin-left: auto; margin-right: auto; }
+  .bar { max-width: 640px; }
   .news { grid-template-columns: minmax(0, 1fr); }
   .news-head { position: static; }
 }
@@ -575,9 +453,7 @@ footer a:hover { color: var(--text); }
   .brand img { width: 32px; height: 32px; }
   .github { height: 38px; padding: 0 16px 0 12px; }
   .theme { width: 38px; height: 38px; }
-  .hero { --w: min(56vw, 240px); }
-  .hero-inner { padding-top: 40px; }
-  .download { width: 100%; max-width: 340px; justify-content: center; }
+  .download { justify-content: center; }
   .features ul { gap: 28px 20px; }
   .features h3 { font-size: 16px; }
   .features p { font-size: 14px; }
@@ -613,10 +489,26 @@ footer a:hover { color: var(--text); }
 
 <main>
   <section class="hero" aria-labelledby="title">
+    <svg class="silk" viewBox="0 0 1440 960" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="spectrum" x1="0" y1="0.7" x2="1" y2="0.25">
+          <stop stop-color="#5263ff"/><stop offset=".32" stop-color="#ad68ff"/>
+          <stop offset=".55" stop-color="#ff75b4"/><stop offset=".77" stop-color="#ff8266"/>
+          <stop offset="1" stop-color="#ffe9af"/>
+        </linearGradient>
+        <linearGradient id="light" x2=".2" y2="1">
+          <stop stop-color="#ffba77"/><stop offset=".32" stop-color="#ff3976"/><stop offset="1" stop-color="#7230de" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <g>
+        <path fill="url(#light)" opacity=".68" d="M-100 810 C560 1150 610 90 1020 318 S1400 50 1620 30 L1600 740 Q800 210 480 950 L-100 1100Z"/>
+        <g id="threads" stroke="url(#spectrum)" fill="none"></g>
+      </g>
+    </svg>
     <div class="hero-inner">
       <div class="copy">
-        <h1 id="title"><span>All your music.</span> <span>None of the ads.</span></h1>
-        <p class="lede">Stream millions of songs, follow the lyrics and listen with friends. Free, open source, no account.</p>
+        <h1 id="title"><span>Music in</span> <em>full color.</em></h1>
+        <p class="lede">Stream millions of songs, follow every lyric and listen together. Free on Android, with no ads.</p>
         <a class="download" href="/download">
           <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 16.5h12"/></svg>
           Download APK
@@ -625,20 +517,20 @@ footer a:hover { color: var(--text); }
       </div>
 
       <div class="stage">
-        <figure class="device device-back">
-          <div class="phone"><div class="screen"><img src="/screens/album.webp" alt="An album page in Shiny" width="720" height="1600"></div></div>
-          <div class="phone mirror" aria-hidden="true"><div class="screen"><img src="/screens/album.webp" alt="" width="720" height="1600"></div></div>
-        </figure>
-        <figure class="device device-front">
-          <div class="phone"><div class="screen"><img src="/screens/now-playing.webp" alt="Shiny's Now Playing screen" width="720" height="1600" fetchpriority="high"></div></div>
-          <div class="phone mirror" aria-hidden="true"><div class="screen"><img src="/screens/now-playing.webp" alt="" width="720" height="1600"></div></div>
-        </figure>
+        <div class="phone" id="preview-screen">
+          <img src="/screens/now-playing.webp" alt="Shiny’s Now Playing screen" width="720" height="1600" fetchpriority="high">
+          <img src="/screens/album.webp" alt="An album in Shiny" width="720" height="1600" aria-hidden="true">
+        </div>
+        <div class="preview" role="group" aria-label="Preview Shiny">
+          <button type="button" aria-pressed="true" aria-controls="preview-screen">Player</button>
+          <button type="button" aria-pressed="false" aria-controls="preview-screen">Album</button>
+        </div>
       </div>
     </div>
   </section>
 
   <section class="band features" aria-labelledby="features-title">
-    <h2 id="features-title">What's inside</h2>
+    <h2 id="features-title">Inside <em>Shiny</em></h2>
     <ul>
       <li><h3>Millions of songs</h3><p>Search, browse and see the charts for your country.</p></li>
       <li><h3>Lyrics in time</h3><p>Synced lyrics that follow the song, even after you seek.</p></li>
@@ -789,6 +681,26 @@ footer a:hover { color: var(--text); }
 
 <script>
 (function () {
+  const threads = document.getElementById("threads");
+  for (let i = 0; i < 112; i++) {
+    const t = i / 111;
+    const line = document.createElementNS(threads.namespaceURI, "path");
+    line.setAttribute("d", `M-160 ${640+420*t} C${530-400*t} ${1460-870*t} ${530+290*t} ${-135+1340*t} 1050 ${340+260*t} S1430 ${-230+1290*t} 1720 ${120+320*t}`);
+    line.setAttribute("opacity", 0.13 + 0.58 * (1-t)**3);
+    line.setAttribute("stroke-width", i % 14 === 0 ? 1.6 : 0.85);
+    threads.appendChild(line);
+  }
+  const screen = document.getElementById("preview-screen");
+  const controls = document.querySelectorAll(".preview button");
+  controls.forEach((button, index) => {
+    button.addEventListener("click", () => {
+      screen.classList.toggle("album-view", index === 1);
+      controls.forEach((control, i) => {
+        control.setAttribute("aria-pressed", String(i === index));
+        screen.children[i].setAttribute("aria-hidden", String(i !== index));
+      });
+    });
+  });
   var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
   var seg = document.querySelector(".seg");
   var older = document.querySelector(".older");
