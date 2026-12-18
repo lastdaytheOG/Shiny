@@ -23,6 +23,10 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.shiny.music.LocalSyncUtils
+import com.shiny.music.constants.YtmSyncKey
+import com.shiny.music.utils.SyncStatus
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,21 +68,26 @@ import kotlinx.coroutines.launch
 fun IntegrationsSettingsScreen(navController: NavController) {
     val cookie by rememberPreference(InnerTubeCookieKey, "")
     val spDc by rememberPreference(SpotifySpDcKey, "")
-    val lastFm by rememberPreference(ScrobbleSite.LASTFM.usernameKey, "")
     val libreFm by rememberPreference(ScrobbleSite.LIBREFM.usernameKey, "")
     val youTubeIn = remember(cookie) { "SAPISID" in parseCookieString(cookie) }
+    val autoSync by rememberPreference(YtmSyncKey, true)
+    val sync by LocalSyncUtils.current.syncState.collectAsStateWithLifecycle()
+    val youtubeStatus = when {
+        !youTubeIn -> "Sign in to sync your library"
+        sync.overallStatus == SyncStatus.Syncing -> "Syncing library…"
+        !autoSync -> "Signed in · Auto-sync off"
+        sync.overallStatus is SyncStatus.Error -> "Sync incomplete · Tap to review"
+        else -> "Signed in · Auto-sync on"
+    }
     SettingsPage(title = "Integrations", navController = navController, search = false) {
         item(key = "rows") {
             Column(Modifier.padding(horizontal = SettingsCardMargin).padding(top = 8.dp)) {
-                IntegrationRow("YouTube Music", if (youTubeIn) "Signed in" else "Sign in to sync your library", tile = {
+                IntegrationRow("YouTube Music", youtubeStatus, tile = {
                     Tile(Color(0xFFFF0000)) { Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(22.dp)) }
                 }) { navController.navigate("settings/youtube") }
                 IntegrationRow("Spotify", if (spDc.isNotBlank()) "Connected" else "Bring your playlists over", tile = {
                     Tile(Color(0xFF1DB954)) { Icon(painterResource(R.drawable.ic_spotify), null, tint = Color.Black, modifier = Modifier.size(20.dp)) }
                 }) { navController.navigate(if (spDc.isNotBlank()) "settings/spotify_import" else "settings/spotify_import?login=true") }
-                IntegrationRow("Last.fm", if (lastFm.isNotBlank()) lastFm else "Scrobble what you play", tile = {
-                    Tile(Color(0xFFD51007)) { Text("as", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black) }
-                }) { navController.navigate("settings/scrobble/LASTFM") }
                 IntegrationRow("Discord", "Show what you're playing", tile = {
                     Tile(Color(0xFF5865F2)) { Icon(painterResource(R.drawable.discord), null, tint = Color.White, modifier = Modifier.size(20.dp)) }
                 }) { navController.navigate("settings/discord") }
