@@ -6,7 +6,7 @@ import com.music.innertube.pages.PlaylistPage
 import java.security.MessageDigest
 
 @JvmName("completedLibrary")
-suspend fun Result<PlaylistPage>.completed(): Result<PlaylistPage> = runCatching {
+suspend fun Result<PlaylistPage>.completed(requireComplete: Boolean = false): Result<PlaylistPage> = runCatching {
     val page = getOrThrow()
     val songs = page.songs.toMutableList()
     var continuation = page.songsContinuation
@@ -22,7 +22,8 @@ suspend fun Result<PlaylistPage>.completed(): Result<PlaylistPage> = runCatching
         seenContinuations.add(continuation)
         requestCount++
         
-        val continuationPage = YouTube.playlistContinuation(continuation).getOrNull() ?: break
+        val next = YouTube.playlistContinuation(continuation)
+        val continuationPage = if (requireComplete) next.getOrThrow() else next.getOrNull() ?: break
         
         if (continuationPage.songs.isEmpty()) {
             consecutiveEmptyResponses++
@@ -34,6 +35,7 @@ suspend fun Result<PlaylistPage>.completed(): Result<PlaylistPage> = runCatching
         
         continuation = continuationPage.continuation
     }
+    check(!requireComplete || continuation == null) { "Incomplete YouTube playlist" }
     PlaylistPage(
         playlist = page.playlist,
         songs = songs,
