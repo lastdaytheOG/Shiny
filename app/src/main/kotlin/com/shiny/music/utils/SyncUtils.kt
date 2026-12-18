@@ -164,7 +164,9 @@ class SyncUtils @Inject constructor(
         var currentDelay = initialDelay
         repeat(maxRetries) { attempt ->
             try {
-                return Result.success(block())
+                val response = block()
+                if (response is Result<*>) response.getOrThrow()
+                return Result.success(response)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
