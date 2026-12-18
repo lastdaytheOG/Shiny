@@ -387,7 +387,23 @@ h1 span { display: block; }
   letter-spacing: -.03em;
 }
 
-.features { padding-top: clamp(72px, 10vw, 128px); }
+.features { padding-top: clamp(48px, 6vw, 84px); }
+.features ul { counter-reset: track; }
+.band h2 em {font:italic 1.12em Georgia,serif;color:var(--link);letter-spacing:-.055em}
+.features li {position:relative}
+.features li::after {content:"";position:absolute;inset:-1px 0 auto;height:1px;background:linear-gradient(90deg,#ff806e,#b87aff);transform:scaleX(0);transform-origin:left}
+@media(prefers-reduced-motion:no-preference){
+  .features li::after {transition:transform .5s var(--ease)}
+  .features li:hover::after {transform:scaleX(1)}
+}
+.features li::before {
+  counter-increment: track;
+  content: counter(track, decimal-leading-zero);
+  display:block;
+  font: italic 26px Georgia, serif;
+  color:var(--link);
+  margin-bottom:18px;
+}
 .features ul {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -395,7 +411,7 @@ h1 span { display: block; }
   margin-top: 40px;
 }
 .features li { padding-top: 18px; border-top: 1px solid var(--line); }
-.features h3 { font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+.features h3 { font-size: 20px; font-weight: 600; letter-spacing: -.03em; }
 .features p { margin-top: 4px; color: var(--muted); font-size: 15px; line-height: 1.5; }
 
 .news {
@@ -637,7 +653,7 @@ footer a:hover { color: var(--text); }
 
   <section class="band news" id="whats-new" aria-labelledby="log-title">
     <div class="news-head">
-      <h2 id="log-title">What's new</h2>
+      <h2 id="log-title">What's <em>new</em></h2>
       <div class="versions">
         <div class="seg" role="tablist" aria-label="Versions">
           <span class="seg-thumb" aria-hidden="true"></span>
