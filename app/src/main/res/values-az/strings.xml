@@ -9,6 +9,7 @@
     <string name="playlists">Pleylistlər</string>
     <plurals name="n_selected">
         <item quantity="one">Seçilib: %s</item>
+        <item quantity="other">Seçilib: %s</item>
     </plurals>
     <string name="history">Tarixçə</string>
     <string name="account">Hesab</string>
@@ -114,9 +115,11 @@
     <string name="duplicates_description_multiple">Bu mahnılardan bəziləri artıq pleylistdədir</string>
     <plurals name="n_song">
         <item quantity="one">%s mahnı</item>
+        <item quantity="other">%s mahnı</item>
     </plurals>
     <plurals name="n_apk_found">
         <item quantity="one">%s APK tapıldı</item>
+        <item quantity="other">%s APK tapıldı</item>
     </plurals>
     <string name="playlist_imported">Pleylist idxal edildi</string>
     <string name="removed_song_from_playlist">Mahnı pleylistdən silindi</string>
@@ -125,7 +128,8 @@
     <string name="sleep_timer">Yuxu taymeri</string>
     <string name="end_of_song">Mahnının sonunda</string>
     <plurals name="minute">
-        <item quantity="one">dəqiqə</item>
+        <item quantity="one">1 dəqiqə</item>
+        <item quantity="other">%d dəqiqə</item>
     </plurals>
     <string name="error_no_internet">İnternet bağlantısı yoxdur</string>
     <string name="error_timeout">Sorğunun vaxtı bitdi</string>
