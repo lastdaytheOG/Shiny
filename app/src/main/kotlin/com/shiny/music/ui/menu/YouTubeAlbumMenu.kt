@@ -5,7 +5,7 @@ package com.shiny.music.ui.menu
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.Configuration
-import android.os.Bundle
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -80,9 +80,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 private fun NavController.navigateToArtist(artistId: String?) {
-    val validArtistId = artistId?.takeIf(String::isNotBlank) ?: return
-    val destination = graph.findNode("artist/{artistId}") ?: return
-    navigate(destination.id, Bundle().apply { putString("artistId", validArtistId) })
+    val id = artistId?.trim()?.takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) } ?: return
+    if (graph.findNode("artist/{artistId}") == null) return
+    navigate("artist/${Uri.encode(id)}") { launchSingleTop = true }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
