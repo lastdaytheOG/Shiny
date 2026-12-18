@@ -64,6 +64,8 @@ import com.shiny.music.constants.SpotifySpDcKey
 import com.shiny.music.constants.UseLoginForBrowse
 import com.shiny.music.constants.VisitorDataKey
 import com.shiny.music.constants.YtmSyncKey
+import com.shiny.music.LocalSyncUtils
+import com.shiny.music.utils.SyncStatus
 import com.shiny.music.models.AccountData
 import com.shiny.music.ui.liquid.ButtonTone
 import com.shiny.music.ui.liquid.Liquid
@@ -194,8 +196,24 @@ fun AccountSettingsScreen(
                         subtitle = if (youtubeOnly) null else stringResource(R.string.yt_sync_desc),
                         checked = ytmSync,
                         onCheckedChange = { ytmSync = it },
-                        divider = false,
+                        divider = !youtubeOnly,
                     )
+                    if (youtubeOnly) {
+                        val manager = LocalSyncUtils.current
+                        val state by manager.syncState.collectAsState()
+                        val busy = state.overallStatus == SyncStatus.Syncing
+                        SettingsActionRow(
+                            title = if (busy) "Syncing library…" else "Sync now",
+                            subtitle = when (state.overallStatus) {
+                                is SyncStatus.Error -> stringResource(R.string.sync_failed)
+                                SyncStatus.Syncing -> state.currentOperation
+                                else -> null
+                            },
+                            enabled = !busy,
+                            onClick = { manager.performFullSync() },
+                            divider = false,
+                        )
+                    }
                 }
             }
         }
