@@ -1,24 +1,16 @@
 package com.shiny.music.ui.liquid.stats
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,8 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shiny.music.R
-import com.shiny.music.stats.HistoryDay
-import com.shiny.music.stats.HistoryPlay
+import com.shiny.music.stats.PeriodTopSong
 import com.shiny.music.stats.PeriodTotal
 import com.shiny.music.stats.StatsPeriod
 import com.shiny.music.ui.liquid.InterDisplay
@@ -48,14 +39,8 @@ import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.PageMargin
 import com.shiny.music.ui.liquid.SongRow
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-import java.time.format.TextStyle as DayStyle
-import java.util.Locale
 
 private val HeroShape = RoundedCornerShape(32.dp)
-private val CardShape = RoundedCornerShape(26.dp)
 
 @Composable
 internal fun StatsAmbient(scrolled: () -> Float, modifier: Modifier = Modifier) {
@@ -88,7 +73,6 @@ internal fun StatsAmbient(scrolled: () -> Float, modifier: Modifier = Modifier) 
             },
     )
 }
-
 private fun Modifier.graphicsLayerFade(scrolled: () -> Float): Modifier =
     graphicsLayer {
         val px = scrolled()
@@ -97,13 +81,35 @@ private fun Modifier.graphicsLayerFade(scrolled: () -> Float): Modifier =
     }
 
 @Composable
-internal fun TodayCard(total: PeriodTotal, modifier: Modifier = Modifier) {
+internal fun StatsHeroCard(total: PeriodTotal, modifier: Modifier = Modifier, leader: PeriodTopSong? = null) {
     val c = Liquid.colors
     val minutes = rememberCountUp(total.minutes)
     val songs = rememberCountUp(total.songs.toLong())
-    val description = stringResource(R.string.stats_today) + ", " +
+    val artists = rememberCountUp(total.artists.toLong())
+    val albums = rememberCountUp(total.albums.toLong())
+    val periodLabel = stringResource(
+        when (total.period) {
+            StatsPeriod.Today -> R.string.stats_today
+            StatsPeriod.Week -> R.string.stats_this_week
+            StatsPeriod.Month -> R.string.stats_this_month
+            StatsPeriod.Year -> R.string.stats_this_year
+            StatsPeriod.All -> R.string.stats_all_time
+        },
+    )
+    val milestone = when {
+        total.minutes >= 1440 -> stringResource(R.string.stats_elapsed_dh, total.minutes / 1440, total.minutes / 60 % 24, total.minutes % 60)
+        total.minutes >= 60 -> stringResource(R.string.stats_elapsed_hm, total.minutes / 60, total.minutes % 60)
+        else -> null
+    }
+    val highlight = if (total.songs > 1 && total.ms > 0 && leader != null) {
+        val percent = (leader.listenedMs * 100.0 / total.ms).toInt().coerceIn(0, 100)
+        if (percent > 0) stringResource(R.string.stats_leading_share, leader.song.title, percent) else null
+    } else null
+    val description = periodLabel + ", " +
         pluralStringResource(R.plurals.stats_n_minutes, total.minutes.toInt(), total.minutes.toInt()) + ", " +
-        pluralStringResource(R.plurals.stats_n_songs, total.songs, total.songs)
+        pluralStringResource(R.plurals.stats_n_songs, total.songs, total.songs) + ", " +
+        count(total.artists.toLong()) + " " + stringResource(R.string.artists) + ", " +
+        count(total.albums.toLong()) + " " + stringResource(R.string.albums) + highlight?.let { ", $it" }.orEmpty()
     Column(
         modifier
             .fillMaxWidth()
@@ -120,13 +126,15 @@ internal fun TodayCard(total: PeriodTotal, modifier: Modifier = Modifier) {
             .padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 22.dp),
     ) {
         Text(
-            stringResource(R.string.stats_today),
+            periodLabel,
             style = LiquidTypography.subheadline.copy(fontWeight = FontWeight.SemiBold),
             color = c.secondaryLabel,
         )
-        Text(
-            count(minutes()),
+        androidx.compose.foundation.text.BasicText(
+            text = count(minutes()),
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(22.sp, 76.sp, 2.sp),
             style = TextStyle(
+                color = c.label,
                 fontFamily = InterDisplay,
                 fontSize = 76.sp,
                 lineHeight = 84.sp,
@@ -134,211 +142,136 @@ internal fun TodayCard(total: PeriodTotal, modifier: Modifier = Modifier) {
                 letterSpacing = (-2.4).sp,
                 fontFeatureSettings = Tabular,
             ),
-            color = c.label,
             maxLines = 1,
             modifier = Modifier.padding(top = 2.dp),
         )
         Text(
-            stringResource(R.string.stats_minutes_today),
+            listOfNotNull(stringResource(R.string.stats_minutes_listened), milestone).joinToString("  ·  "),
             style = LiquidTypography.body,
             color = c.secondaryLabel,
         )
-        Spacer(Modifier.height(18.dp))
         Row(
-            Modifier
-                .clip(CircleShape)
-                .background(c.label.copy(alpha = if (c.isDark) 0.09f else 0.06f))
-                .padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth().padding(top = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(Icons.Rounded.MusicNote, null, tint = c.accent, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                pluralStringResource(R.plurals.stats_n_songs, songs().toInt(), songs().toInt()),
-                style = LiquidTypography.subheadline.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = Tabular),
-                color = c.label,
-            )
+            StatMetric(songs(), stringResource(R.string.songs), Modifier.weight(1f))
+            StatMetric(artists(), stringResource(R.string.artists), Modifier.weight(1f))
+            StatMetric(albums(), stringResource(R.string.albums), Modifier.weight(1f))
+        }
+        if (highlight != null) {
+            Text(highlight, Modifier.padding(top = 16.dp), style = LiquidTypography.subheadline,
+                color = c.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-internal fun PeriodsCard(totals: List<PeriodTotal>, modifier: Modifier = Modifier) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .statsGlass(CardShape)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
-    ) {
-        totals.forEach { PeriodRow(it) }
-    }
-}
-
-@Composable
-private fun PeriodRow(total: PeriodTotal) {
+private fun StatMetric(value: Long, label: String, modifier: Modifier = Modifier) {
     val c = Liquid.colors
-    val label = stringResource(
-        when (total.period) {
-            StatsPeriod.Today -> R.string.stats_today
-            StatsPeriod.Week -> R.string.stats_this_week
-            StatsPeriod.Year -> R.string.stats_this_year
-            StatsPeriod.All -> R.string.stats_all_time
-        },
-    )
-    val minutes = rememberCountUp(total.minutes)
-    val songs = rememberCountUp(total.songs.toLong())
-    val description = label + ", " +
-        pluralStringResource(R.plurals.stats_n_minutes, total.minutes.toInt(), total.minutes.toInt()) + ", " +
-        pluralStringResource(R.plurals.stats_n_songs, total.songs, total.songs)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clearAndSetSemantics { contentDescription = description }
-            .padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        modifier.padding(top = 2.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = LiquidTypography.headline, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                pluralStringResource(R.plurals.stats_n_songs, songs().toInt(), songs().toInt()),
-                style = LiquidTypography.footnote.copy(fontFeatureSettings = Tabular),
-                color = c.secondaryLabel,
-                maxLines = 1,
-            )
-        }
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                count(minutes()),
-                style = TextStyle(
-                    fontFamily = InterDisplay,
-                    fontSize = 28.sp,
-                    lineHeight = 32.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.8).sp,
-                    fontFeatureSettings = Tabular,
-                ),
-                color = c.label,
-                maxLines = 1,
-            )
-            Text(
-                stringResource(R.string.stats_min),
-                style = LiquidTypography.footnote.copy(fontWeight = FontWeight.Medium),
-                color = c.secondaryLabel,
-                modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
-            )
-        }
+        Text(
+            count(value),
+            style = LiquidTypography.title2.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = Tabular),
+            color = c.label,
+            maxLines = 1,
+        )
+        Text(
+            label,
+            style = LiquidTypography.footnote,
+            color = c.secondaryLabel,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 @Composable
-internal fun HistoryTitle(modifier: Modifier = Modifier) {
+internal fun TopSongsTitle(modifier: Modifier = Modifier) {
+    StatsSectionTitle(stringResource(R.string.liquid_top_songs), modifier)
+}
+
+@Composable
+private fun StatsSectionTitle(title: String, modifier: Modifier = Modifier) {
     Text(
-        stringResource(R.string.stats_history),
+        title,
         style = LiquidTypography.title2,
         color = Liquid.colors.label,
         modifier = modifier
-            .padding(start = PageMargin, end = PageMargin, top = 38.dp, bottom = 2.dp)
+            .fillMaxWidth()
+            .padding(start = PageMargin, end = PageMargin, top = 32.dp, bottom = 2.dp)
             .semantics { heading() },
     )
 }
 
 @Composable
-internal fun DayHeader(day: HistoryDay, today: LocalDate, modifier: Modifier = Modifier) {
-    val c = Liquid.colors
-    val label = when (day.date) {
-        today -> stringResource(R.string.stats_today)
-        today.minusDays(1) -> stringResource(R.string.stats_yesterday)
-        else -> remember(day.date, today) { dayLabel(day.date, today) }
-    }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(start = PageMargin, end = PageMargin, top = 22.dp, bottom = 4.dp)
-            .semantics(mergeDescendants = true) { heading() },
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(label, style = LiquidTypography.headline, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text(
-            pluralStringResource(R.plurals.stats_n_minutes, day.minutes.toInt(), day.minutes.toInt()),
-            style = LiquidTypography.footnote.copy(fontFeatureSettings = Tabular),
-            color = c.secondaryLabel,
-            modifier = Modifier.padding(start = 12.dp),
+internal fun TopSongRow(
+    topSong: PeriodTopSong,
+    relativeTime: Float,
+    rank: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    showSeparator: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val reduced = LocalStatsReducedMotion.current
+    val level = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = relativeTime.coerceIn(0f, 1f),
+        animationSpec = if (reduced) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(360),
+        label = "listeningTime",
+    )
+    val accent = Liquid.colors.accent
+    val track = Liquid.colors.label.copy(alpha = 0.12f)
+    val minutes = topSong.listenedMs / 60_000
+    val duration = if (topSong.listenedMs in 1 until 60_000) {
+        stringResource(R.string.stats_under_one_minute)
+    } else {
+        pluralStringResource(
+            R.plurals.stats_n_minutes,
+            minutes.coerceAtLeast(0L).toInt(),
+            minutes.coerceAtLeast(0L).toInt(),
         )
     }
-}
-
-private object StatsFormatters {
-    private var locale: Locale? = null
-    private var monthDayFmt: DateTimeFormatter? = null
-    private var longDateFmt: DateTimeFormatter? = null
-    private var shortTimeFmt: DateTimeFormatter? = null
-
-    private fun ensureLocale(): Locale {
-        val current = Locale.getDefault()
-        if (current != locale) {
-            locale = current
-            monthDayFmt = null
-            longDateFmt = null
-            shortTimeFmt = null
-        }
-        return current
-    }
-
-    fun monthDay(): DateTimeFormatter {
-        val l = ensureLocale()
-        return monthDayFmt ?: DateTimeFormatter.ofPattern(
-            android.text.format.DateFormat.getBestDateTimePattern(l, "EEEEdMMMM"),
-            l,
-        ).also { monthDayFmt = it }
-    }
-
-    fun longDate(): DateTimeFormatter {
-        val l = ensureLocale()
-        return longDateFmt ?: DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
-            .withLocale(l)
-            .also { longDateFmt = it }
-    }
-
-    fun shortTime(): DateTimeFormatter {
-        val l = ensureLocale()
-        return shortTimeFmt ?: DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
-            .withLocale(l)
-            .also { shortTimeFmt = it }
-    }
-}
-
-private fun dayLabel(date: LocalDate, today: LocalDate): String {
-    val locale = Locale.getDefault()
-    return when {
-        date.isAfter(today.minusDays(7)) -> date.dayOfWeek.getDisplayName(DayStyle.FULL, locale)
-        date.year == today.year -> StatsFormatters.monthDay().format(date)
-        else -> StatsFormatters.longDate().format(date)
-    }
-}
-
-@Composable
-internal fun HistoryRow(play: HistoryPlay, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
-    val time = remember(play.at) { StatsFormatters.shortTime().format(play.at) }
     SongRow(
-        title = play.song.title,
-        subtitle = play.song.artists.joinToString { it.name },
-        artwork = play.song.thumbnailUrl,
+        title = topSong.song.title,
+        subtitle = topSong.song.artists.joinToString { it.name },
+        artwork = topSong.song.thumbnailUrl,
         onClick = onClick,
         onLongClick = onLongClick,
         modifier = modifier,
-        explicit = play.song.song.explicit,
-        showSeparator = false,
+        explicit = topSong.song.song.explicit,
+        showSeparator = showSeparator,
         artworkSize = 48.dp,
-        songId = play.song.id,
+        songId = topSong.song.id,
+        leadingRank = rank,
         trailing = {
-            Text(
-                time,
-                style = LiquidTypography.footnote.copy(fontFeatureSettings = Tabular),
-                color = Liquid.colors.tertiaryLabel,
-                maxLines = 1,
-                modifier = Modifier.padding(start = 10.dp),
-            )
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    duration,
+                    style = LiquidTypography.footnote.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = Tabular),
+                    color = Liquid.colors.label,
+                    maxLines = 1,
+                )
+                Text(
+                    pluralStringResource(R.plurals.liquid_plays, topSong.plays, topSong.plays),
+                    style = LiquidTypography.caption2.copy(fontFeatureSettings = Tabular),
+                    color = Liquid.colors.secondaryLabel,
+                    maxLines = 1,
+                )
+                androidx.compose.foundation.Canvas(
+                    Modifier.padding(top = 5.dp).size(48.dp, 2.dp),
+                ) {
+                    val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+                    val start = Offset(if (rtl) size.width else 0f, center.y)
+                    val end = Offset(if (rtl) 0f else size.width, center.y)
+                    drawLine(track, start, end, size.height, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    if (level.value > 0f) drawLine(
+                        accent, start, androidx.compose.ui.geometry.lerp(start, end, level.value),
+                        size.height, cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                    )
+                }
+            }
         },
     )
 }

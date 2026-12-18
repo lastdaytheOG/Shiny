@@ -157,12 +157,7 @@ private fun AlternatePlayGlyph(isPlaying: Boolean, enabled: Boolean, onClick: ()
             ),
         contentAlignment = Alignment.Center,
     ) {
-        androidx.compose.material3.Icon(
-            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(60.dp),
-        )
+        TransportMark(60.dp, Color.White) { morph }
     }
 }
 
@@ -263,12 +258,7 @@ private fun PlayDisc(isPlaying: Boolean, size: Dp, enabled: Boolean, onClick: ()
             ),
         contentAlignment = Alignment.Center,
     ) {
-        androidx.compose.material3.Icon(
-            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-            contentDescription = null,
-            tint = ink,
-            modifier = Modifier.size(size * 0.56f),
-        )
+        TransportMark(size * 0.56f, ink) { morph }
     }
 }
 
@@ -337,6 +327,32 @@ private fun SkipDisc(forward: Boolean, size: Dp, enabled: Boolean, onClick: () -
 }
 
 /** A soft white bloom behind a disc while it is pressed. Draw phase only. */
+@Composable
+internal fun TransportMark(side: Dp, ink: Color, fraction: () -> Float) {
+    val path = remember { Path() }
+    Canvas(Modifier.size(side)) {
+        val p = fraction().coerceIn(0f, 1f)
+        val d = size.minDimension
+        fun point(x: Float, y: Float, endX: Float, endY: Float, start: Boolean = false) {
+            val px = d * (x + (endX - x) * p)
+            val py = d * (y + (endY - y) * p)
+            if (start) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        path.reset()
+        point(.23f,.16f,.26f,.14f,true)
+        point(.42f,.16f,.54f,.32f)
+        point(.42f,.84f,.54f,.68f)
+        point(.23f,.84f,.26f,.86f)
+        path.close()
+        point(.58f,.16f,.538f,.319f,true)
+        point(.77f,.16f,.82f,.5f)
+        point(.77f,.84f,.82f,.5f)
+        point(.58f,.84f,.538f,.681f)
+        path.close()
+        drawPath(path, ink)
+    }
+}
+
 private fun Modifier.discGlow(press: () -> Float): Modifier = drawBehind {
     val p = press()
     if (p <= 0.01f) return@drawBehind

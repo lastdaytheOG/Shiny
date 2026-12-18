@@ -1,87 +1,157 @@
 package com.shiny.music.ui.liquid.player
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.OndemandVideo
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.shiny.music.LocalPlayerConnection
-import com.shiny.music.ui.liquid.LiquidPullDownMenu
-import com.shiny.music.ui.liquid.MenuAction
+import com.shiny.music.ui.liquid.*
+import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
+import com.shiny.music.ui.liquid.customize.CustomizeLook
+import com.shiny.music.ui.liquid.player.styles.LocalEditPlayer
+import com.shiny.music.ui.theme.pressScale
 
-/**
- * The menu beside Like: the song's video, repeat, a sleep timer, and the full song options.
- * Choosing Sleep timer swaps the list for the timer's choices in place.
- */
 @Composable
-internal fun PlayerMoreMenu(
-    expanded: Boolean,
-    onDismiss: () -> Unit,
-    hasVideo: Boolean,
-    onOtherMenu: () -> Unit,
-) {
+internal fun PlayerMoreMenu(expanded: Boolean, onDismiss: () -> Unit, onOtherMenu: () -> Unit) {
     val connection = LocalPlayerConnection.current ?: return
-    val repeatMode by connection.repeatMode.collectAsState()
-    val shuffle by connection.shuffleModeEnabled.collectAsState()
-    val editPlayer = com.shiny.music.ui.liquid.player.styles.LocalEditPlayer.current
-    var sleepPage by remember { mutableStateOf(false) }
-    var sleepOpen by remember { mutableStateOf(false) }
-    val close = {
-        sleepOpen = false
-        sleepPage = false
-        onDismiss()
-    }
-    val timer = runCatching { connection.service.sleepTimer }.getOrNull()
-    val entries = if (sleepPage && timer != null) {
-        buildList {
-            listOf(15, 30, 45, 60).forEach { minutes ->
-                add(MenuAction(title = "$minutes minutes", onClick = { timer.start(minutes); sleepPage = false }))
-            }
-            add(MenuAction(title = "End of song", checked = timer.pauseWhenSongEnd, onClick = { timer.start(-1); sleepPage = false }))
-            if (timer.isActive) add(MenuAction(title = "Turn off", destructive = true, onClick = { timer.clear(); sleepPage = false }))
+    val editPlayer = LocalEditPlayer.current
+    LiquidMenuPopup(expanded, onDismiss, alignEnd = true, width = 268.dp, initialScale = 0.72f) {
+        var sleepPage by remember { mutableStateOf(false) }
+        val repeatMode by connection.repeatMode.collectAsState()
+        val shuffle by connection.shuffleModeEnabled.collectAsState()
+        val timer = runCatching { connection.service.sleepTimer }.getOrNull()
+        val ms = if (rememberReducedMotion() || !CustomizeLook.animations) 0 else 180
+        val haptic = LocalHapticFeedback.current
+        fun pickTimer(minutes: Int) {
+            if (minutes == 0) timer?.clear() else timer?.start(minutes)
+            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+            onDismiss()
         }
-    } else {
-        buildList {
-            if (hasVideo) {
-                val inline = SongVideoState.view == VideoView.Inline
-                add(MenuAction(title = if (inline) "Hide video" else "See video", icon = Icons.Rounded.OndemandVideo, onClick = {
-                    SongVideoState.view = if (inline) VideoView.Off else VideoView.Inline
-                }))
-                add(MenuAction(title = "Full video", icon = Icons.Rounded.Fullscreen, onClick = { SongVideoState.view = VideoView.Full }))
+        AnimatedContent(
+            targetState = sleepPage && timer != null,
+            transitionSpec = {
+                val sign = if (targetState) 1 else -1
+                ((fadeIn(tween(ms)) + slideInHorizontally(tween(ms)) { sign * it / 6 }) togetherWith
+                    (fadeOut(tween(ms / 2)) + slideOutHorizontally(tween(ms)) { -sign * it / 6 })).using(null)
+            },
+            label = "playerMenu",
+        ) { choosing ->
+            Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                if (choosing && timer != null) {
+                    MenuLine("Sleep timer", Icons.AutoMirrored.Rounded.ArrowBack) { sleepPage = false }
+                    listOf(15, 30, 45, 60).chunked(2).forEach { pair ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            pair.forEach { minutes ->
+                                Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Liquid.colors.tertiaryFill)
+                                    .clickable(role = Role.Button) { pickTimer(minutes) }.heightIn(min = 48.dp),
+                                    contentAlignment = Alignment.Center) {
+                                    Text("$minutes min", style = LiquidTypography.headline, color = Liquid.colors.label)
+                                }
+                            }
+                        }
+                    }
+                    MenuLine("End of song", Icons.Rounded.MusicNote, active = timer.pauseWhenSongEnd) { pickTimer(-1) }
+                    if (timer.isActive) MenuLine("Turn off timer", Icons.Rounded.TimerOff, destructive = true) { pickTimer(0) }
+                } else {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PlaybackToggle("Shuffle", Icons.Rounded.Shuffle, shuffle, ms) {
+                            connection.player.shuffleModeEnabled = it
+                        }
+                        PlaybackToggle("Repeat", Icons.Rounded.RepeatOne, repeatMode == Player.REPEAT_MODE_ONE, ms) {
+                            connection.player.repeatMode = if (it) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                        }
+                    }
+                    if (timer != null) {
+                        MenuLine("Sleep timer", Icons.Rounded.Bedtime, detail = timerLabel(timer.triggerTime, timer.pauseWhenSongEnd),
+                            forward = true) { sleepPage = true }
+                    }
+                    MenuLine("Song options", Icons.Rounded.MoreHoriz, forward = true) {
+                        onDismiss()
+                        onOtherMenu()
+                    }
+                    MenuLine("Edit player", Icons.Rounded.Tune) {
+                        onDismiss()
+                        editPlayer()
+                    }
+                }
             }
-            add(MenuAction(title = "Shuffle", icon = Icons.Rounded.Shuffle, checked = shuffle, onClick = {
-                connection.player.shuffleModeEnabled = !connection.player.shuffleModeEnabled
-            }))
-            add(MenuAction(title = "Repeat", icon = Icons.Rounded.RepeatOne, checked = repeatMode == Player.REPEAT_MODE_ONE, onClick = {
-                connection.player.repeatMode = if (repeatMode == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
-            }))
-            if (timer != null) {
-                add(MenuAction(
-                    title = "Sleep timer",
-                    icon = Icons.Rounded.Bedtime,
-                    subtitle = timerLabel(timer.triggerTime, timer.pauseWhenSongEnd),
-                    onClick = { sleepPage = true; sleepOpen = true },
-                ))
-            }
-            add(MenuAction(title = "Other menu", icon = Icons.Rounded.MoreHoriz, onClick = onOtherMenu))
-            add(MenuAction(title = "Edit player", icon = Icons.Rounded.Tune, onClick = editPlayer))
         }
     }
-    LiquidPullDownMenu(expanded = expanded || sleepOpen, onDismiss = close, entries = entries)
+}
+
+@Composable
+private fun RowScope.PlaybackToggle(label: String, icon: ImageVector, active: Boolean, ms: Int, onChange: (Boolean) -> Unit) {
+    val colors = Liquid.colors
+    val interaction = remember { MutableInteractionSource() }
+    val haptic = LocalHapticFeedback.current
+    val fill by animateColorAsState(if (active) colors.accent else colors.tertiaryFill, tween(ms), label = "modeFill")
+    val ink by animateColorAsState(if (active) colors.onAccent else colors.label, tween(ms), label = "modeInk")
+    Column(
+        Modifier.weight(1f).then(if (ms > 0) Modifier.pressScale(interaction, 0.96f) else Modifier)
+            .clip(RoundedCornerShape(16.dp)).background(fill)
+            .toggleable(active, interactionSource = interaction, indication = null, role = Role.Switch) {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onChange(it)
+            }.padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(icon, null, tint = ink, modifier = Modifier.size(22.dp))
+        Text(label, style = LiquidTypography.subheadline, color = ink)
+    }
+}
+
+@Composable
+private fun MenuLine(
+    label: String,
+    icon: ImageVector,
+    detail: String? = null,
+    forward: Boolean = false,
+    active: Boolean = false,
+    destructive: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = Liquid.colors
+    val tint = if (destructive) Color(0xFFFF453A) else if (active) colors.accent else colors.label
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).pressScale(interaction, 0.985f).clip(RoundedCornerShape(14.dp))
+            .clickable(interaction, rememberRowHighlight(), role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(21.dp))
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(label, style = LiquidTypography.body, color = tint)
+            if (detail != null) Text(detail, style = LiquidTypography.footnote, color = colors.secondaryLabel)
+        }
+        if (forward) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = colors.tertiaryLabel, modifier = Modifier.size(18.dp))
+    }
 }
 
 private fun timerLabel(triggerTime: Long, endOfSong: Boolean): String? = when {
     endOfSong -> "End of song"
-    triggerTime > 0 -> "${((triggerTime - System.currentTimeMillis()) / 60_000L + 1).coerceAtLeast(1)} min left"
+    triggerTime > 0 -> "${((triggerTime - System.currentTimeMillis() + 59_999L) / 60_000L).coerceAtLeast(1)} min left"
     else -> null
 }

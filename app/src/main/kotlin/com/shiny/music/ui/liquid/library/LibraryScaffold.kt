@@ -130,6 +130,8 @@ fun LibraryScaffold(
     fieldLeading: (@Composable () -> Unit)? = null,
     focusRequester: FocusRequester? = null,
     onFieldFocus: (Boolean) -> Unit = {},
+    fieldModifier: Modifier = Modifier,
+    compactSearch: Boolean = false,
     collapsed: Boolean = false,
     clearOnBack: Boolean = true,
     below: (@Composable () -> Unit)? = null,
@@ -149,9 +151,14 @@ fun LibraryScaffold(
     val avatarReservePx = with(density) { (AvatarSize + 12.dp).toPx() }
     val avatarDropPx = with(density) { (FieldHeight / 2 - titleBlock / 2).toPx() }
     val collapse = rememberHeaderCollapse(state)
+    val searchHeight by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (compactSearch && !collapsed) 42.dp else FieldHeight,
+        animationSpec = tween(190),
+        label = "searchHeight",
+    )
     val forced = animateFloatAsState(
         targetValue = if (collapsed) 1f else 0f,
-        animationSpec = tween(820, easing = CollapseEase),
+        animationSpec = tween(if (compactSearch) 260 else 820, easing = CollapseEase),
         label = "libraryForcedCollapse",
     )
     val progress = { maxOf(collapse.value, forced.value).coerceIn(0f, 1f) }
@@ -276,6 +283,7 @@ fun LibraryScaffold(
                 },
         ) {
             LibrarySearchField(
+                modifier = fieldModifier.height(searchHeight),
                 value = query,
                 onValueChange = onQueryChange,
                 placeholder = placeholder,

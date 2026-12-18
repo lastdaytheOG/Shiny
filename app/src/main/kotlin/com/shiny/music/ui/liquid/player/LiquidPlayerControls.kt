@@ -23,7 +23,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import com.shiny.music.ui.theme.pressScale
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -126,14 +126,14 @@ fun LiquidScrubber(
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
     val swell = remember { Animatable(0f) }
 
-    val elapsedSeconds by remember {
+    val elapsedSeconds by remember(durationProvider, positionProvider) {
         derivedStateOf {
             val d = durationProvider().coerceAtLeast(1L)
             val p = scrubFraction?.let { (it * d).toLong() } ?: positionProvider()
             p / 1000L
         }
     }
-    val totalSeconds by remember { derivedStateOf { durationProvider() / 1000L } }
+    val totalSeconds by remember(durationProvider) { derivedStateOf { durationProvider() / 1000L } }
 
     Column(modifier) {
         Box(
@@ -168,10 +168,10 @@ fun LiquidScrubber(
                     }
             ) {
                 val s = swell.value
-                val h = (7.dp.toPx() + 6.dp.toPx() * s)
+                val h = (7.dp.toPx() + 5.dp.toPx() * s)
                 val top = (size.height - h) / 2f
                 val d = durationProvider().coerceAtLeast(1L)
-                val f = scrubFraction ?: (positionProvider().toFloat() / d).coerceIn(0f, 1f)
+                val f = scrubFraction ?: if (d <= 1L) 0f else (positionProvider().toFloat() / d).coerceIn(0f, 1f)
                 drawRoundRect(
                     color = if (soft) SoftInk.track else NowPlayingInk.track,
                     topLeft = Offset(0f, top),
@@ -184,6 +184,10 @@ fun LiquidScrubber(
                     size = Size((size.width * f).coerceAtLeast(h), h),
                     cornerRadius = CornerRadius(h / 2f),
                 )
+                if (s > 0f && size.width >= h) {
+                    val thumb = Offset((size.width * f).coerceIn(h / 2, size.width - h / 2), size.height / 2)
+                    drawCircle(Color.White, radius = 7.dp.toPx() * s.coerceAtMost(1f), center = thumb)
+                }
             }
         }
         // Tapping the times switches the right one between the time left and the song's length.
@@ -213,7 +217,11 @@ fun LiquidScrubber(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = if (showRemaining) "-" + formatTime(remaining * 1000L) else formatTime(totalSeconds * 1000L),
+                text = when {
+                    totalSeconds <= 0 -> "–:––"
+                    showRemaining -> "-" + formatTime(remaining * 1000L)
+                    else -> formatTime(totalSeconds * 1000L)
+                },
                 style = if (soft) SoftTimeStyle else TimeStyle,
                 color = if (soft) SoftInk.time else NowPlayingInk.secondary,
                 modifier = Modifier.weight(1f),
@@ -309,14 +317,17 @@ fun LiquidVolumeSlider(
                     startFraction = { dragFraction ?: systemFraction },
                     onStart = { scope.launch { swell.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 700f)) } },
                     onFraction = { fraction ->
+                        val previous = ((dragFraction ?: systemFraction) * max).roundToInt()
                         dragFraction = fraction
                         val target = (fraction * max).roundToInt()
-                        if (target != audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) {
+                        if (target != previous) {
                             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
                         }
                     },
-                    onEnd = { _, fraction ->
-                        systemFraction = fraction
+                    onEnd = { _, _ ->
+                        if (dragFraction != null) {
+                            systemFraction = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+                        }
                         dragFraction = null
                         scope.launch { swell.animateTo(0f, spring(dampingRatio = 0.7f, stiffness = 420f)) }
                     },
@@ -381,26 +392,16 @@ internal fun UtilityButton(
 ) {
     val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
     val idleTint = if (LocalShinyAppearance.current.softPlayer) SoftInk.icon else NowPlayingInk.secondary
     val activeness by animateFloatAsState(
         targetValue = if (active) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
         label = "utilityActive",
     )
-    val press by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = spring(stiffness = if (pressed) 1400f else 400f),
-        label = "utilityPress",
-    )
     Box(
         modifier = Modifier
             .size(48.dp)
-            .graphicsLayer {
-                val s = 1f - 0.1f * press
-                scaleX = s
-                scaleY = s
-            }
+            .pressScale(interaction, 0.94f)
             .then(
                 if (preview) {
                     Modifier
@@ -470,20 +471,22 @@ private fun Modifier.scrubGesture(
         val down = awaitFirstDown(requireUnconsumed = false)
         onStart()
         var fraction = startFraction()
-        val slop = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
-            change.consume()
-            fraction = (fraction + over / size.width).coerceIn(0f, 1f)
-            onFraction(fraction)
-        }
         var committed = false
-        if (slop != null) {
-            committed = true
-            horizontalDrag(slop.id) { change ->
-                fraction = (fraction + change.positionChange().x / size.width).coerceIn(0f, 1f)
-                onFraction(fraction)
+        try {
+            val slop = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
                 change.consume()
+                fraction = (fraction + over / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                onFraction(fraction)
             }
+            if (slop != null) {
+                committed = horizontalDrag(slop.id) { change ->
+                    fraction = (fraction + change.positionChange().x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    onFraction(fraction)
+                    change.consume()
+                }
+            }
+        } finally {
+            onEnd(committed, fraction)
         }
-        onEnd(committed, fraction)
     }
 }

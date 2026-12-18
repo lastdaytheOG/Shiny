@@ -105,11 +105,13 @@ import com.shiny.music.ui.utils.resize
 internal val HomeInset = 36.dp
 internal val HomeGap = 15.dp
 internal val HomeCardSize = 137.dp
-internal val HomeCardRadius = 34.dp
+internal val HomeCardRadius = 16.dp
+internal val LibraryCoverSize = 108.dp
+internal val PlaylistCoverSize = 168.dp
 internal val HomeRowHeight = 54.dp
 private val HomeTracking = (-0.06).em
 
-internal val HomeLabelStyle = TextStyle(fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 19.sp, letterSpacing = HomeTracking)
+internal val HomeLabelStyle = TextStyle(fontWeight = FontWeight.Bold, fontSize = 19.sp, lineHeight = 23.sp, letterSpacing = (-0.035).em)
 internal val HomeTitleStyle = TextStyle(fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 28.sp, letterSpacing = HomeTracking)
 internal val HomeCardTitleStyle = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 17.sp, letterSpacing = (-0.03).em)
 internal val HomeCardSubtitleStyle = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 15.sp, letterSpacing = (-0.02).em)
@@ -176,7 +178,7 @@ internal fun HomePage(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val iconTint = if (heroOverlay) androidx.compose.ui.graphics.lerp(Color.White, colors.label, progress) else colors.label
+            val iconTint = if (heroOverlay && colors.label != Color.White) androidx.compose.ui.graphics.lerp(Color.White, colors.label, progress) else colors.label
             Icon(
                 painter = painterResource(R.drawable.ic_launcher_nobg),
                 contentDescription = stringResource(R.string.liquid_home),
@@ -206,7 +208,7 @@ internal fun HomeSectionTitle(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = HomeInset, end = HomeInset, top = 38.dp, bottom = 10.dp)
+            .padding(start = HomeInset, end = HomeInset, top = 32.dp, bottom = 13.dp)
             .then(
                 if (onClick != null) {
                     Modifier
@@ -225,9 +227,16 @@ internal fun HomeSectionTitle(
         }
         Column(Modifier.weight(1f, fill = false)) {
             if (label != null) {
-                Text(label, style = HomeCardSubtitleStyle, color = colors.label.copy(alpha = 0.45f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(label, style = HomeCardSubtitleStyle, color = colors.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
             }
-            Text(title, style = HomeLabelStyle, color = colors.label.copy(alpha = 0.69f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                title,
+                style = if (label == null) HomeLabelStyle else HomeLabelStyle.copy(fontSize = 22.sp, lineHeight = 25.sp),
+                color = colors.label,
+                maxLines = if (label == null) 1 else 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         if (onClick != null) {
             Spacer(Modifier.width(6.dp))
@@ -247,10 +256,12 @@ internal fun <T> HomeRow(
     key: (T) -> Any,
     modifier: Modifier = Modifier,
     gap: Dp = HomeGap,
+    state: LazyListState = rememberLazyListState(),
     itemContent: @Composable (T) -> Unit,
 ) {
     LazyRow(
-        state = rememberLazyListState(),
+        state = state,
+        flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start),
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = HomeInset),
         horizontalArrangement = Arrangement.spacedBy(gap),
@@ -303,7 +314,7 @@ internal fun HomeTrackRow(
 ) {
     val colors = Liquid.colors
     val interaction = remember { MutableInteractionSource() }
-    val cover = RoundedCornerShape((HomeCardRadius * 0.56f).coerceAtMost(20.dp))
+    val cover = RoundedCornerShape(10.dp)
     Row(
         modifier
             .height(HomeRowHeight)
@@ -322,14 +333,14 @@ internal fun HomeTrackRow(
                 .padding(horizontal = 13.dp),
         ) {
             Text(
-                text = title,
+                text = homeTitle(title),
                 style = HomeCardTitleStyle.copy(fontSize = 15.sp),
                 color = if (isActive) Liquid.colors.accent else colors.label.copy(alpha = 0.92f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrEmpty()) {
-                Text(subtitle, style = HomeCardSubtitleStyle, color = colors.label.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(homeByline(subtitle), style = HomeCardSubtitleStyle, color = colors.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Box(

@@ -249,7 +249,13 @@ fun LiquidHomeScreen(
         indicator = { RefreshIndicator(pullState, isRefreshing) },
         modifier = Modifier.fillMaxSize(),
     ) {
-        val showTop = shows(HomePart.Top)
+        val welcome = LocalFirstListen.current
+        val firstArtists = welcome?.firstArtists?.collectAsState()?.value.orEmpty()
+        val firstSession = firstArtists.isNotEmpty()
+        val showTop = shows(HomePart.Top) && !firstSession
+        LaunchedEffect(firstSession) {
+            if (firstSession) listState.scrollToItem(0)
+        }
         val hasShowcaseOverlay = showTop &&
             (!hasCustomOrder || orderedTop.firstOrNull() == HomePart.Top) &&
             homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Hero &&
@@ -267,7 +273,13 @@ fun LiquidHomeScreen(
                 )
             },
         ) {
-            if (feed == null && !live.loaded && live.categories.isEmpty() && heroCards.isEmpty() && live.mostPlayed.isEmpty() && live.history.isEmpty()) {
+            if (welcome != null && firstArtists.isNotEmpty()) {
+                item("first_mix") {
+                    Spacer(Modifier.height(statusBarHeight() + 62.dp))
+                    FirstListenMix(welcome, firstArtists, actions)
+                }
+            }
+            if (!firstSession && feed == null && !live.loaded && live.categories.isEmpty() && heroCards.isEmpty() && live.mostPlayed.isEmpty() && live.history.isEmpty()) {
                 item(key = "skeleton_hero", contentType = "skeleton_hero") {
                     if (homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Hero || homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Poster) {
                         ShowcaseHeroSkeleton()
@@ -297,7 +309,7 @@ fun LiquidHomeScreen(
             val heroShown = !compactTop && showTop && heroCards.isNotEmpty()
             val heroLoading = !compactTop && showTop && !heroShown && !live.loaded &&
                 (homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Hero || homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Poster)
-            val topBlockShown = compactTop || heroShown || heroLoading
+            val topBlockShown = firstSession || compactTop || heroShown || heroLoading
 
             fun renderTopSection() {
                 if (compactTop) {
@@ -369,13 +381,13 @@ fun LiquidHomeScreen(
             }
 
             if (hasCustomOrder) {
-                if (orderedTop.firstOrNull() != HomePart.Top || !topBlockShown) {
+                if (!firstSession && (orderedTop.firstOrNull() != HomePart.Top || !topBlockShown)) {
                     item(key = "home_top_space", contentType = "home_top_space") {
                         Spacer(Modifier.height(statusBarHeight() + 46.dp))
                     }
                 }
-                val startHere = shelves.filterIsInstance<StartHereSection>().firstOrNull()?.takeIf { live.history.isEmpty() && live.mostPlayed.isEmpty() }
-                val showPickArtists = shelves.any { it is PickArtistsSection }
+                val startHere = shelves.filterIsInstance<StartHereSection>().firstOrNull()?.takeIf { !firstSession && cats.isEmpty() && !heroShown && live.history.isEmpty() && live.mostPlayed.isEmpty() }
+                val showPickArtists = !firstSession && shelves.any { it is PickArtistsSection }
                 var startInjected = false
                 fun emitStarterIfPending() {
                     if (startInjected) return
@@ -436,10 +448,10 @@ fun LiquidHomeScreen(
                     }
                 }
                 renderTopSection()
-                shelves.filterIsInstance<StartHereSection>().firstOrNull()?.takeIf { live.history.isEmpty() && live.mostPlayed.isEmpty() }?.let { start ->
+                shelves.filterIsInstance<StartHereSection>().firstOrNull()?.takeIf { !firstSession && cats.isEmpty() && !heroShown && live.history.isEmpty() && live.mostPlayed.isEmpty() }?.let { start ->
                     block("start_here") { QuietStart(start.online) }
                 }
-                if (shelves.any { it is PickArtistsSection }) {
+                if (!firstSession && shelves.any { it is PickArtistsSection }) {
                     block("pick_artists") {
                         PickArtistsCard(
                             onPick = { navController.navigate("settings/recommendations/artists") },
@@ -450,17 +462,20 @@ fun LiquidHomeScreen(
                 shelves.filterIsInstance<LatelySection>().firstOrNull()?.takeIf { shows(HomePart.RecentlyPlayed) }?.let { lately ->
                     block("recently_played") { RecentlyPlayedShelf(lately, actions) }
                 }
+                picks()
+                if (shows(HomePart.MostPlayed) && live.mostPlayed.isNotEmpty()) block("most_played") { MostPlayedShelf(live.mostPlayed, activeId, actions) }
+                picks()
                 likedSongs?.takeIf { it.isNotEmpty() }?.let { songs -> block("lib_liked") { LibrarySongShelf(stringResource(R.string.liquid_liked_songs), songs, "auto_playlist/liked", androidx.compose.material.icons.Icons.Rounded.Favorite, activeId, actions) } }
                 addedSongs?.takeIf { it.isNotEmpty() }?.let { songs -> block("lib_added") { LibrarySongShelf(stringResource(R.string.liquid_recently_added), songs, "recently_added", androidx.compose.material.icons.Icons.Rounded.LibraryAdd, activeId, actions) } }
                 downloadedSongs?.takeIf { it.isNotEmpty() }?.let { songs -> block("lib_downloads") { LibrarySongShelf(stringResource(R.string.home_tile_downloads), songs, "auto_playlist/downloaded", androidx.compose.material.icons.Icons.Rounded.DownloadDone, activeId, actions) } }
                 deviceSongs?.takeIf { it.isNotEmpty() }?.let { songs -> block("lib_device") { LibrarySongShelf(stringResource(R.string.liquid_local_files), songs, "local_songs", androidx.compose.material.icons.Icons.Rounded.PhoneAndroid, activeId, actions) } }
-                if (shows(HomePart.MostPlayed) && live.mostPlayed.isNotEmpty()) block("most_played") { MostPlayedShelf(live.mostPlayed, activeId, actions) }
-                picks()
                 if (shows(HomePart.Community) && live.community.isNotEmpty()) block("community") { CommunityShelf(live.community, actions) }
                 if (shows(HomePart.JumpBackIn) && live.jumpBackIn.isNotEmpty()) block("jump_back_in") { JumpBackInShelf(live.jumpBackIn, activeId, actions) }
                 if (shows(HomePart.History) && live.history.isNotEmpty()) block("history") { HistoryRows(live.history, activeId, actions) }
                 picks()
                 if (shows(HomePart.Artists) && live.artistGroups.isNotEmpty()) block("artist_list") { ArtistListShelf(live.artistGroups, actions) }
+                picks()
+                if (shows(HomePart.DontForget) && live.forgotten.isNotEmpty()) block("dont_forget") { ForgottenShelf(live.forgotten, activeId, actions) }
                 picks()
                 if (shows(HomePart.Playlists) && (live.accountPlaylists.isNotEmpty() || live.localPlaylists.isNotEmpty())) {
                     block("your_playlists") {
@@ -473,8 +488,6 @@ fun LiquidHomeScreen(
                         )
                     }
                 }
-                picks()
-                if (shows(HomePart.DontForget) && live.forgotten.isNotEmpty()) block("dont_forget") { ForgottenShelf(live.forgotten, activeId, actions) }
                 picks()
                 picks(cats.size)
                 live.shelves.firstOrNull()?.takeIf { shows(HomePart.YouTube) }?.let { first -> block("yt_0_${first.title}") { YouTubeShelfRow(first, activeId, actions) } }
@@ -575,7 +588,7 @@ private fun HomeShelf(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AccountAvatar(imageUrl: String?, onClick: () -> Unit) {
+internal fun AccountAvatar(imageUrl: String?, onClick: () -> Unit) {
     val colors = Liquid.colors
     val interaction = remember { MutableInteractionSource() }
     val label = stringResource(R.string.settings)

@@ -20,7 +20,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
+import com.shiny.music.ui.theme.trackPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -158,23 +158,15 @@ private class HighlightNode(
 
     override fun onAttach() {
         coroutineScope.launch {
-            var held = 0
-            interactionSource.interactions.collect { interaction ->
-                when (interaction) {
-                    is PressInteraction.Press -> {
-                        held++
-                        launch { strength.animateTo(1f, tween(90)) { invalidateDraw() } }
+            strength.snapTo(0f)
+            interactionSource.trackPress { pressed, cancelled ->
+                if (pressed) {
+                    strength.animateTo(1f, tween(90)) { invalidateDraw() }
+                } else {
+                    if (!cancelled && strength.value < 0.8f) {
+                        strength.animateTo(1f, tween(55)) { invalidateDraw() }
                     }
-                    is PressInteraction.Release, is PressInteraction.Cancel -> {
-                        held = (held - 1).coerceAtLeast(0)
-                        if (held == 0) {
-                            launch {
-                                // a quick tap would let go before the box shows, so it flashes first
-                                if (strength.value < 1f) strength.animateTo(1f, tween(70)) { invalidateDraw() }
-                                strength.animateTo(0f, tween(340)) { invalidateDraw() }
-                            }
-                        }
-                    }
+                    strength.animateTo(0f, tween(if (cancelled) 110 else 240)) { invalidateDraw() }
                 }
             }
         }
@@ -878,11 +870,12 @@ fun LiquidSegmentedControl(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    reduceMotion: Boolean = com.shiny.music.ui.liquid.appearance.rememberReducedMotion() || !com.shiny.music.ui.liquid.customize.CustomizeLook.animations,
 ) {
     val colors = Liquid.colors
     val thumbFraction by animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
+        animationSpec = if (reduceMotion) androidx.compose.animation.core.snap() else spring(dampingRatio = 0.82f, stiffness = 520f),
         label = "segment",
     )
     val thumbColor = if (colors.isDark) Color(0xFF636366) else Color.White
@@ -899,15 +892,16 @@ fun LiquidSegmentedControl(
                 .drawWithContent {
                     val count = items.size.coerceAtLeast(1)
                     val w = size.width / count
+                    val x = w * (if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) count - 1 - thumbFraction else thumbFraction)
                     drawRoundRect(
                         color = Color.Black.copy(alpha = if (colors.isDark) 0f else 0.06f),
-                        topLeft = Offset(w * thumbFraction, 1.dp.toPx()),
+                        topLeft = Offset(x, 1.dp.toPx()),
                         size = Size(w, size.height),
                         cornerRadius = CornerRadius(size.height / 2f),
                     )
                     drawRoundRect(
                         color = thumbColor,
-                        topLeft = Offset(w * thumbFraction, 0f),
+                        topLeft = Offset(x, 0f),
                         size = Size(w, size.height),
                         cornerRadius = CornerRadius(size.height / 2f),
                     )
@@ -921,6 +915,7 @@ fun LiquidSegmentedControl(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .pressScale(interaction, 0.965f)
                             .combinedClickable(interactionSource = interaction, indication = null) { onSelect(index) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1024,6 +1019,7 @@ fun LiquidSearchField(
             Box(
                 Modifier
                     .size(30.dp)
+                    .pressScale(interaction, 0.93f)
                     .combinedClickable(interactionSource = interaction, indication = null) { onValueChange("") },
                 contentAlignment = Alignment.Center,
             ) {

@@ -374,7 +374,7 @@ private fun CollectionHeader(
                         shape = coverShape,
                         scaleCorners = false,
                         placeholder = placeholder ?: androidx.compose.material.icons.Icons.Rounded.PlayArrow,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().albumFlightTarget(),
                     )
                 }
             }
@@ -510,7 +510,7 @@ private fun FlowHeader(
                         hairline = false,
                         scaleCorners = false,
                         placeholder = placeholder ?: Icons.Rounded.PlayArrow,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().albumFlightTarget(),
                     )
                 }
                 Box(

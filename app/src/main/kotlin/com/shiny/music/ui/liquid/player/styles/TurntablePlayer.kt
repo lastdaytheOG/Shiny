@@ -2,23 +2,23 @@ package com.shiny.music.ui.liquid.player.styles
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -37,13 +37,17 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -51,16 +55,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shiny.music.ui.liquid.Artwork
+import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
 import com.shiny.music.ui.liquid.customize.PlayerStylePrefs
+import com.shiny.music.ui.liquid.customize.PreviewArtwork
 import com.shiny.music.ui.liquid.player.LiquidScrubber
 import com.shiny.music.ui.utils.resize
 import com.shiny.music.utils.rememberPreference
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 private const val DegreesPerSecond = 200f
 
@@ -93,8 +99,8 @@ internal fun TurntablePlayer(song: StyleSong, showing: () -> Boolean = { true })
                 .weight(1f),
             contentAlignment = Alignment.Center,
         ) {
-            val deck = minOf(maxWidth - 36.dp, maxHeight - 16.dp)
-            Deck(song = song, spin = spinPref, armSeeks = armSeeks, deck = deck, showing = showing)
+            val deck = minOf(maxWidth - 32.dp, maxHeight - 12.dp).coerceAtLeast(0.dp)
+            if (deck > 0.dp) Deck(song = song, spin = spinPref, armSeeks = armSeeks, deck = deck, showing = showing)
         }
         Column(Modifier.padding(horizontal = 28.dp)) {
             Text(
@@ -144,17 +150,28 @@ private fun Deck(song: StyleSong, spin: Boolean, armSeeks: Boolean, deck: androi
     val turn = remember { mutableFloatStateOf(0f) }
     val velocity = remember { Animatable(0f) }
     val animSpeed = com.shiny.music.ui.liquid.customize.CustomizeLook.effectiveSpeed
-    val shouldSpin = song.isPlaying && spin && animSpeed > 0f
+    val instant = rememberReducedMotion() || animSpeed <= 0f
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
+    val audition = preview && showing() && spin && !instant
+    val previewTurn = remember { Animatable(0f) }
+    LaunchedEffect(audition) {
+        if (audition) {
+            previewTurn.animateTo(360f, tween(2400))
+            previewTurn.snapTo(0f)
+        }
+    }
+    val shouldSpin = !preview && song.isPlaying && spin && !instant
     val currentShowing by rememberUpdatedState(showing)
-    LaunchedEffect(shouldSpin, animSpeed) {
+    LaunchedEffect(shouldSpin, animSpeed, instant, spin) {
+        if (preview || instant || !spin) {
+            velocity.snapTo(0f)
+            return@LaunchedEffect
+        }
         snapshotFlow { shouldSpin && currentShowing() }.collectLatest { visibleSpin ->
             val target = if (visibleSpin) DegreesPerSecond * animSpeed else 0f
+            if (!visibleSpin && velocity.value == 0f) return@collectLatest
             val rampJob = launch {
                 velocity.animateTo(target, spring(dampingRatio = 1f, stiffness = 18f))
-            }
-            if (!visibleSpin && velocity.value == 0f) {
-                rampJob.join()
-                return@collectLatest
             }
             var last = 0L
             while (visibleSpin || velocity.isRunning || velocity.value != 0f) {
@@ -169,64 +186,49 @@ private fun Deck(song: StyleSong, spin: Boolean, armSeeks: Boolean, deck: androi
         }
     }
 
-    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val engaged = remember { Animatable(if (song.isPlaying || preview) 1f else 0f) }
-    LaunchedEffect(song.isPlaying, preview) {
-        engaged.animateTo(if (song.isPlaying || preview) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = 60f))
+    LaunchedEffect(song.isPlaying, preview, instant) {
+        val target = if (song.isPlaying || preview) 1f else 0f
+        if (instant) engaged.snapTo(target) else engaged.animateTo(
+            target,
+            spring(dampingRatio = 0.96f, stiffness = if (target > 0f) 124f else 168f),
+        )
     }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
 
-    val record = deck * 0.88f
+    val record = deck * 0.87f
     val deckPx = with(density) { deck.toPx() }
     val recordPx = with(density) { record.toPx() }
     val geometry = remember(deckPx, recordPx) { ArmGeometry(deckPx, recordPx) }
-    val labelPx = with(density) { (record * 0.38f).roundToPx() }
+    val labelPx = with(density) { (record * 0.395f).roundToPx() }
     val labelModel = remember(song.artwork, labelPx) { song.artwork?.resize(labelPx, labelPx) }
 
+    val tint = song.tones.vivid
     Box(Modifier.size(deck)) {
         Box(
-            Modifier
-                .size(record)
-                .align(Alignment.BottomStart)
-                .graphicsLayer { rotationZ = turn.floatValue },
+            Modifier.size(record).align(androidx.compose.ui.AbsoluteAlignment.BottomLeft).graphicsLayer { }.vinylSurface(tint),
             contentAlignment = Alignment.Center,
         ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .drawWithCache {
-                        val r = size.minDimension / 2f
-                        val sweep = Brush.sweepGradient(
-                            0f to Color.Transparent,
-                            0.12f to Color.White.copy(alpha = 0.10f),
-                            0.25f to Color.Transparent,
-                            0.62f to Color.Transparent,
-                            0.74f to Color.White.copy(alpha = 0.07f),
-                            0.86f to Color.Transparent,
-                        )
-                        val grooveStroke = Stroke(width = 1f)
-                        onDrawBehind {
-                            drawCircle(Color(0xFF0D0D0F), r)
-                            var ring = r * 0.97f
-                            var i = 0
-                            while (ring > r * 0.42f) {
-                                drawCircle(Color.White.copy(alpha = if (i % 5 == 0) 0.07f else 0.035f), ring, style = grooveStroke)
-                                ring -= r * 0.018f
-                                i++
-                            }
-                            drawCircle(sweep, r)
-                        }
-                    },
-            )
-            Artwork(
-                model = labelModel,
-                shape = CircleShape,
-                hairline = false,
-                scaleCorners = false,
-                modifier = Modifier.size(record * 0.38f),
-            )
-            Box(Modifier.size(record * 0.03f).graphicsLayer { shape = CircleShape; clip = true }) {
-                Canvas(Modifier.fillMaxSize()) { drawCircle(Color(0xFFDADADA)) }
+            Box(Modifier.size(record * 0.395f).graphicsLayer { rotationZ = if (preview) previewTurn.value else turn.floatValue }) {
+                if (preview && labelModel.isNullOrBlank()) {
+                    PreviewArtwork(Modifier.fillMaxSize(), CircleShape)
+                } else {
+                    Artwork(
+                        model = labelModel,
+                        shape = CircleShape,
+                        hairline = false,
+                        scaleCorners = false,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            Canvas(Modifier.size(record * 0.395f)) {
+                val r = size.minDimension / 2
+                drawCircle(Color.Black.copy(alpha = 0.35f), r * 0.96f, style = Stroke(r * 0.016f))
+                drawCircle(Color.White.copy(alpha = 0.32f), r * 0.94f, style = Stroke(r * 0.009f))
+                drawCircle(Color.Black.copy(alpha = 0.55f), r * 0.105f)
+                drawCircle(Metal, r * 0.074f)
+                drawCircle(Color.White, r * 0.026f, center - Offset(r * 0.019f, r * 0.02f))
             }
         }
 
@@ -267,32 +269,105 @@ private fun Deck(song: StyleSong, spin: Boolean, armSeeks: Boolean, deck: androi
         ) {
             val fraction = dragFraction ?: song.clock.fraction
             val angle = if (dragFraction != null) geometry.angleFor(fraction) else geometry.angleFor(fraction) * engaged.value
-            val pivot = geometry.pivot
-
-            drawCircle(Color(0xFF2A2A2E), geometry.baseRadius, pivot)
-            drawCircle(Color(0xFF4A4A50), geometry.baseRadius * 0.55f, pivot)
-            rotate(angle, pivot) {
-                val end = Offset(pivot.x, pivot.y + geometry.length)
-                drawLine(Color(0xFFC9C9CE), pivot, end, strokeWidth = 5.dp.toPx(), cap = StrokeCap.Round)
-
-                drawRoundRect(
-                    color = Color(0xFFE6E6EA),
-                    topLeft = Offset(end.x - 6.dp.toPx(), end.y - 4.dp.toPx()),
-                    size = androidx.compose.ui.geometry.Size(12.dp.toPx(), 20.dp.toPx()),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()),
-                )
-            }
-            drawCircle(Color(0xFF8E8E93), geometry.baseRadius * 0.22f, pivot)
+            drawTonearm(geometry, angle, dragFraction != null)
         }
     }
+}
+
+private val Metal = Brush.sweepGradient(
+    listOf(Color(0xFF69696E), Color(0xFFEDEDEB), Color(0xFF86858A), Color(0xFF36363B),
+        Color(0xFFCBCCD0), Color(0xFFF6F5F2), Color(0xFF69696E)),
+)
+
+private fun Modifier.vinylSurface(tint: Color) = drawWithCache {
+    val r = size.minDimension * 0.5f
+    val black = Color(0xFF09090B)
+    val glint = lerp(tint, Color.White, 0.78f)
+    val sheen = Brush.sweepGradient(
+        0f to Color.Transparent, 0.045f to glint.copy(alpha = 0.04f),
+        0.102f to glint.copy(alpha = 0.24f), 0.115f to glint.copy(alpha = 0.16f),
+        0.17f to Color.Transparent, 0.36f to Color.Transparent,
+        0.40f to glint.copy(alpha = 0.07f), 0.48f to Color.Transparent,
+        0.54f to glint.copy(alpha = 0.04f), 0.596f to glint.copy(alpha = 0.26f),
+        0.62f to glint.copy(alpha = 0.13f), 0.68f to Color.Transparent,
+        0.86f to Color.Transparent, 0.91f to glint.copy(alpha = 0.09f), 1f to Color.Transparent,
+    )
+    val groove = Stroke((r * 0.0024f).coerceAtLeast(0.6f))
+    val shadow = Brush.radialGradient(0f to Color.Black, 0.88f to Color.Black.copy(alpha = 0.55f), 1f to Color.Transparent,
+        center = Offset(r, r * 1.045f), radius = r * 1.08f)
+    onDrawBehind {
+        drawCircle(shadow, r * 1.08f, center + Offset(0f, r * 0.045f))
+        drawCircle(Metal, r)
+        drawCircle(black, r * 0.989f)
+        drawCircle(Metal, r * 0.973f, style = Stroke(r * 0.006f))
+        drawCircle(lerp(black, tint, 0.065f), r * 0.955f)
+        drawCircle(sheen, r * 0.952f)
+        for (i in 0..90) {
+            val radius = r * (0.935f - i * 0.0055f)
+            if (i % 19 == 0) {
+                drawCircle(black.copy(alpha = 0.62f), radius, style = Stroke(r * 0.009f))
+            } else {
+                drawCircle(if (i % 3 == 0) Color.White.copy(alpha = 0.085f) else Color.Black.copy(alpha = 0.36f), radius, style = groove)
+            }
+        }
+        drawCircle(black, r * 0.431f)
+        drawCircle(Metal, r * 0.408f, style = Stroke(r * 0.005f))
+    }
+}
+
+private fun DrawScope.drawTonearm(geometry: ArmGeometry, angle: Float, held: Boolean) {
+    val pivot = geometry.pivot
+    val base = geometry.baseRadius
+    val length = geometry.length
+    val steel = geometry.steel
+    val tube = geometry.tube
+    val u = base / 20f
+    val graphite = Color(0xFF202024)
+    val shade = Color.Black.copy(alpha = 0.48f)
+    drawCircle(shade, base * 1.13f, pivot + Offset(0f, 3 * u))
+    drawCircle(steel, base, pivot)
+    drawCircle(graphite, base * 0.94f, pivot)
+    drawCircle(steel, base * 0.75f, pivot)
+    rotate(angle, pivot) {
+        val end = pivot + Offset(0f, length)
+        fun fitting(at: Offset, w: Float, h: Float, color: Color) {
+            drawRoundRect(color, at - Offset(w * u / 2f, h * u / 2f), Size(w * u, h * u), CornerRadius(2 * u))
+        }
+        val shadowOffset = Offset(5 * u, if (held) 11 * u else 6 * u)
+        drawLine(shade, pivot + shadowOffset, end + shadowOffset, 10 * u, StrokeCap.Round)
+        drawLine(tube, pivot - Offset(0f, 18 * u), end, 8 * u, StrokeCap.Round)
+        fitting(pivot - Offset(0f, 17 * u), 22f, 11f, graphite)
+        fitting(pivot - Offset(0f, 20 * u), 21f, 2f, Color.LightGray)
+        fitting(pivot + Offset(0f, 25 * u), 11f, 12f, graphite)
+        fitting(end - Offset(0f, 25 * u), 11f, 10f, graphite)
+        fitting(end - Offset(0f, 22 * u), 11f, 2f, Color(0xFFC7AE83))
+        fitting(end + shadowOffset, 18f, 31f, shade)
+        fitting(end - Offset(0f, 5 * u), 18f, 32f, graphite)
+        fitting(end - Offset(0f, 6 * u), 15f, 27f, Color(0xFF55565A))
+        fitting(end - Offset(0f, 6 * u), 12f, 26f, graphite)
+        drawLine(Color.LightGray, end + Offset(6 * u, -12 * u), end + Offset(21 * u, -6 * u), 2 * u, StrokeCap.Round)
+        for (side in listOf(-1, 1)) drawCircle(Color.LightGray, 1.45f * u, end + Offset(side * 3 * u, -13 * u))
+        fitting(end + Offset(0f, 6 * u), 13f, 8f, if (held) Color.White else Color(0xFFE65D42))
+    }
+    drawCircle(graphite, base * 0.49f, pivot)
+    drawCircle(steel, base * 0.37f, pivot)
+    drawCircle(graphite, base * 0.11f, pivot)
 }
 
 private class ArmGeometry(deck: Float, record: Float) {
     val pivot = Offset(deck * 0.9f, deck * 0.08f)
     val baseRadius = deck * 0.055f
+    val steel = Brush.sweepGradient(
+        listOf(Color.Gray, Color.White, Color.DarkGray, Color.LightGray, Color.Gray), center = pivot,
+    )
+    val tube = Brush.horizontalGradient(
+        listOf(Color(0xFF676970), Color.White, Color(0xFFB0B2B9), Color(0xFF484A50)),
+        startX = pivot.x - baseRadius / 5f, endX = pivot.x + baseRadius / 5f,
+    )
     private val center = Offset(record / 2f, deck - record / 2f)
     private val radius = record / 2f
-    val length = hypot(center.x - pivot.x, center.y - pivot.y) * 0.98f
+    private val distance = hypot(center.x - pivot.x, center.y - pivot.y)
+    val length = distance * 0.98f
 
     fun needleAt(angle: Float): Offset {
         val a = Math.toRadians(angle.toDouble())
@@ -300,19 +375,10 @@ private class ArmGeometry(deck: Float, record: Float) {
     }
 
     private fun angleAtRadius(share: Float): Float {
-        var best = 0f
-        var bestError = Float.MAX_VALUE
-        var a = 0f
-        while (a <= 70f) {
-            val n = needleAt(a)
-            val error = kotlin.math.abs(hypot(n.x - center.x, n.y - center.y) - radius * share)
-            if (error < bestError) {
-                bestError = error
-                best = a
-            }
-            a += 0.25f
-        }
-        return best
+        val groove = radius * share
+        val cosine = (distance * distance + length * length - groove * groove) / (2f * distance * length)
+        val bearing = atan2(pivot.x - center.x, center.y - pivot.y)
+        return Math.toDegrees((bearing - kotlin.math.acos(cosine.coerceIn(-1f, 1f))).toDouble()).toFloat()
     }
 
     private val start = angleAtRadius(OuterGroove)

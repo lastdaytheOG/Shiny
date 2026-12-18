@@ -120,6 +120,31 @@ fun SongSwipeBox(
         Box(modifier) { content() }
         return
     }
+    SongSwipeSurface(modifier, rememberSwipeRunner(song), content = content)
+}
+
+@Composable
+internal fun SongSwipePreview(toRight: Boolean, onSwipe: (Boolean) -> Unit, content: @Composable () -> Unit) {
+    val instant = com.shiny.music.ui.liquid.appearance.rememberReducedMotion() || !CustomizeLook.animations
+    SongSwipeSurface(
+        modifier = Modifier,
+        runner = SwipeRunner(run = {}, label = { it.pill }),
+        previewRight = toRight,
+        animatePreview = !instant,
+        onPreviewSwipe = onSwipe,
+        content = content,
+    )
+}
+
+@Composable
+private fun SongSwipeSurface(
+    modifier: Modifier,
+    runner: SwipeRunner,
+    previewRight: Boolean? = null,
+    animatePreview: Boolean = false,
+    onPreviewSwipe: ((Boolean) -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -140,7 +165,6 @@ fun SongSwipeBox(
     val settle = remember { arrayOfNulls<Job>(1) }
     var startNeed by remember { mutableFloatStateOf(0f) }
     var endNeed by remember { mutableFloatStateOf(0f) }
-    val runner = rememberSwipeRunner(song)
 
     val baseThreshold = with(density) { (rowSize.width * 0.3f).coerceIn(100.dp.toPx(), 150.dp.toPx()) }
     val pillRoom = with(density) { (PillEdgeInset + PillGap - SlabInset).toPx() }
@@ -165,6 +189,27 @@ fun SongSwipeBox(
         return if (distance <= l) shown else sign(shown) * (l + (distance - l) / Resistance)
     }
 
+    var dragging by remember { mutableStateOf(false) }
+    if (previewRight != null) {
+        val action = if (previewRight) right else left
+        LaunchedEffect(previewRight, action, animatePreview, rowSize.width) {
+            if (dragging || settle[0]?.isActive == true) return@LaunchedEffect
+            armed = 0
+            if (!animatePreview || rowSize.width == 0) {
+                offset = 0f
+                return@LaunchedEffect
+            }
+            val sign = if (previewRight) 1f else -1f
+            settle[0] = launch {
+                val target = sign * maxOf(baseThreshold, with(density) { 162.dp.toPx() })
+                animate(offset, target, animationSpec = tween(300)) { value, _ -> offset = value }
+                armed = sign.toInt()
+                kotlinx.coroutines.delay(460)
+                armed = 0
+                animate(offset, 0f, animationSpec = tween(280)) { value, _ -> offset = value }
+            }
+        }
+    }
     val dragState = rememberDraggableState { delta ->
         travel += delta
         offset = resisted(travel)
@@ -194,10 +239,15 @@ fun SongSwipeBox(
                 orientation = Orientation.Horizontal,
                 onDragStarted = {
                     settle[0]?.cancel()
+                    if (previewRight != null) {
+                        dragging = true
+                        armed = 0
+                    }
                     fired = 0
                     travel = unresisted(offset)
                 },
                 onDragStopped = { velocity ->
+                    if (previewRight != null) dragging = false
                     val side = armed
                     val action = when (side) {
                         1 -> startAction
@@ -207,10 +257,13 @@ fun SongSwipeBox(
                     if (action != null) {
                         fired = side
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                        runner.run(action)
+                        if (onPreviewSwipe != null) onPreviewSwipe(side > 0) else runner.run(action)
                     }
                     armed = 0
-                    settle[0] = scope.launch {
+                    if (previewRight != null && !animatePreview) {
+                        offset = 0f
+                        fired = 0
+                    } else settle[0] = scope.launch {
                         animate(
                             initialValue = offset,
                             targetValue = 0f,

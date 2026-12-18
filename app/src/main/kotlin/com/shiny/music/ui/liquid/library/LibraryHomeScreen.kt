@@ -6,6 +6,23 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import com.shiny.music.ui.liquid.LiquidSegmentedControl
+import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
+import com.shiny.music.ui.liquid.customize.CustomizeLook
+import com.shiny.music.ui.liquid.home.HomeCard
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -60,7 +77,6 @@ import androidx.navigation.NavController
 import kotlinx.coroutines.launch
 import com.music.innertube.utils.parseCookieString
 import com.shiny.music.R
-import com.shiny.music.constants.CombineDownloadsWithDeviceKey
 import com.shiny.music.constants.InnerTubeCookieKey
 import com.shiny.music.constants.ListenTogetherInTopBarKey
 import com.shiny.music.db.entities.Playlist
@@ -102,13 +118,17 @@ fun LibraryHomeScreen(
     val state = rememberListState(viewModel.scroll)
     val scope = rememberCoroutineScope()
     val reveal = remember { Animatable(1f) }
+    var searching by remember { mutableStateOf(false) }
+    val instant = rememberReducedMotion() || !CustomizeLook.animations
     val seenTab = remember { intArrayOf(tabIndex) }
 
     LaunchedEffect(tabIndex) {
         if (seenTab[0] == tabIndex) return@LaunchedEffect
         seenTab[0] = tabIndex
-        reveal.snapTo(0f)
-        reveal.animateTo(1f, tween(620))
+        if (instant) reveal.snapTo(1f) else {
+            reveal.snapTo(0f)
+            reveal.animateTo(1f, tween(320))
+        }
     }
     val progress = { reveal.value }
 
@@ -153,6 +173,10 @@ fun LibraryHomeScreen(
         onQueryChange = { viewModel.query.value = it },
         placeholder = placeholder,
         scrollToTopSignal = navController,
+        fieldLeading = { Icon(Icons.Rounded.Search, null, tint = Liquid.colors.secondaryLabel, modifier = Modifier.size(21.dp)) },
+        onFieldFocus = { searching = it },
+        collapsed = searching,
+        compactSearch = true,
         avatar = {
             LibraryAvatar(
                 imageUrl = if (loggedIn) accountImageUrl else null,
@@ -161,11 +185,14 @@ fun LibraryHomeScreen(
         },
     ) {
         item(key = "tabs", contentType = "tabs") {
-            LibraryChips(
-                labels = tabLabels,
-                selected = tabIndex,
-                onSelect = { tabIndex = it },
-                modifier = Modifier.padding(horizontal = PageMargin),
+            LiquidSegmentedControl(
+                items = tabLabels,
+                selectedIndex = tabIndex,
+                onSelect = {
+                    if (tabIndex != it) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    tabIndex = it
+                },
+                modifier = Modifier.padding(horizontal = PageMargin).fillMaxWidth().height(42.dp),
             )
             Spacer(Modifier.height(16.dp))
         }
@@ -225,20 +252,28 @@ private fun LazyListScope.allTab(
                 Column(Modifier.libraryReveal(progress, order++)) {
                     LibrarySectionTitle(stringResource(R.string.library_pinned))
                     Spacer(Modifier.height(12.dp))
-                    LibraryRule()
-                    Spacer(Modifier.height(16.dp))
-                    LibraryCardGrid(count = pins.size, columns = 3, spacing = 12.dp) { index, modifier ->
-                        val pin = pins[index]
-                        LibraryPinnedTile(
-                            thumbnail = pin.thumbnail?.resize(300, 300),
-                            onClick = { openPin(pin, actions, navController) },
-                            onLongClick = { menuPin(pin, actions) },
-                            modifier = modifier,
-                        )
+                    val pinHaptics = LocalHapticFeedback.current
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = PageMargin),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        items(pins, key = { it.key }) { pin ->
+                            val title = when (pin) {
+                                is LibraryPin.Saved -> pin.item.title
+                                is LibraryPin.PinnedPlaylist -> pin.playlist.title
+                            }
+                            HomeCard(
+                                title = title, subtitle = null, artwork = pin.thumbnail?.resize(360, 360),
+                                width = 128.dp,
+                                onClick = { openPin(pin, actions, navController) },
+                                onLongClick = {
+                                    pinHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuPin(pin, actions)
+                                },
+                            )
+                        }
                     }
                     Spacer(Modifier.height(18.dp))
-                    LibraryRule()
-                    Spacer(Modifier.height(16.dp))
                 }
             }
 
@@ -251,28 +286,34 @@ private fun LazyListScope.allTab(
                 )
             } else {
                 CategoryCards(counts.playlists, songCount, albumCount, artistCount, covers, navController, Modifier.libraryReveal(progress, order++))
-                Spacer(Modifier.height(10.dp))
-                LibraryWideCard(
-                    title = stringResource(R.string.liquid_recently_added),
-                    count = songCount,
-                    covers = covers.songs,
-                    onClick = { navController.navigate("library/added") },
-                    modifier = Modifier
-                        .padding(horizontal = PageMargin)
-                        .libraryReveal(progress, order++),
-                )
                 if (counts.liked > 0) {
-                    Spacer(Modifier.height(10.dp))
-                    LibraryWideCard(
-                        title = stringResource(R.string.liquid_liked_songs),
-                        count = counts.liked,
-                        covers = covers.liked,
-                        onClick = { navController.navigate("auto_playlist/liked") },
-                        front = { LikedArt(it) },
-                        modifier = Modifier
-                            .padding(horizontal = PageMargin)
-                            .libraryReveal(progress, order++),
-                    )
+                    LikedCollection(counts.liked, covers.liked, Modifier.libraryReveal(progress, order++)) {
+                        navController.navigate("auto_playlist/liked")
+                    }
+                }
+                val recent by viewModel.recentPreview.collectAsStateWithLifecycle()
+                val recentTitle = stringResource(R.string.liquid_recently_added)
+                Column(Modifier.libraryReveal(progress, order++).padding(top = 22.dp)) {
+                    Row(Modifier.fillMaxWidth().clickable { navController.navigate("library/added") }
+                        .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LibrarySectionTitle(recentTitle, Modifier.weight(1f))
+                        Icon(Icons.Rounded.ChevronRight, null, tint = Liquid.colors.secondaryLabel,
+                            modifier = Modifier.padding(end = PageMargin))
+                    }
+                    LazyRow(contentPadding = PaddingValues(horizontal = PageMargin, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        itemsIndexed(recent, key = { _, it -> it.id }) { index, song ->
+                            HomeCard(
+                                title = song.title, subtitle = song.artists.joinToString { it.name },
+                                artwork = song.thumbnailUrl?.resize(320, 320), songId = song.id, width = 118.dp,
+                                onClick = {
+                                    if (actions.playerConnection.mediaMetadata.value?.id == song.id) actions.togglePlayPause()
+                                    else actions.playSongs(recentTitle, recent, index)
+                                },
+                                onLongClick = { actions.menu(song) },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -281,19 +322,16 @@ private fun LazyListScope.allTab(
                 LibraryCapsLabel(stringResource(R.string.library_more))
                 Spacer(Modifier.height(10.dp))
                 val shortcuts = buildList {
-                    add(Shortcut(R.string.liquid_history, R.string.library_history_caption, Icons.Rounded.History, "history"))
-                    add(Shortcut(R.string.liquid_stats, R.string.library_stats_caption, Icons.Rounded.BarChart, "stats"))
-                    if (together) add(Shortcut(R.string.listen_together, R.string.library_together_caption, LiquidIcons.Waves, "together"))
-                    add(Shortcut(R.string.recognition, R.string.library_recognition_caption, Icons.Rounded.GraphicEq, "recognition"))
+                    add(Shortcut(R.string.liquid_history, Icons.Rounded.History, "history"))
+                    add(Shortcut(R.string.liquid_stats, Icons.Rounded.BarChart, "stats"))
+                    if (together) add(Shortcut(R.string.listen_together, LiquidIcons.Waves, "together"))
+                    add(Shortcut(R.string.recognition, Icons.Rounded.GraphicEq, "recognition"))
                 }
-                LibraryCardGrid(count = shortcuts.size) { index, modifier ->
-                    val shortcut = shortcuts[index]
-                    LibraryShortcutCard(
+                shortcuts.forEach { shortcut ->
+                    CollectionRow(
                         title = stringResource(shortcut.title),
-                        caption = stringResource(shortcut.caption),
                         icon = shortcut.icon,
                         onClick = { navController.navigate(shortcut.route) },
-                        modifier = modifier,
                     )
                 }
             }
@@ -301,7 +339,7 @@ private fun LazyListScope.allTab(
     }
 }
 
-private class Shortcut(val title: Int, val caption: Int, val icon: ImageVector, val route: String)
+private class Shortcut(val title: Int, val icon: ImageVector, val route: String)
 
 @Composable
 private fun CategoryCards(
@@ -319,16 +357,70 @@ private fun CategoryCards(
         Triple(stringResource(R.string.albums), albumCount to covers.albums, "library/albums"),
         Triple(stringResource(R.string.artists), artistCount to covers.artists, "library/artists"),
     )
-    LibraryCardGrid(count = entries.size, modifier = modifier) { index, cell ->
-        val (title, data, route) = entries[index]
-        LibraryCategoryCard(
-            title = title,
-            count = data.first,
-            covers = data.second.map { it.resize(160, 160) },
-            onClick = { navController.navigate(route) },
-            round = route == "library/artists",
-            modifier = cell,
-        )
+    Column(modifier) {
+        val icons = listOf(Icons.Rounded.MusicNote, Icons.AutoMirrored.Rounded.QueueMusic, Icons.Rounded.Album, Icons.Rounded.Person)
+        entries.forEachIndexed { index, (title, data, route) ->
+            CollectionRow(title, icons[index], data.first, data.second.firstOrNull(), route == "library/artists") {
+                navController.navigate(route)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionRow(
+    title: String,
+    icon: ImageVector,
+    count: Int? = null,
+    cover: String? = null,
+    round: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = Liquid.colors
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        Modifier.fillMaxWidth().pressScale(interaction, 0.985f)
+            .clickable(interaction, rememberRowHighlight(), role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(horizontal = PageMargin, vertical = if (count == null) 15.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (count != null) {
+            Artwork(model = cover?.resize(150, 150), shape = if (round) CircleShape else RoundedCornerShape(9.dp),
+                placeholder = icon, scaleCorners = !round, hairline = false, modifier = Modifier.size(43.dp))
+        } else Icon(icon, null, tint = colors.secondaryLabel, modifier = Modifier.size(23.dp))
+        Text(title, style = LiquidTypography.body, color = colors.label, modifier = Modifier.weight(1f))
+        if (count != null) Text(java.text.NumberFormat.getIntegerInstance().format(count),
+            style = LiquidTypography.subheadline, color = colors.secondaryLabel)
+        Icon(Icons.Rounded.ChevronRight, null, tint = colors.tertiaryLabel, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun LikedCollection(count: Int, covers: List<String>, modifier: Modifier, onClick: () -> Unit) {
+    val colors = Liquid.colors
+    val interaction = remember { MutableInteractionSource() }
+    val tint = com.shiny.music.ui.liquid.rememberArtworkTones(covers.firstOrNull()?.resize(120, 120),
+        com.shiny.music.ui.liquid.ArtworkTones(colors.accent, colors.accent)).vivid
+    Row(
+        modifier.padding(horizontal = PageMargin).padding(top = 12.dp).fillMaxWidth()
+            .pressScale(interaction, 0.975f).clip(RoundedCornerShape(20.dp))
+            .background(Brush.horizontalGradient(listOf(colors.tertiaryFill, tint.copy(alpha = 0.27f))))
+            .clickable(interaction, rememberRowHighlight(), onClick = onClick).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Favorite, null, tint = colors.accent, modifier = Modifier.size(26.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(stringResource(R.string.liquid_liked_songs), style = LiquidTypography.headline, color = colors.label)
+            Text(java.text.NumberFormat.getIntegerInstance().format(count), style = LiquidTypography.subheadline,
+                color = colors.secondaryLabel)
+        }
+        Box {
+            covers.take(3).reversed().forEachIndexed { i, cover ->
+                Artwork(cover.resize(160, 160), shape = RoundedCornerShape(10.dp), hairline = false,
+                    modifier = Modifier.padding(end = (i * 14).dp).size(54.dp).align(Alignment.CenterEnd))
+            }
+        }
     }
 }
 

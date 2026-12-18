@@ -456,11 +456,10 @@ fun LiquidYouTubeBrowseScreen(
     val loaded = result
     val hasContent = loaded?.items?.any { it.items.isNotEmpty() } == true
     if (loaded != null && !hasContent && isRecapBrowseId(viewModel.browseId)) {
-        val queueTitle = stringResource(R.string.stats_history)
         com.shiny.music.ui.liquid.stats.StatsPage(
             database = LocalDatabase.current,
             onBack = { navController.navigateUp() },
-            onPlay = { songs, index -> actions.playSongs(queueTitle, songs, index) },
+            onPlay = { songs, index, title -> actions.playSongs(title, songs, index) },
             onMenu = { song -> actions.menu(song) },
         )
         return
@@ -527,11 +526,10 @@ fun LiquidBrowseScreen(
 
     val list = items
     if (list != null && list.isEmpty() && isRecapBrowseId(viewModel.browseId)) {
-        val queueTitle = stringResource(R.string.stats_history)
         com.shiny.music.ui.liquid.stats.StatsPage(
             database = LocalDatabase.current,
             onBack = { navController.navigateUp() },
-            onPlay = { songs, index -> actions.playSongs(queueTitle, songs, index) },
+            onPlay = { songs, index, title -> actions.playSongs(title, songs, index) },
             onMenu = { song -> actions.menu(song) },
         )
         return

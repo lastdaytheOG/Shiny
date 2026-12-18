@@ -146,6 +146,8 @@ class TogetherSession @Inject constructor(
     val notices: SharedFlow<String> = _notices
 
     private var playerConnection: PlayerConnection? = null
+    private var playerFlowJob: Job? = null
+    @Volatile private var listenedPlayer: Player? = null
     private var token: String? = null
     private var hostKey: String? = null
     private var base: String? = null
@@ -158,12 +160,16 @@ class TogetherSession @Inject constructor(
     private var driftJob: Job? = null
     private var applyingUntil = 0L
     private var savedParameters: PlaybackParameters? = null
+    private var savedSkipSilence: Boolean? = null
     private var loadingTrackId: String? = null
+    private var failedTrackId: String? = null
     private var loadStartedAt = 0L
     private var localNoticeFor: String? = null
 
     // Hosting
     private var publishPlaybackJob: Job? = null
+    private var stalledBufferingJob: Job? = null
+    @Volatile private var publishBufferingTrue = false
     private var publishQueueJob: Job? = null
     private var heartbeatJob: Job? = null
     private var lastPublishedQueue: List<Pair<String, String?>>? = null
@@ -352,7 +358,7 @@ class TogetherSession @Inject constructor(
                 val at = (player.currentMediaItemIndex + 1).coerceAtMost(player.mediaItemCount)
                 player.addMediaItem(at, item)
                 player.seekTo(at, 0L)
-                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) player.prepare()
                 player.playWhenReady = true
             }
             notice(context.getString(R.string.together_notice_playing, song.title))
@@ -460,14 +466,23 @@ class TogetherSession @Inject constructor(
     /** The activity's player connection, or null when it goes away. */
     fun attach(connection: PlayerConnection?) {
         if (playerConnection === connection) return
+        playerFlowJob?.cancel()
+        playerFlowJob = null
+        detachPlayerListeners()
         playerConnection?.let { old ->
-            old.player.removeListener(hostListener)
-            old.player.removeListener(guestListener)
             if (old.gate === this) old.gate = null
         }
         playerConnection = connection
         if (connection == null) return
         connection.gate = this
+        playerFlowJob = scope.launch {
+            connection.service.playerFlow.collect { newPlayer ->
+                if (newPlayer == null || newPlayer === listenedPlayer) return@collect
+                val st = _state.value
+                if (st.isHost) becomeHost(announce = false)
+                else if (st.following) startFollowing()
+            }
+        }
         val st = _state.value
         if (st.isHost) becomeHost(announce = false)
         else if (st.following) startFollowing()
@@ -476,6 +491,16 @@ class TogetherSession @Inject constructor(
 
     /** True while this phone follows the room, so the service's own queue top-ups stay out. */
     val isFollowing: Boolean get() = _state.value.following
+
+    fun shouldSkipOnError(): Boolean = !_state.value.following
+
+    fun onGuestTrackFailed(mediaId: String?) {
+        if (!_state.value.following || mediaId == null) return
+        if (mediaId == _state.value.room?.playback?.track?.id) {
+            failedTrackId = mediaId
+            loadingTrackId = null
+        }
+    }
 
     override fun interceptPlay(queue: Queue): Boolean {
         if (!_state.value.isGuest) return false
@@ -757,15 +782,30 @@ class TogetherSession @Inject constructor(
         _state.value = State(ending = ending, endedAt = System.currentTimeMillis(), mode = savedMode())
     }
 
+    private fun attachPlayerListeners(player: Player, asHost: Boolean, asGuest: Boolean) {
+        detachPlayerListeners()
+        listenedPlayer = player
+        if (asHost) player.addListener(hostListener)
+        else if (asGuest) player.addListener(guestListener)
+    }
+
+    private fun detachPlayerListeners() {
+        listenedPlayer?.let { p ->
+            p.removeListener(hostListener)
+            p.removeListener(guestListener)
+        }
+        listenedPlayer = null
+    }
+
     private fun becomeHost(announce: Boolean) {
         stopFollowing(pause = false)
         restoreParameters()
         val connection = playerConnection ?: return
-        connection.player.removeListener(hostListener)
-        connection.player.addListener(hostListener)
+        attachPlayerListeners(connection.player, asHost = true, asGuest = false)
         // Everyone should see the same Up Next, in the order it will play.
         if (connection.player.shuffleModeEnabled) connection.player.shuffleModeEnabled = false
         lastPublishedQueue = null
+        publishBufferingTrue = false
         publishPlayback()
         publishQueue()
         startHeartbeat()
@@ -773,8 +813,15 @@ class TogetherSession @Inject constructor(
     }
 
     private fun stopHosting() {
-        playerConnection?.player?.removeListener(hostListener)
+        if (listenedPlayer === playerConnection?.player) {
+            listenedPlayer?.removeListener(hostListener)
+        } else {
+            detachPlayerListeners()
+        }
         publishPlaybackJob?.cancel()
+        stalledBufferingJob?.cancel()
+        stalledBufferingJob = null
+        publishBufferingTrue = false
         publishQueueJob?.cancel()
         heartbeatJob?.cancel()
     }
@@ -797,6 +844,23 @@ class TogetherSession @Inject constructor(
     }
 
     private fun publishPlaybackSoon() {
+        val player = playerConnection?.player
+        val buffering = player != null && player.playbackState == Player.STATE_BUFFERING && player.playWhenReady
+        if (!buffering) {
+            stalledBufferingJob?.cancel()
+            stalledBufferingJob = null
+            publishBufferingTrue = false
+        } else if (stalledBufferingJob?.isActive != true && !publishBufferingTrue) {
+            // Brief load/seek buffering shouldn't pause every guest; only report prolonged stalls.
+            stalledBufferingJob = scope.launch {
+                delay(800)
+                val current = playerConnection?.player ?: return@launch
+                if (_state.value.isHost && current.playbackState == Player.STATE_BUFFERING && current.playWhenReady) {
+                    publishBufferingTrue = true
+                    publishPlayback()
+                }
+            }
+        }
         publishPlaybackJob?.cancel()
         publishPlaybackJob = scope.launch {
             delay(40)
@@ -837,7 +901,7 @@ class TogetherSession @Inject constructor(
         val playback = TogetherPlayback(
             track = track,
             playing = track != null && player.playWhenReady,
-            buffering = player.playbackState == Player.STATE_BUFFERING,
+            buffering = player.playbackState == Player.STATE_BUFFERING && publishBufferingTrue,
             positionMs = player.currentPosition.coerceAtLeast(0L),
             at = clock.serverNow(),
             rate = player.playbackParameters.speed,
@@ -909,12 +973,20 @@ class TogetherSession @Inject constructor(
             connection.playQueue(ListQueue(title = context.getString(R.string.listen_together), items = items))
             return
         }
+        val wasEnded = player.playbackState == Player.STATE_ENDED
+        val insertAt = if (next) (player.currentMediaItemIndex + 1).coerceAtMost(player.mediaItemCount) else player.mediaItemCount
         if (next) {
-            player.addMediaItems((player.currentMediaItemIndex + 1).coerceAtMost(player.mediaItemCount), items)
+            player.addMediaItems(insertAt, items)
         } else {
             player.addMediaItems(items)
         }
-        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        if (wasEnded) {
+            player.seekTo(insertAt, 0L)
+            player.prepare()
+            player.playWhenReady = true
+        } else if (player.playbackState == Player.STATE_IDLE) {
+            player.prepare()
+        }
     }
 
     private fun onHostRemove(body: JsonObject) {
@@ -932,19 +1004,25 @@ class TogetherSession @Inject constructor(
         val player = connection.player
         when (action) {
             "play" -> {
-                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) player.prepare()
                 player.playWhenReady = true
             }
             "pause" -> player.playWhenReady = false
-            "seek" -> positionMs?.let { player.seekTo(it.coerceAtLeast(0L)) }
+            "seek" -> positionMs?.let {
+                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) player.prepare()
+                player.seekTo(it.coerceAtLeast(0L))
+            }
             "next" -> if (player.hasNextMediaItem()) {
                 player.seekToNextMediaItem()
+                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) player.prepare()
                 player.playWhenReady = true
             }
             "prev" -> if (player.currentPosition > 3_000 || !player.hasPreviousMediaItem()) {
                 player.seekTo(0)
+                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) player.prepare()
             } else {
                 player.seekToPreviousMediaItem()
+                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) player.prepare()
             }
         }
         publishPlaybackSoon()
@@ -984,9 +1062,11 @@ class TogetherSession @Inject constructor(
         val connection = playerConnection ?: return
         val player = connection.player
         if (savedParameters == null) savedParameters = player.playbackParameters
-        player.removeListener(guestListener)
-        player.addListener(guestListener)
+        if (savedSkipSilence == null) savedSkipSilence = player.skipSilenceEnabled
+        if (player.skipSilenceEnabled) applying { player.skipSilenceEnabled = false }
+        attachPlayerListeners(player, asHost = false, asGuest = true)
         localNoticeFor = null
+        failedTrackId = null
         applyPlayback()
         driftJob?.cancel()
         driftJob = scope.launch {
@@ -1002,8 +1082,9 @@ class TogetherSession @Inject constructor(
         driftJob?.cancel()
         driftJob = null
         loadingTrackId = null
+        failedTrackId = null
         val player = playerConnection?.player
-        player?.removeListener(guestListener)
+        detachPlayerListeners()
         if (pause && player != null && player.currentMediaItem?.mediaId == _state.value.room?.playback?.track?.id) {
             applying { player.playWhenReady = false }
         }
@@ -1012,10 +1093,13 @@ class TogetherSession @Inject constructor(
     }
 
     private fun restoreParameters() {
-        val saved = savedParameters ?: return
+        val saved = savedParameters
+        val restoreSilence = savedSkipSilence
         savedParameters = null
+        savedSkipSilence = null
         playerConnection?.player?.let { player ->
-            if (player.playbackParameters != saved) applying { player.playbackParameters = saved }
+            if (saved != null && player.playbackParameters != saved) applying { player.playbackParameters = saved }
+            if (restoreSilence != null && player.skipSilenceEnabled != restoreSilence) applying { player.skipSilenceEnabled = restoreSilence }
         }
     }
 
@@ -1028,9 +1112,12 @@ class TogetherSession @Inject constructor(
         val playback = st.room?.playback
         val track = playback?.track
         if (track == null) {
+            loadingTrackId = null
+            failedTrackId = null
             applying { player.playWhenReady = false }
             return
         }
+        if (track.id != failedTrackId) failedTrackId = null
         if (track.local) {
             applying { player.playWhenReady = false }
             if (localNoticeFor != track.id) {
@@ -1047,6 +1134,7 @@ class TogetherSession @Inject constructor(
     }
 
     private fun loadTrack(track: TogetherTrack, playback: TogetherPlayback) {
+        if (track.id == failedTrackId) return
         val connection = playerConnection ?: return
         val player = connection.player
         if (loadingTrackId == track.id && SystemClock.elapsedRealtime() - loadStartedAt < 8_000) return
@@ -1055,11 +1143,14 @@ class TogetherSession @Inject constructor(
         val room = _state.value.room
         val addedBy = room?.let { findAddedBy(it, track.id) }
         val items = listOf(track.toMediaMetadata(addedBy).toMediaItem()) + mirrorItems(room)
+        val wantsPlay = playback.playing && !_state.value.locallyPaused
+        val canFocus = !wantsPlay || connection.service.ensureAudioFocusForPlayback()
+        val shouldPlay = wantsPlay && canFocus
         val start = targetPosition(playback).coerceIn(0L, (track.durationMs - 1_000L).coerceAtLeast(0L))
         applying {
             player.setMediaItems(items, 0, start)
             player.prepare()
-            player.playWhenReady = playback.playing && !_state.value.locallyPaused
+            player.playWhenReady = shouldPlay
         }
         runCatching {
             connection.service.queueTitle = context.getString(R.string.together_queue_title, _state.value.host?.name ?: "")
@@ -1101,13 +1192,20 @@ class TogetherSession @Inject constructor(
         val playback = st.room?.playback ?: return
         val track = playback.track ?: return
         if (track.local) return
-        val player = playerConnection?.player ?: return
+        val connection = playerConnection ?: return
+        val player = connection.player
 
+        if (track.id != failedTrackId) failedTrackId = null
         if (player.currentMediaItem?.mediaId != track.id) {
+            if (track.id == failedTrackId) return
             // This phone finished the song a moment before the host and moved on to the
             // room's next one: wait for the host rather than jumping back to the end.
-            val roomEnding = track.durationMs > 0 && targetPosition(playback) >= track.durationMs - 4_000
-            if (roomEnding && player.currentMediaItem?.mediaId == st.room?.queue?.firstOrNull()?.track?.id) return
+            val knownDur = maxOf(
+                track.durationMs,
+                player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L,
+            )
+            val roomEnding = knownDur > 0 && targetPosition(playback) >= knownDur - 6_000
+            if (roomEnding && player.currentMediaItem?.mediaId == st.room.queue.firstOrNull()?.track?.id) return
             loadTrack(track, playback)
             return
         }
@@ -1122,13 +1220,20 @@ class TogetherSession @Inject constructor(
             _state.update { it.copy(driftMs = 0) }
             return
         }
-        if (st.locallyPaused) {
+        if (st.locallyPaused || track.id == failedTrackId) {
             setRate(1f)
             return
         }
-        if (!player.playWhenReady) applying {
-            if (player.playbackState == Player.STATE_IDLE) player.prepare()
-            player.playWhenReady = true
+        if (player.playerError != null || connection.service.isRetryingPlayback(track.id)) {
+            setRate(1f)
+            return
+        }
+        if (!player.playWhenReady) {
+            if (!connection.service.ensureAudioFocusForPlayback()) return
+            applying {
+                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) player.prepare()
+                player.playWhenReady = true
+            }
         }
         if (player.playbackState != Player.STATE_READY) return
 
@@ -1166,12 +1271,27 @@ class TogetherSession @Inject constructor(
 
     /** Things the person does to this phone's player behind the session's back. */
     private val guestListener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val st = _state.value
+            if (!st.following || isApplying()) return
+            if (playbackState == Player.STATE_READY) driftTick(force = true)
+        }
+
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             val st = _state.value
             if (!st.following || isApplying()) return
-            val roomPlaying = st.room?.playback?.playing == true
+            val service = playerConnection?.service
+            val roomPlaying = st.room?.playback?.playing == true && st.room.playback.buffering != true
             if (!playWhenReady && roomPlaying && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
-                _state.update { it.copy(locallyPaused = true) }
+                val player = playerConnection?.player
+                if (service?.isInternalPlaybackHold() == true || player?.playerError != null || failedTrackId == st.room.playback.track?.id) return
+                val userOrDevicePause = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST ||
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE ||
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ||
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
+                if (userOrDevicePause) {
+                    _state.update { it.copy(locallyPaused = true) }
+                }
             } else if (playWhenReady && st.locallyPaused) {
                 _state.update { it.copy(locallyPaused = false) }
                 driftTick(force = true)
@@ -1188,7 +1308,7 @@ class TogetherSession @Inject constructor(
     }
 
     private inline fun applying(block: () -> Unit) {
-        applyingUntil = SystemClock.uptimeMillis() + 400
+        applyingUntil = SystemClock.uptimeMillis() + 650
         block()
     }
 

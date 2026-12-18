@@ -23,6 +23,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -43,55 +47,62 @@ constructor(
     private val _viewState = MutableStateFlow(SearchSuggestionViewState())
     val viewState = _viewState.asStateFlow()
 
+    private val retries = MutableStateFlow(0)
+    fun retry() { retries.value++ }
+
     init {
         viewModelScope.launch {
-            query
+            combine(query, retries) { q, _ -> q }
                 .flatMapLatest { query ->
-                    if (query.isEmpty()) {
-                        database.searchHistory().map { history ->
-                            SearchSuggestionViewState(
-                                history = history,
-                            )
-                        }
-                    } else {
-                        // Asked once typing pauses, not on every keystroke: a newer query cancels
-                        // this wait (flatMapLatest), and the last suggestions stay up meanwhile.
-                        delay(SUGGESTION_DEBOUNCE_MS)
-                        val parsedUrl = YouTubeUrlParser.parse(query)
-                        val parsedItem = if (parsedUrl != null) fetchParsedUrlItem(parsedUrl) else null
-                        
-                        val result = if (parsedUrl != null) null else YouTube.searchSuggestions(query).getOrNull()
-                        val hideExplicit = context.dataStore.get(HideExplicitKey, false)
-                        val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
-                        val recommended = result
-                            ?.recommendedItems
-                            ?.filter { it.id != parsedItem?.id }
-                            ?.filterExplicit(hideExplicit)
-                            ?.filterVideoSongs(hideVideoSongs)
-                            ?.let { items ->
-                                withContext(Dispatchers.Default) { SearchResults.suggestions(query, items) }
-                                    .also { SearchResults.log(it.report) }
-                                    .items
-                            }
-                            .orEmpty()
-
-                        database
-                            .searchHistory(query)
-                            .map { it.take(3) }
-                            .map { history ->
+                    flow<SearchSuggestionViewState> {
+                        emit(SearchSuggestionViewState(term = query, loading = query.isNotEmpty()))
+                        val states = if (query.isEmpty()) {
+                            database.searchHistory().map { history ->
                                 SearchSuggestionViewState(
                                     history = history,
-                                    suggestions =
-                                    result
-                                        ?.queries
-                                        ?.filter { suggestionQuery ->
-                                            history.none { it.query == suggestionQuery }
-                                        }.orEmpty(),
-                                    items = listOfNotNull(parsedItem) + recommended,
-                                    isFromLink = parsedUrl != null
                                 )
                             }
-                    }
+                        } else {
+                            delay(SUGGESTION_DEBOUNCE_MS)
+                            val parsedUrl = YouTubeUrlParser.parse(query)
+                            val parsedItem = if (parsedUrl != null) withTimeoutOrNull(7000L) { fetchParsedUrlItem(parsedUrl) } else null
+
+                            val result = if (parsedUrl != null) null else withTimeoutOrNull(7000L) { YouTube.searchSuggestions(query).getOrNull() }
+                            val hideExplicit = context.dataStore.get(HideExplicitKey, false)
+                            val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
+                            val recommended = result
+                                ?.recommendedItems
+                                ?.filter { it.id != parsedItem?.id }
+                                ?.filterExplicit(hideExplicit)
+                                ?.filterVideoSongs(hideVideoSongs)
+                                ?.let { items ->
+                                    withContext(Dispatchers.Default) { SearchResults.suggestions(query, items) }
+                                        .also { SearchResults.log(it.report) }
+                                        .items
+                                }
+                                .orEmpty()
+
+                            database
+                                .searchHistory(query)
+                                .map { it.take(3) }
+                                .map { history ->
+                                    SearchSuggestionViewState(
+                                        term = query,
+                                        failed = result == null && parsedItem == null,
+                                        history = history,
+                                        suggestions =
+                                        result
+                                            ?.queries
+                                            ?.filter { suggestionQuery ->
+                                                history.none { it.query == suggestionQuery }
+                                            }.orEmpty(),
+                                        items = listOfNotNull(parsedItem) + recommended,
+                                        isFromLink = parsedUrl != null
+                                    )
+                                }
+                        }
+                        states.collect { emit(it) }
+                    }.catch { emit(SearchSuggestionViewState(term = query, failed = true)) }
                 }.collect {
                     _viewState.value = it
                 }
@@ -119,6 +130,9 @@ constructor(
 private const val SUGGESTION_DEBOUNCE_MS = 200L
 
 data class SearchSuggestionViewState(
+    val term: String = "",
+    val loading: Boolean = false,
+    val failed: Boolean = false,
     val history: List<SearchHistory> = emptyList(),
     val suggestions: List<String> = emptyList(),
     val items: List<YTItem> = emptyList(),

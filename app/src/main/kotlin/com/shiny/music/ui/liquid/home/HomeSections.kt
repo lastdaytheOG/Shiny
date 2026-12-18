@@ -46,7 +46,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawWithCache
+import com.shiny.music.ui.liquid.ArtworkTones
+import com.shiny.music.ui.liquid.rememberArtworkTones
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -163,7 +170,7 @@ internal fun HomeCard(
     songId: String? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val shape = if (circular) CircleShape else RoundedCornerShape(HomeCardRadius)
+    val shape = if (circular) CircleShape else RoundedCornerShape(width * 0.115f)
     val label = Liquid.colors.label
     Column(
         modifier
@@ -179,13 +186,13 @@ internal fun HomeCard(
                 .fillMaxWidth()
                 .aspectRatio(1f),
         ) {
-            Artwork(model = artwork, shape = shape, placeholder = placeholder, hairline = false, modifier = Modifier.fillMaxSize())
+            Artwork(model = artwork, shape = shape, placeholder = placeholder, scaleCorners = !circular, hairline = false, modifier = Modifier.fillMaxSize())
             badge?.invoke(this)
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = title,
-            style = HomeCardTitleStyle,
+            text = homeTitle(title),
+            style = if (width >= 160.dp) HomeLabelStyle.copy(fontSize = 16.sp, lineHeight = 20.sp) else HomeCardTitleStyle,
             color = if (titleColor == label) label.copy(alpha = 0.92f) else titleColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -194,9 +201,9 @@ internal fun HomeCard(
         )
         if (!subtitle.isNullOrBlank()) {
             Text(
-                text = subtitle,
+                text = homeByline(subtitle),
                 style = HomeCardSubtitleStyle,
-                color = label.copy(alpha = 0.5f),
+                color = subtitleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = if (circular) TextAlign.Center else TextAlign.Start,
@@ -352,6 +359,11 @@ internal fun RecentArtistsShelf(section: RecentArtistsSection, actions: LiquidAc
 internal fun ShortcutsRow(section: ShortcutsSection, actions: LiquidActions) {
     val combine by rememberPreference(CombineDownloadsWithDeviceKey, false)
     val tiles = remember(section, combine) { if (combine) combineDeviceTiles(section.tiles) else section.tiles }
+    ShortcutGrid(tiles) { tile, modifier -> Shortcut(tile, actions, modifier) }
+}
+
+@Composable
+internal fun <T> ShortcutGrid(tiles: List<T>, cell: @Composable (T, Modifier) -> Unit) {
     val rows = remember(tiles) {
         if (tiles.size % 2 == 1) listOf(tiles.take(1)) + tiles.drop(1).chunked(2) else tiles.chunked(2)
     }
@@ -363,7 +375,7 @@ internal fun ShortcutsRow(section: ShortcutsSection, actions: LiquidActions) {
     ) {
         rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { tile -> Shortcut(tile, actions, Modifier.weight(1f)) }
+                row.forEach { tile -> cell(tile, Modifier.weight(1f)) }
             }
         }
     }
@@ -436,7 +448,7 @@ private fun Shortcut(tile: LatelyTile, actions: LiquidActions, modifier: Modifie
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ShortcutCell(
+internal fun ShortcutCell(
     title: String,
     cover: String?,
     icon: ImageVector,
@@ -679,7 +691,7 @@ internal fun ArtistHeader(kicker: String, name: String, photo: String?, onClick:
         title = name,
         label = kicker,
         thumbnail = photo?.let { url ->
-            { Artwork(model = url.resize(120, 120), shape = CircleShape, hairline = false, modifier = Modifier.size(30.dp)) }
+            { Artwork(model = url.resize(120, 120), shape = CircleShape, scaleCorners = false, hairline = false, modifier = Modifier.size(48.dp)) }
         },
         onClick = onClick,
     )
@@ -979,11 +991,29 @@ private fun YouTubeMark() {
 
 @Composable
 internal fun RecommendationShelf(section: RecommendationRowSection, activeId: String?, actions: LiquidActions) {
-    val songs = remember(section) { section.items.filterIsInstance<SongItem>() }
-    val queueTitle = when (section.kind) {
-        RecRowKind.NewReleases -> stringResource(R.string.home_new_from_artists)
-        else -> section.subject
-    }
+    if (section.items.isEmpty()) return
+    val featured = section.kind == RecRowKind.BecauseYouLike
+    val state = rememberLazyListState()
+    val background = if (featured) {
+        var leading by remember(section.key) { mutableIntStateOf(0) }
+        LaunchedEffect(state.isScrollInProgress, section.key) {
+            if (!state.isScrollInProgress) leading = state.firstVisibleItemIndex
+        }
+        val art = section.items.getOrNull(leading)?.thumbnail ?: section.photo
+        val tones = rememberArtworkTones(art?.resize(120, 120), ArtworkTones(Color.Transparent, Color.Transparent))
+        val tint = tones.vivid
+        val opacity = if (Liquid.colors.isDark) 0.19f else 0.10f
+        Modifier.drawWithCache {
+            val radius = size.height * 0.5f
+            val center = Offset(size.width * 0.28f, radius)
+            val light = Brush.radialGradient(
+                0f to tint.copy(alpha = tint.alpha * opacity),
+                1f to tint.copy(alpha = 0f),
+                center = center, radius = radius.coerceAtLeast(1f),
+            )
+            onDrawBehind { drawRect(light) }
+        }
+    } else Modifier
     val browse: (() -> Unit)? = section.browseId?.let { id ->
         if (section.kind == RecRowKind.MoreLike) {
             { actions.navController.navigate("artist/$id") }
@@ -991,31 +1021,43 @@ internal fun RecommendationShelf(section: RecommendationRowSection, activeId: St
             { actions.openBrowse(com.music.innertube.models.BrowseEndpoint(browseId = id, params = section.params)) }
         }
     }
-    when (section.kind) {
-        RecRowKind.NewReleases -> HomeHeader(stringResource(R.string.home_new_from_artists))
-        RecRowKind.BecauseYouLike -> ArtistHeader(kicker = stringResource(R.string.home_kicker_because_like), name = section.subject, photo = section.photo, onClick = null)
-        RecRowKind.MoreLike -> ArtistHeader(kicker = stringResource(R.string.home_kicker_more_like), name = section.subject, photo = section.photo, onClick = browse)
-        RecRowKind.Genre -> ArtistHeader(kicker = stringResource(R.string.home_kicker_listen), name = section.subject, photo = null, onClick = browse)
-        RecRowKind.NewGenre -> ArtistHeader(kicker = stringResource(R.string.home_kicker_try), name = section.subject, photo = null, onClick = browse)
-    }
-    HomeRow(items = section.items, key = { it.id }) { item ->
-        val subtitle = when (item) {
-            is AlbumItem -> listOfNotNull(item.artists?.firstOrNull()?.name, item.year?.toString()).joinToString(" · ")
-            is SongItem -> item.artists.joinToString { it.name }
-            is PlaylistItem -> item.author?.name ?: stringResource(R.string.home_tile_playlist)
-            else -> null
+    Column(Modifier.fillMaxWidth().then(background)) {
+        when (section.kind) {
+            RecRowKind.NewReleases -> HomeHeader(stringResource(R.string.home_new_from_artists))
+            RecRowKind.BecauseYouLike -> HomeSectionTitle(homeTitle(section.subject), label = stringResource(R.string.home_kicker_because_like))
+            RecRowKind.MoreLike -> ArtistHeader(kicker = stringResource(R.string.home_kicker_more_like), name = section.subject, photo = section.photo, onClick = browse)
+            RecRowKind.Genre -> HomeSectionTitle(section.subject, label = stringResource(R.string.home_kicker_listen), onClick = browse)
+            RecRowKind.NewGenre -> HomeSectionTitle(section.subject, label = stringResource(R.string.home_kicker_try), onClick = browse)
         }
-        HomeCard(
-            songId = (item as? SongItem)?.id,
-            title = item.title,
-            subtitle = subtitle,
-            artwork = item.thumbnail?.resize(544, 544),
-            circular = item is ArtistItem,
-            titleColor = if (item.id == activeId) Liquid.colors.accent else Liquid.colors.label,
-            onClick = {
-                actions.open(item)
-            },
-            onLongClick = { actions.menu(item) },
-        )
+        HomeRow(items = section.items, key = { it.id }, state = state) { item ->
+            val subtitle = when (item) {
+                is AlbumItem -> listOfNotNull(item.artists?.firstOrNull()?.name, item.year?.toString()).joinToString(" · ")
+                is SongItem -> item.artists.joinToString { it.name }
+                is PlaylistItem -> item.author?.name ?: stringResource(R.string.home_tile_playlist)
+                else -> null
+            }
+            HomeCard(
+                songId = (item as? SongItem)?.id,
+                title = item.title,
+                subtitle = subtitle,
+                artwork = item.thumbnail?.resize(544, 544),
+                circular = item is ArtistItem,
+                width = if (featured) 184.dp else if (item is AlbumItem) 152.dp else HomeCardSize,
+                titleColor = if (item.id == activeId) Liquid.colors.accent else Liquid.colors.label,
+                onClick = {
+                    actions.open(item)
+                },
+                onLongClick = { actions.menu(item) },
+            )
+        }
     }
 }
+
+private val videoSuffix = Regex("""(?i)\s*[\[(]\s*(?:(?:official|hd|4k)\s+)*(?:(?:music|lyric|lyrics)\s+)?(?:video|audio|visualizer|lyrics)(?:\s+(?:hd|4k))?\s*[\])]\s*$""")
+private val viewCount = Regex("""(?i)^\s*[\d.,]+\s*[kmb]?\s+views?\s*$""")
+
+internal fun homeTitle(raw: String): String = raw.replace(videoSuffix, "").trim().ifBlank { raw }
+
+internal fun homeByline(raw: String): String =
+    if (!raw.contains("view", ignoreCase = true)) raw
+    else raw.split(", ").filterNot { viewCount.matches(it) }.joinToString(", ")

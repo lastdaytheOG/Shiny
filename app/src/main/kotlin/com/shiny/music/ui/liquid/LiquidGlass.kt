@@ -1,17 +1,14 @@
 package com.shiny.music.ui.liquid
 
-import androidx.compose.animation.core.tween
 import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -41,8 +38,7 @@ import com.shiny.music.ui.component.backdrop.shadow.Shadow
 import com.shiny.music.ui.liquid.appearance.GlassFinish
 import com.shiny.music.ui.liquid.appearance.LocalShinyAppearance
 import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
-import com.shiny.music.ui.theme.AppMotion
-import kotlinx.coroutines.launch
+import com.shiny.music.ui.theme.rememberPressProgress
 
 /**
  * The content that Liquid Glass surfaces refract.
@@ -251,39 +247,11 @@ class GlassPress internal constructor(internal val animatable: Animatable<Float,
 
 @Composable
 fun rememberGlassPress(interactionSource: InteractionSource): GlassPress {
-    val reduceMotion = rememberReducedMotion()
-    val animatable = remember { Animatable(0f) }
-    LaunchedEffect(interactionSource, reduceMotion) {
-        var held = 0
-        interactionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is PressInteraction.Press -> {
-                    held++
-                    launch {
-                        if (reduceMotion) animatable.snapTo(1f)
-                        else animatable.animateTo(1f, AppMotion.PressIn)
-                    }
-                }
-                is PressInteraction.Release, is PressInteraction.Cancel -> {
-                    held = (held - 1).coerceAtLeast(0)
-                    if (held == 0) {
-                        launch {
-                            if (reduceMotion) {
-                                animatable.snapTo(0f)
-                            } else {
-                                if (animatable.value < 0.65f) animatable.animateTo(1f, tween(60))
-                                animatable.animateTo(0f, AppMotion.PressOut)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    val animatable = rememberPressProgress(interactionSource, rememberReducedMotion())
     return remember(animatable) { GlassPress(animatable) }
 }
 
-/** Scales a glass element gently while pressed, aligned with [AppMotion]. */
+/** Scales a glass element gently while pressed, aligned with shared press feedback. */
 fun Modifier.glassPressScale(press: GlassPress, amount: Float = 0.045f): Modifier =
     graphicsLayer {
         val shrink = kotlin.math.abs(amount).coerceAtMost(0.055f)

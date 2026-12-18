@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
+import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -52,6 +52,28 @@ val NavBarHeight = 52.dp
 
 @Composable
 fun statusBarHeight(): Dp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
+@Composable
+private fun PageBar(modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = modifier) { children, constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val start = children[0].measure(loose.copy(maxWidth = width / 2))
+        val end = children[2].measure(loose.copy(maxWidth = width - start.width))
+        val gap = 8.dp.roundToPx()
+        val side = maxOf(start.width, end.width) + gap
+        val centered = width - 2 * side >= 100.dp.roundToPx()
+        val left = if (centered) side else start.width + gap
+        val right = if (centered) side else end.width + gap
+        val title = children[1].measure(loose.copy(maxWidth = (width - left - right).coerceAtLeast(0)))
+        layout(width, height) {
+            start.placeRelative(0, (height - start.height) / 2)
+            title.placeRelative(left + (width - left - right - title.width).coerceAtLeast(0) / 2, (height - title.height) / 2)
+            end.placeRelative(width - end.width, (height - end.height) / 2)
+        }
+    }
+}
 
 /**
  * A tab root in the iOS idiom: a large bold title that scrolls with the content, a small
@@ -108,7 +130,8 @@ fun LargeTitlePage(
                             .padding(start = PageMargin, end = PageMargin - 4.dp, bottom = 4.dp)
                             .graphicsLayer {
                                 val offset = if (state.firstVisibleItemIndex == 0) state.firstVisibleItemScrollOffset.toFloat() else collapseDistancePx * 2
-                                alpha = (1f - (offset - collapseDistancePx * 0.4f) / collapseDistancePx).coerceIn(0f, 1f)
+                                val t = ((offset / collapseDistancePx - 0.25f) / 0.7f).coerceIn(0f, 1f)
+                                alpha = 1f - t * t * (3f - 2f * t)
                             },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -141,7 +164,7 @@ fun LargeTitlePage(
         )
 
         CompositionLocalProvider(LocalLiquidBackdrop provides backdrop) {
-            Row(
+            PageBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = topInset)
@@ -158,12 +181,11 @@ fun LargeTitlePage(
                         }
                     )
                     .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.width(96.dp), contentAlignment = Alignment.CenterStart) {
+                Box(contentAlignment = Alignment.CenterStart) {
                     navigationButton?.invoke()
                 }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Box(contentAlignment = Alignment.Center) {
                     if (!hideBarOnScroll) Text(
                         text = title,
                         style = LiquidTypography.headline,
@@ -172,12 +194,12 @@ fun LargeTitlePage(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.graphicsLayer {
                             val offset = if (state.firstVisibleItemIndex == 0) state.firstVisibleItemScrollOffset.toFloat() else collapseDistancePx * 2
-                            alpha = ((offset - collapseDistancePx * 0.7f) / (collapseDistancePx * 0.6f)).coerceIn(0f, 1f)
+                            val t = ((offset / collapseDistancePx - 0.6f) / 0.4f).coerceIn(0f, 1f)
+                            alpha = t * t * (3f - 2f * t)
                         },
                     )
                 }
                 Row(
-                    modifier = Modifier.width(96.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                     content = actions,
@@ -218,16 +240,15 @@ fun BoxScope.DetailTopBar(
         )
     }
     CompositionLocalProvider(LocalLiquidBackdrop provides backdrop) {
-        Row(
+        PageBar(
             modifier = modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .padding(top = topInset)
                 .height(NavBarHeight)
                 .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.width(104.dp), contentAlignment = Alignment.CenterStart) {
+            Box(contentAlignment = Alignment.CenterStart) {
                 GlassIconButton(
                     icon = Icons.Rounded.ChevronLeft,
                     onClick = onBack,
@@ -236,7 +257,7 @@ fun BoxScope.DetailTopBar(
                     tint = contentColor,
                 )
             }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Box(contentAlignment = Alignment.Center) {
                 Text(
                     text = title,
                     style = LiquidTypography.headline,
@@ -247,7 +268,6 @@ fun BoxScope.DetailTopBar(
                 )
             }
             Row(
-                modifier = Modifier.width(104.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
                 content = actions,

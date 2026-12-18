@@ -10,13 +10,32 @@ data class Release(
     val fixed: List<String> = emptyList(),
 )
 
-data class Highlight(val title: String, val text: String)
+data class Highlight(val title: String, val text: String, val route: String? = null)
 
 /**
  * Release history shipped with the app. The list is sorted here so adding a future release
  * cannot accidentally put an older release above it in What's New.
  */
 val ShinyReleases: List<Release> = sortReleaseHistory(listOf(
+    Release(
+        version = "1.3.3",
+        date = null,
+        summary = "Your listening profile, a simpler Home and more control over what plays next.",
+        featured = listOf(
+            Highlight("Your profile", "Replay your last 12 songs and compare your top 10 by listening time.", "settings/profile"),
+            Highlight("Minimal Home", "Find your favorite tiles in Minimal. Your layout stays the same.", "settings/customize"),
+            Highlight("YouTube Music sync", "Check auto-sync or tap Sync now to refresh your library.", "settings/youtube"),
+        ),
+        improved = listOf(
+            "Home gives recently played tracks a break when there are enough fresh picks.",
+            "Flick the mini-player to skip a song. Swipe up to open Now Playing.",
+            "Playback can start from a verified stream while song details are slow to arrive.",
+        ),
+        fixed = listOf(
+            "Incomplete YouTube library pages no longer count as a successful refresh.",
+            "Partially downloaded tracks can preload before their turn in the queue.",
+        ),
+    ),
     Release(
         version = "1.3.0",
         date = null,

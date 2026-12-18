@@ -9,6 +9,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
 import coil3.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.unit.Dp
 import com.shiny.music.ui.liquid.prewarmOnTouch
@@ -60,6 +62,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -163,6 +168,10 @@ import java.net.URLEncoder
  * listener who narrowed one search to their library narrowed every search they made
  * afterwards, with nothing on screen to say so. Every search starts at [All].
  */
+internal val LocalRecentArt = androidx.compose.runtime.staticCompositionLocalOf {
+    androidx.compose.runtime.mutableStateMapOf<String, Pair<String?, Boolean>>()
+}
+
 private enum class SearchScope { All, Catalogue, Library }
 
 /**
@@ -191,13 +200,15 @@ fun LiquidSearchScreen(
     val isPlaying by actions.playerConnection.isPlaying.collectAsState()
 
     var query by rememberSaveable { mutableStateOf("") }
-    var focused by remember { mutableStateOf(false) }
+
     var searchScope by rememberSaveable { mutableStateOf(SearchScope.All) }
     val pauseHistory by rememberPreference(PauseSearchHistoryKey, false)
     val viewState by suggestionViewModel.viewState.collectAsState()
     val local by localViewModel.result.collectAsState()
     val browseGroups by browseViewModel.moodAndGenres.collectAsState()
     val browseFailed by browseViewModel.failed.collectAsState()
+    val recentArt = LocalRecentArt.current
+    LaunchedEffect(pauseHistory) { if (pauseHistory) recentArt.clear() }
 
     LaunchedEffect(query) {
         suggestionViewModel.query.value = query
@@ -225,9 +236,15 @@ fun LiquidSearchScreen(
         }
     }
 
-    val typing = query.isNotEmpty()
+    val searchFlight = LocalSearchFlight.current
+    val typing = query.isNotBlank()
 
     val listState = rememberLazyListState()
+    var lastTerm by rememberSaveable { mutableStateOf(query) }
+    LaunchedEffect(query, searchScope) {
+        if (query != lastTerm) listState.scrollToItem(0)
+        lastTerm = query
+    }
     val cookie by rememberPreference(InnerTubeCookieKey, "")
     val loggedIn = remember(cookie) { "SAPISID" in parseCookieString(cookie) }
     var active by rememberSaveable { mutableStateOf(false) }
@@ -237,8 +254,9 @@ fun LiquidSearchScreen(
     LaunchedEffect(engaged) {
         if (seen[0] == engaged) return@LaunchedEffect
         seen[0] = engaged
+        listState.scrollToItem(0)
         reveal.snapTo(0f)
-        reveal.animateTo(1f, tween(460))
+        reveal.animateTo(1f, tween(190))
     }
     val progress = { reveal.value }
 
@@ -257,14 +275,16 @@ fun LiquidSearchScreen(
         onSearch = submit,
         scrollToTopSignal = navController,
         collapsed = engaged,
+        fieldModifier = Modifier.onGloballyPositioned { coordinates -> searchFlight?.field = coordinates.boundsInWindow() },
+        compactSearch = true,
         focusRequester = focusRequester,
         onFieldFocus = { if (it) active = true },
-        avatar = {
+        avatar = if (engaged) null else ({
             LibraryAvatar(
                 imageUrl = if (loggedIn) accountImageUrl else null,
                 onClick = { navController.navigate("hub") },
             )
-        },
+        }),
         fieldLeading = if (engaged) {
             {
                 RowGlyph(Icons.AutoMirrored.Rounded.ArrowBack, size = 20.dp) {
@@ -280,14 +300,14 @@ fun LiquidSearchScreen(
         fieldTrailing = {
             Box(
                 Modifier
-                    .size(34.dp)
+                    .size(44.dp)
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { navController.navigate("recognition") },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Mic, null, tint = Liquid.colors.secondaryLabel, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.Mic, stringResource(R.string.recognition), tint = Liquid.colors.secondaryLabel, modifier = Modifier.size(20.dp))
             }
         },
     ) {
@@ -295,8 +315,9 @@ fun LiquidSearchScreen(
             typing -> typeaheadContent(
                 query = query,
                 searchScope = searchScope,
-                onScope = { searchScope = it },
-                viewState = viewState,
+                onScope = { searchScope = it; listState.requestScrollToItem(0) },
+                viewState = if (viewState.term == query) viewState else SearchSuggestionViewState(loading = true),
+                retry = suggestionViewModel::retry,
                 local = local,
                 actions = actions,
                 activeId = mediaMetadata?.id,
@@ -305,24 +326,23 @@ fun LiquidSearchScreen(
                 onFill = { query = it },
                 reveal = progress,
             )
-            active -> historyContent(
+            active && !pauseHistory && viewState.history.isNotEmpty() -> historyContent(
                 history = viewState.history,
                 reveal = progress,
                 onSubmit = submit,
                 onFill = { query = it },
-                onDelete = { h -> scope.launch(Dispatchers.IO) { database.query { delete(h) } } },
-                onClear = { scope.launch(Dispatchers.IO) { database.query { clearSearchHistory() } } },
+                onDelete = { h -> recentArt.remove(h.query); scope.launch(Dispatchers.IO) { database.query { delete(h) } } },
+                onClear = { recentArt.clear(); scope.launch(Dispatchers.IO) { database.query { clearSearchHistory() } } },
             )
             else -> restingContent(
-                history = viewState.history,
+                history = if (pauseHistory) emptyList() else viewState.history,
                 browseGroups = browseGroups,
                 browseFailed = browseFailed,
                 covers = browseViewModel.covers,
                 onCovers = browseViewModel::requestCovers,
                 onSubmit = submit,
-                onFill = { query = it },
-                onDeleteHistory = { h -> scope.launch(Dispatchers.IO) { database.query { delete(h) } } },
-                onClearHistory = { scope.launch(Dispatchers.IO) { database.query { clearSearchHistory() } } },
+                onDeleteHistory = { h -> recentArt.remove(h.query); scope.launch(Dispatchers.IO) { database.query { delete(h) } } },
+                onClearHistory = { recentArt.clear(); scope.launch(Dispatchers.IO) { database.query { clearSearchHistory() } } },
                 onBrowse = { navController.navigate("youtube_browse/${it.endpoint.browseId}?params=${it.endpoint.params}") },
                 onRetryBrowse = browseViewModel::load,
             )
@@ -377,18 +397,63 @@ private fun LazyListScope.restingContent(
     covers: Map<String, List<String>>,
     onCovers: (String, String?) -> Unit,
     onSubmit: (String) -> Unit,
-    onFill: (String) -> Unit,
     onDeleteHistory: (SearchHistory) -> Unit,
     onClearHistory: () -> Unit,
     onBrowse: (MoodAndGenres.Item) -> Unit,
     onRetryBrowse: () -> Unit,
 ) {
+    if (history.isNotEmpty()) {
+        item("recent_strip") {
+            val database = LocalDatabase.current
+            val recentArt = LocalRecentArt.current
+            SearchHeader(stringResource(R.string.liquid_recent_searches), ruleAbove = false, trailing = {
+                Text(stringResource(R.string.liquid_clear), color = Liquid.colors.secondaryLabel,
+                    modifier = Modifier.clickable(onClick = onClearHistory).padding(vertical = 12.dp))
+            })
+            LazyRow(contentPadding = PaddingValues(horizontal = PageMargin), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(history.take(10), key = { it.id }) { entry ->
+                    val art by produceState<Pair<String?, Boolean>?>(recentArt[entry.query], entry.query, recentArt[entry.query]) {
+                        val cached = recentArt[entry.query]
+                        if (cached != null) {
+                            value = cached
+                            return@produceState
+                        }
+                        val artist = database.searchArtists(entry.query, 1).first().firstOrNull()
+                        val song = if (artist == null) database.searchSongs(entry.query, 1).first().firstOrNull() else null
+                        value = (artist?.thumbnailUrl ?: song?.thumbnailUrl) to (artist != null)
+                    }
+                    val press = remember { MutableInteractionSource() }
+                    Column(Modifier.width(86.dp).pressScale(press, 0.97f).combinedClickable(
+                        interactionSource = press, indication = null,
+                        onClick = { onSubmit(entry.query) }, onLongClick = { onDeleteHistory(entry) },
+                    ), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Artwork(art?.first, Modifier.size(84.dp),
+                            shape = if (art?.second == true) CircleShape else RoundedCornerShape(16.dp),
+                            dissolve = true, placeholderContent = {
+                                Text(entry.query.take(1).uppercase(), Modifier.align(Alignment.Center), color = Liquid.colors.secondaryLabel, fontSize = 26.sp)
+                            })
+                        Text(entry.query, Modifier.padding(top = 8.dp), color = Liquid.colors.label,
+                            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
     val groups = browseGroups
     when {
-        groups != null -> groups.forEach { group ->
+        !groups.isNullOrEmpty() -> groups.forEachIndexed { groupIndex, group ->
             item(key = "browse_header_${group.title}") { MoodSectionTitle(group.title) }
+            val categories = group.items.distinctBy { it.title }
+            val featured = if (groupIndex == 0) categories.firstOrNull() else null
+            if (featured != null) item("featured_mood") {
+                val key = coverKey(featured.endpoint.browseId, featured.endpoint.params)
+                LaunchedEffect(key) { onCovers(featured.endpoint.browseId, featured.endpoint.params) }
+                MoodCard(featured.title, Color(featured.stripeColor), covers[key].orEmpty(),
+                    { onBrowse(featured) }, Modifier.padding(horizontal = PageMargin).padding(bottom = 12.dp).fillMaxWidth(), true)
+            }
             items(
-                group.items.distinctBy { it.title }.chunked(2),
+                categories.drop(if (featured != null) 1 else 0).chunked(2),
                 key = { "bg_${group.title}_${it.first().title}" },
             ) { row ->
                 Row(
@@ -409,13 +474,13 @@ private fun LazyListScope.restingContent(
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
+
                 }
             }
         }
 
         // Offline, or YouTube could not be reached: say so once instead of spinning forever.
-        browseFailed -> item(key = "browse_failed") {
+        browseFailed || groups != null -> item(key = "browse_failed") {
             EmptyState(
                 icon = Icons.Rounded.Search,
                 title = stringResource(R.string.liquid_search_start_title),
@@ -432,58 +497,12 @@ private fun LazyListScope.restingContent(
     }
 }
 
-/**
- * One browse category: its own colour as a bar and a wash, the name carrying the row.
- *
- * Half the height of the colour tile it replaces, so a catalogue of forty genres stays a
- * list a thumb can run down rather than a wall of identical rectangles.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun CategoryRow(
-    title: String,
-    color: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = Liquid.colors
-    val interaction = remember { MutableInteractionSource() }
-    // YouTube's stripe colours are deep, so they are washed into a card surface rather than
-    // flooded over the page; the leading bar carries the colour at full strength. Tinting the
-    // *card* colour rather than the page is what keeps the grey categories (Focus, Gaming,
-    // Sad) from disappearing into an AMOLED background, where their wash is nearly black.
-    val wash = lerp(colors.secondaryBackground, color, if (colors.isDark) 0.26f else 0.14f)
-    Row(
-        modifier = modifier
-            .height(56.dp)
-            .pressScale(interaction, 0.97f)
-            .clip(RoundedCornerShape(14.dp))
-            .background(wash)
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .width(4.dp)
-                .fillMaxHeight()
-                .background(color)
-        )
-        Text(
-            text = title,
-            style = LiquidTypography.subheadline.copy(fontWeight = FontWeight.SemiBold),
-            color = colors.label,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
-    }
-}
-
 private fun LazyListScope.typeaheadContent(
     query: String,
     searchScope: SearchScope,
     onScope: (SearchScope) -> Unit,
     viewState: SearchSuggestionViewState,
+    retry: () -> Unit,
     local: LocalSearchResult,
     actions: LiquidActions,
     activeId: String?,
@@ -497,7 +516,7 @@ private fun LazyListScope.typeaheadContent(
             labels = SearchScope.entries.map { s ->
                 when (s) {
                     SearchScope.All -> stringResource(R.string.liquid_search_scope_all)
-                    SearchScope.Catalogue -> stringResource(R.string.app_name)
+                    SearchScope.Catalogue -> stringResource(R.string.search_shiny_online)
                     SearchScope.Library -> stringResource(R.string.liquid_library)
                 }
             },
@@ -508,7 +527,7 @@ private fun LazyListScope.typeaheadContent(
     }
 
     val wantsLibrary = searchScope != SearchScope.Catalogue
-    val libraryHits = if (!wantsLibrary) {
+    val libraryHits = if (!wantsLibrary || local.query != query) {
         emptyList()
     } else {
         listOf(LocalFilter.SONG, LocalFilter.ALBUM, LocalFilter.ARTIST, LocalFilter.PLAYLIST)
@@ -516,21 +535,24 @@ private fun LazyListScope.typeaheadContent(
     }
     val shownLibrary = if (searchScope == SearchScope.Library) libraryHits else libraryHits.take(4)
     val lyricHits = when {
-        !wantsLibrary -> emptyList()
+        !wantsLibrary || local.query != query -> emptyList()
         searchScope == SearchScope.Library -> local.lyrics
         else -> local.lyrics.take(3)
     }
     val online = searchScope != SearchScope.Library
-    val suggestions = if (online) viewState.suggestions.distinct().take(6) else emptyList()
-    val topItems = if (online) viewState.items else emptyList()
+    val suggestions = if (online) viewState.suggestions.distinct().take(2) else emptyList()
+    val topItems = if (online) viewState.items.distinctBy { it.id }
+        .filterNot { hit -> shownLibrary.any { it.id == hit.id } } else emptyList()
     var first = true
 
-    if (suggestions.isNotEmpty()) {
-        item(key = "sug_header") {
-            SearchHeader(stringResource(R.string.liquid_search_suggestions), Modifier.libraryReveal(reveal, 0), ruleAbove = false)
+    if (shownLibrary.isNotEmpty()) {
+        val ruleAbove = !first
+        item(key = "lib_header") {
+            Spacer(Modifier.height(10.dp))
+            SearchHeader(stringResource(R.string.liquid_search_in_library), Modifier.libraryReveal(reveal, 2), ruleAbove = ruleAbove)
         }
-        items(suggestions, key = { "sg_$it" }) { text ->
-            SuggestionPill(text = text, onClick = { onSubmit(text) }, onFill = { onFill(text) }, modifier = Modifier.libraryReveal(reveal, 1))
+        items(shownLibrary, key = { "lib_${it.id}" }) { item ->
+            LocalSearchRow(item, actions, isActive = item.id == activeId, match = query, modifier = Modifier.animateItem(fadeInSpec = tween(150), placementSpec = null).libraryReveal(reveal, 3))
         }
         first = false
     }
@@ -542,19 +564,17 @@ private fun LazyListScope.typeaheadContent(
             SearchHeader(stringResource(R.string.liquid_top_result), Modifier.libraryReveal(reveal, 1), ruleAbove = ruleAbove)
         }
         items(topItems, key = { "i_${it.id}" }) { item ->
-            YouTubeResultRow(item, actions, isActive = item.id == activeId, artSize = 44.dp, rule = false, modifier = Modifier.libraryReveal(reveal, 2))
+            YouTubeResultRow(item, actions, isActive = item.id == activeId, artSize = 44.dp, rule = false, match = query, modifier = Modifier.animateItem(fadeInSpec = tween(150), placementSpec = null).libraryReveal(reveal, 2))
         }
         first = false
     }
 
-    if (shownLibrary.isNotEmpty()) {
-        val ruleAbove = !first
-        item(key = "lib_header") {
-            Spacer(Modifier.height(10.dp))
-            SearchHeader(stringResource(R.string.liquid_search_in_library), Modifier.libraryReveal(reveal, 2), ruleAbove = ruleAbove)
+    if (suggestions.isNotEmpty()) {
+        item(key = "sug_header") {
+            SearchHeader(stringResource(R.string.liquid_search_suggestions), Modifier.libraryReveal(reveal, 0), ruleAbove = false)
         }
-        items(shownLibrary, key = { "lib_${it.id}" }) { item ->
-            LocalSearchRow(item, actions, isActive = item.id == activeId, modifier = Modifier.libraryReveal(reveal, 3))
+        items(suggestions, key = { "sg_$it" }) { text ->
+            SuggestionPill(text = text, onClick = { onSubmit(text) }, onFill = { onFill(text) }, modifier = Modifier.libraryReveal(reveal, 1))
         }
         first = false
     }
@@ -571,11 +591,13 @@ private fun LazyListScope.typeaheadContent(
         first = false
     }
 
-    if (first) {
+    if (online && viewState.failed) {
+        item("retry_online") { SearchRetry(retry) }
+    } else if (first) {
         item(key = "waiting") {
             Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-                if (searchScope == SearchScope.Library) {
-                    Text(stringResource(R.string.local_songs_no_matches_title), color = Liquid.colors.secondaryLabel, fontSize = 13.sp)
+                if ((!online || !viewState.loading) && local.query == query) {
+                    Text(stringResource(R.string.liquid_no_results), color = Liquid.colors.secondaryLabel, fontSize = 13.sp)
                 } else {
                     LoadingDots()
                 }
@@ -626,12 +648,16 @@ private fun SearchHeader(
 private fun RowGlyph(icon: ImageVector, size: Dp = 16.dp, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(30.dp)
+            .size(44.dp)
             .clip(CircleShape)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, tint = Liquid.colors.secondaryLabel, modifier = Modifier.size(size))
+        Icon(icon, stringResource(when (icon) {
+            Icons.Rounded.Close -> R.string.search_delete
+            Icons.Rounded.NorthWest -> R.string.search_fill
+            else -> R.string.search_back
+        }), tint = Liquid.colors.secondaryLabel, modifier = Modifier.size(size))
     }
 }
 
@@ -644,10 +670,9 @@ private fun SuggestionPill(text: String, onClick: () -> Unit, onFill: () -> Unit
             .fillMaxWidth()
             .padding(horizontal = PageMargin, vertical = 4.dp)
             .pressScale(interaction, 0.98f)
-            .clip(RoundedCornerShape(14.dp))
-            .background(libraryPalette().tile)
+
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -708,7 +733,12 @@ private fun SearchResultRow(
     artSize: Dp = 46.dp,
     rule: Boolean = true,
     songId: String? = null,
+    albumId: String? = null,
+    match: String = "",
 ) {
+    val flight = LocalSearchFlight.current
+    val press = remember { MutableInteractionSource() }
+    val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
     val colors = Liquid.colors
     val haptics = LocalHapticFeedback.current
     Column(modifier) {
@@ -716,10 +746,15 @@ private fun SearchResultRow(
             Modifier
                 .fillMaxWidth()
                 .prewarmOnTouch(songId)
+                .pressScale(press, 0.985f)
                 .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = press,
                     indication = rememberRowHighlight(),
-                    onClick = onClick,
+                    onClick = {
+                        if (albumId != null) flight?.start(albumId, artwork, bounds[0], SearchFlight.Target.Album)
+                        else if (!active) flight?.start(songId, artwork, bounds[0])
+                        onClick()
+                    },
                     onLongClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         onLongClick()
@@ -732,12 +767,20 @@ private fun SearchResultRow(
                 model = artwork,
                 shape = if (round) CircleShape else RoundedCornerShape(8.dp),
                 hairline = false,
-                modifier = Modifier.size(artSize),
+                modifier = Modifier.size(artSize).onGloballyPositioned { bounds[0] = it.boundsInWindow() },
             )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = title,
+                    text = remember(title, match) {
+                        androidx.compose.ui.text.buildAnnotatedString {
+                            append(title)
+                            val index = title.indexOf(match, ignoreCase = true)
+                            if (match.isNotBlank() && index >= 0) {
+                                addStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.ExtraBold), index, index + match.length)
+                            }
+                        }
+                    },
                     color = if (active) colors.accent else colors.label,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -795,8 +838,10 @@ private fun YouTubeResultRow(
     modifier: Modifier = Modifier,
     artSize: Dp = 46.dp,
     rule: Boolean = true,
+    match: String = "",
 ) {
     SearchResultRow(
+        match = match,
         title = item.title,
         subtitle = ytSubtitle(item),
         artwork = item.thumbnail?.resize(240, 240),
@@ -806,6 +851,7 @@ private fun YouTubeResultRow(
         artSize = artSize,
         rule = rule,
         songId = (item as? SongItem)?.id,
+        albumId = (item as? AlbumItem)?.id,
         onClick = { actions.open(item) },
         onLongClick = { actions.menu(item) },
         modifier = modifier,
@@ -813,8 +859,9 @@ private fun YouTubeResultRow(
 }
 
 @Composable
-private fun LocalSearchRow(item: LocalItem, actions: LiquidActions, isActive: Boolean, modifier: Modifier = Modifier, rule: Boolean = false) {
+private fun LocalSearchRow(item: LocalItem, actions: LiquidActions, isActive: Boolean, modifier: Modifier = Modifier, rule: Boolean = false, match: String = "") {
     SearchResultRow(
+        match = match,
         title = item.title,
         subtitle = when (item) {
             is Song -> item.artists.joinToString { it.name }
@@ -831,6 +878,7 @@ private fun LocalSearchRow(item: LocalItem, actions: LiquidActions, isActive: Bo
         artSize = 44.dp,
         rule = rule,
         songId = (item as? Song)?.id,
+        albumId = (item as? Album)?.id,
         onClick = { actions.open(item) },
         onLongClick = { actions.menu(item) },
         modifier = modifier,
@@ -980,6 +1028,14 @@ fun LiquidSearchResultScreen(
     val cookie by rememberPreference(InnerTubeCookieKey, "")
     val loggedIn = remember(cookie) { "SAPISID" in parseCookieString(cookie) }
     var field by rememberSaveable { mutableStateOf(viewModel.query) }
+    val recentArt = LocalRecentArt.current
+    val topHit = viewModel.summary?.top
+    LaunchedEffect(topHit, pauseHistory) {
+        if (!pauseHistory && topHit?.thumbnail != null) {
+            if (recentArt.size >= 12) recentArt.keys.firstOrNull()?.let { recentArt.remove(it) }
+            recentArt[viewModel.query] = topHit.thumbnail to (topHit is ArtistItem)
+        }
+    }
 
     LaunchedEffect(viewModel.query) { localViewModel.query.value = viewModel.query }
 
@@ -1019,12 +1075,8 @@ fun LiquidSearchResultScreen(
         placeholder = stringResource(R.string.liquid_search_placeholder),
         onSearch = resubmit,
         clearOnBack = false,
-        avatar = {
-            LibraryAvatar(
-                imageUrl = if (loggedIn) accountImageUrl else null,
-                onClick = { navController.navigate("hub") },
-            )
-        },
+        collapsed = true,
+        compactSearch = true,
         fieldLeading = {
             RowGlyph(Icons.AutoMirrored.Rounded.ArrowBack, size = 20.dp) { navController.navigateUp() }
         },
@@ -1058,6 +1110,7 @@ fun LiquidSearchResultScreen(
             val summary = viewModel.summary
             val top = summary?.top
             when {
+                viewModel.failed -> item("retry") { SearchRetry(viewModel::retry) }
                 summary == null -> item(key = "loading") {
                     Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) { LoadingDots() }
                 }
@@ -1093,6 +1146,7 @@ fun LiquidSearchResultScreen(
         } else {
             val page = viewModel.viewStateMap[filter?.value]
             when {
+                viewModel.failed -> item("retry") { SearchRetry(viewModel::retry) }
                 page == null -> item(key = "loading_f") {
                     Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) { LoadingDots() }
                 }
@@ -1103,6 +1157,7 @@ fun LiquidSearchResultScreen(
                     YouTubeResultRow(item, actions, isActive = item.id == mediaMetadata?.id)
                 }
             }
+            if (viewModel.moreFailed) item("more_retry") { SearchRetry { viewModel.loadMore(true) } }
         }
     }
 }
@@ -1111,6 +1166,13 @@ fun LiquidSearchResultScreen(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TopResultCard(item: YTItem, actions: LiquidActions, active: Boolean, playing: Boolean) {
+    val flight = LocalSearchFlight.current
+    val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
+    val open = {
+        if (item is AlbumItem) flight?.start(item.id, item.thumbnail, bounds[0], SearchFlight.Target.Album)
+        if (!active && item is SongItem) flight?.start(item.id, item.thumbnail.resize(400, 400), bounds[0])
+        actions.open(item)
+    }
     val interaction = remember { MutableInteractionSource() }
     val elementBlur = com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur
     val blur = remember(elementBlur) {
@@ -1143,7 +1205,7 @@ private fun TopResultCard(item: YTItem, actions: LiquidActions, active: Boolean,
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = { actions.open(item) },
+                onClick = open,
                 onLongClick = { actions.menu(item) },
             ),
     ) {
@@ -1176,7 +1238,7 @@ private fun TopResultCard(item: YTItem, actions: LiquidActions, active: Boolean,
                 model = item.thumbnail?.resize(400, 400),
                 shape = if (item is ArtistItem) CircleShape else RoundedCornerShape(10.dp),
                 hairline = false,
-                modifier = Modifier.size(108.dp),
+                modifier = Modifier.size(108.dp).onGloballyPositioned { bounds[0] = it.boundsInWindow() },
             )
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1209,7 +1271,7 @@ private fun TopResultCard(item: YTItem, actions: LiquidActions, active: Boolean,
                             .clip(CircleShape)
                             .background(Color.White)
                             .clickable(interactionSource = play, indication = null) {
-                                if (active) actions.togglePlayPause() else actions.open(item)
+                                if (active) actions.togglePlayPause() else open()
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1228,22 +1290,18 @@ private fun TopResultCard(item: YTItem, actions: LiquidActions, active: Boolean,
 
 @Composable
 private fun MoodSectionTitle(title: String) {
-    Column(Modifier.padding(top = 18.dp, bottom = 16.dp)) {
-        Text(
-            text = title,
-            style = LiquidTypography.title1,
-            color = Liquid.colors.label,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = PageMargin),
-        )
-        Spacer(Modifier.height(12.dp))
-        LibraryRule()
+    Text(title, Modifier.padding(horizontal = PageMargin).padding(top = 14.dp, bottom = 14.dp),
+        color = Liquid.colors.label, fontSize = 23.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
+}
+
+@Composable
+private fun SearchRetry(retry: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = PageMargin, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.search_unavailable), Modifier.weight(1f), color = Liquid.colors.secondaryLabel, fontSize = 15.sp)
+        Text(stringResource(R.string.retry), Modifier.clickable(onClick = retry).padding(14.dp), color = Liquid.colors.label, fontWeight = FontWeight.Bold)
     }
 }
 
-// each mood wears its own colour, and two of its playlists lean out of the right edge
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MoodCard(
     title: String,
@@ -1251,97 +1309,21 @@ private fun MoodCard(
     covers: List<String>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    featured: Boolean = false,
 ) {
-    val colors = Liquid.colors
-    val interaction = remember { MutableInteractionSource() }
-    val cardShape = RoundedCornerShape(18.dp)
-    val base = if (colors.isDark) Color(0xFF0E0E11) else colors.secondaryBackground
-    val top = lerp(base, color, if (colors.isDark) 0.78f else 0.34f)
-    val bottom = lerp(base, color, if (colors.isDark) 0.46f else 0.16f)
-    val rim = remember(colors.isDark) {
-        Brush.verticalGradient(
-            0f to (if (colors.isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.06f)),
-            0.6f to Color.Transparent,
-        )
-    }
-    Box(
-        modifier = modifier
-            .height(86.dp)
-            .pressScale(interaction, 0.96f)
-            .clip(cardShape)
-            .drawBehind {
-                drawRect(Brush.linearGradient(listOf(top, bottom)))
-                val sheenCenter = Offset(size.width * 0.15f, 0f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0f to color.copy(alpha = if (colors.isDark) 0.34f else 0.18f),
-                        1f to Color.Transparent,
-                        center = sheenCenter,
-                        radius = size.width * 0.72f,
-                    ),
-                    radius = size.width * 0.72f,
-                    center = sheenCenter,
-                )
-                if (colors.isDark && color.luminance() > 0.42f) {
-                    drawRect(
-                        Brush.horizontalGradient(
-                            0f to Color.Black.copy(alpha = 0.34f),
-                            0.72f to Color.Black.copy(alpha = 0.12f),
-                            1f to Color.Transparent,
-                        )
-                    )
-                }
-            }
-            .border(0.5.dp, rim, cardShape)
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick),
-    ) {
-        Text(
-            text = title,
-            color = if (colors.isDark) Color.White else colors.label,
-            fontSize = 19.sp,
-            lineHeight = 22.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.4).sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 16.dp, end = 56.dp),
-        )
-        MoodCovers(
-            covers = covers,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = 4.dp, y = 8.dp),
-        )
-    }
-}
-
-@Composable
-private fun MoodCovers(covers: List<String>, modifier: Modifier = Modifier) {
-    if (covers.isEmpty()) return
-    val tile = 58.dp
-    val shape = RoundedCornerShape(12.dp)
-    Box(modifier.size(width = tile * 1.6f, height = tile + 8.dp)) {
-        covers.getOrNull(1)?.let { back ->
-            Artwork(
-                model = back.resize(180, 180),
-                shape = shape,
-                hairline = false,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .size(tile)
-                    .graphicsLayer { rotationZ = -12f },
-            )
+    val press = remember { MutableInteractionSource() }
+    Box(modifier.heightIn(min = if (featured) 174.dp else 110.dp)
+        .pressScale(press, 0.97f).clip(RoundedCornerShape(if (featured) 24.dp else 18.dp))
+        .background(lerp(Color(0xff18181d), color, 0.42f))
+        .clickable(interactionSource = press, indication = null, onClick = onClick)) {
+        covers.firstOrNull()?.let {
+            Artwork(it.resize(if (featured) 780 else 420, if (featured) 780 else 420), Modifier.matchParentSize(),
+                shape = RoundedCornerShape(0.dp), hairline = false, dissolve = true, placeholderContent = {})
         }
-        Artwork(
-            model = covers[0].resize(180, 180),
-            shape = shape,
-            hairline = false,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .size(tile)
-                .graphicsLayer { rotationZ = 6f },
-        )
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+            listOf(Color.Black.copy(alpha = 0.08f), Color.Black.copy(alpha = 0.76f)))))
+        Text(title, Modifier.align(Alignment.BottomStart).padding(if (featured) 20.dp else 14.dp),
+            color = Color.White, fontSize = if (featured) 28.sp else 17.sp, lineHeight = if (featured) 32.sp else 21.sp,
+            fontWeight = FontWeight.Bold, letterSpacing = (-0.35).sp)
     }
 }

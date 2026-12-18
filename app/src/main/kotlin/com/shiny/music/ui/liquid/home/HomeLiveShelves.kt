@@ -117,6 +117,7 @@ internal fun LibrarySongShelf(
     }
     HomeRow(items = songs, key = { it.id }) { song ->
         HomeCard(
+            width = LibraryCoverSize,
             songId = song.id,
             title = song.title,
             subtitle = song.artistLine(),
@@ -263,6 +264,7 @@ internal fun YourPlaylistsShelf(accountName: String, accountImage: String?, onli
     HomeRow(items = items, key = { if (it is Playlist) "l_${it.id}" else "o_${(it as PlaylistItem).id}" }) { p ->
         when (p) {
             is Playlist -> HomeCard(
+                width = PlaylistCoverSize,
                 title = p.title,
                 subtitle = pluralCount(p.songCount),
                 artwork = p.thumbnails.firstOrNull(),
@@ -275,6 +277,7 @@ internal fun YourPlaylistsShelf(accountName: String, accountImage: String?, onli
                 },
             )
             is PlaylistItem -> HomeCard(
+                width = PlaylistCoverSize,
                 title = p.title,
                 subtitle = p.songCountText ?: p.author?.name,
                 artwork = p.thumbnail?.resize(544, 544),

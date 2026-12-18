@@ -137,7 +137,7 @@ internal fun AlternatePlayer(style: PlayerStyle, sheet: BottomSheetState, navCon
         CompositionLocalProvider(LocalStyleBottomReserve provides if (posterLike) 0.dp else StyleRowHeight) {
             Crossfade(targetState = style, animationSpec = tween(260), label = "playerStyle") { shown ->
                 when (shown) {
-                    PlayerStyle.Turntable -> TurntablePlayer(song)
+                    PlayerStyle.Turntable -> TurntablePlayer(song, showing = { sheet.progress > 0f && mode == StyleMode.Stage })
                     PlayerStyle.Poster -> PosterPlayer(song)
                     PlayerStyle.PosterRing -> {
                         val lines = rememberSyncedLines(metadata)

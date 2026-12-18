@@ -2,6 +2,8 @@ package com.shiny.music.viewmodels
 
 import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -30,18 +32,24 @@ constructor() : ViewModel() {
     private val _failed = MutableStateFlow(false)
     val failed = _failed.asStateFlow()
 
+    private var loading = false
+
     fun load() {
-        if (moodAndGenres.value != null) return
+        if (loading || !moodAndGenres.value.isNullOrEmpty()) return
+        loading = true
         viewModelScope.launch {
-            _failed.value = false
-            YouTube
-                .moodAndGenres()
-                .onSuccess {
-                    moodAndGenres.value = it
-                }.onFailure {
-                    _failed.value = true
-                    reportException(it)
-                }
+            try {
+                _failed.value = false
+                val groups = withTimeoutOrNull(9000L) { YouTube.moodAndGenres().getOrNull() }
+                    ?.filter { it.items.isNotEmpty() }
+                if (groups.isNullOrEmpty()) _failed.value = true else moodAndGenres.value = groups
+            } catch (e: Exception) {
+                ensureActive()
+                _failed.value = true
+                reportException(e)
+            } finally {
+                loading = false
+            }
         }
     }
 
@@ -49,7 +57,6 @@ constructor() : ViewModel() {
     private val requested = java.util.Collections.synchronizedSet(HashSet<String>())
     private val gate = Semaphore(3)
 
-    // two playlist covers per card, fetched the first time a card shows and kept while the screen lives
     fun requestCovers(browseId: String, params: String?) {
         val key = coverKey(browseId, params)
         if (!requested.add(key)) return
@@ -61,7 +68,7 @@ constructor() : ViewModel() {
                             .flatMap { it.items.asSequence() }
                             .mapNotNull { it.thumbnail }
                             .distinct()
-                            .take(2)
+                            .take(1)
                             .toList()
                         withContext(Dispatchers.Main) { if (urls.isNotEmpty()) covers[key] = urls }
                     }

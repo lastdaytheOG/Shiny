@@ -8,10 +8,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -30,7 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -45,14 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -76,22 +72,17 @@ import com.shiny.music.discover.AppleArtwork
 import com.shiny.music.discover.ChartArtist
 import com.shiny.music.discover.ChartChoice
 import com.shiny.music.discover.ChartEntry
-import com.shiny.music.discover.ChartRegion
-import com.shiny.music.discover.ChartRegions
 import com.shiny.music.ui.liquid.ActivityIndicator
 import com.shiny.music.ui.liquid.Artwork
 import com.shiny.music.ui.liquid.LiquidActions
 import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LocalLiquidBottomInset
-import com.shiny.music.ui.liquid.NeutralTones
 import com.shiny.music.ui.liquid.PageMargin
 import com.shiny.music.ui.liquid.PanelShape
 import com.shiny.music.ui.liquid.SkeletonBlock
 import com.shiny.music.ui.liquid.SongRow
 import com.shiny.music.ui.liquid.artworkRadius
-import com.shiny.music.ui.liquid.home.OnColorButton
-import com.shiny.music.ui.liquid.rememberArtworkTones
 import com.shiny.music.ui.liquid.rememberRowHighlight
 import com.shiny.music.ui.theme.pressScale
 import com.shiny.music.ui.utils.resize
@@ -224,131 +215,54 @@ internal fun DiscoverHeader(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ChartHero(
-    songs: List<ChartEntry>,
-    region: ChartRegion,
+    entry: ChartEntry,
+    playing: Boolean,
+    busy: Boolean,
     drift: (() -> Float)?,
     onPlay: () -> Unit,
-    onShuffle: () -> Unit,
-    onOpen: () -> Unit,
+    onMore: () -> Unit,
 ) {
-    val density = LocalDensity.current
-    val lead = songs.firstOrNull() ?: return
-    val coverPx = with(density) { HeroArtwork.roundToPx() }
-    val cover = remember(lead.artwork, coverPx) { AppleArtwork.square(lead.artwork, coverPx * 2) }
-    val tones = rememberArtworkTones(cover, NeutralTones)
-    val ground = tones.deep
-    val glowAlpha = if (tones.isMonochrome) 0.24f else 0.48f
-    val rim = remember {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.22f),
-            0.5f to Color.White.copy(alpha = 0.05f),
-            1f to Color.White.copy(alpha = 0.08f),
-        )
-    }
-    val driftPx = with(density) { 14.dp.toPx() }
-    val country = ChartRegions.name(region.storefront)
+    val cover = remember(entry.artwork) { AppleArtwork.square(entry.artwork, 900) }
     val interaction = remember { MutableInteractionSource() }
-    val eyebrow = stringResource(R.string.discover_hero_eyebrow, country)
-    val title = stringResource(R.string.discover_hero_title, country)
-    val numberOne = stringResource(R.string.discover_number_one)
-    Column(
-        Modifier
-            .padding(horizontal = PageMargin)
-            .padding(top = 8.dp)
-            .fillMaxWidth()
-            .pressScale(interaction, 0.985f)
-            .clip(PanelShape)
-            .drawBehind {
-                drawRect(
-                    Brush.linearGradient(
-                        listOf(lerp(tones.vivid, ground, 0.28f), ground),
-                        end = Offset(size.width * 0.45f, size.height),
-                    )
-                )
-                val center = Offset(size.width * 0.92f, 0f)
-                val radius = size.width * 0.92f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0f to tones.accent.copy(alpha = glowAlpha),
-                        0.55f to tones.accent.copy(alpha = glowAlpha * 0.35f),
-                        1f to Color.Transparent,
-                        center = center,
-                        radius = radius,
-                    ),
-                    radius = radius,
-                    center = center,
-                )
-            }
-            .border(0.5.dp, rim, PanelShape)
-            .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onOpen)
-            .semantics { contentDescription = "$eyebrow. $title. $numberOne: ${lead.title}, ${lead.artist}" }
-            .padding(20.dp),
+    val shape = RoundedCornerShape(26.dp)
+    Box(
+        Modifier.padding(horizontal = PageMargin).fillMaxWidth().aspectRatio(1.38f)
+            .pressScale(interaction, 0.98f).clip(shape)
+            .background(Color(0xFF222226))
+            .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button,
+                onClick = onPlay, onLongClick = onMore),
     ) {
-        DiscoverEyebrow(eyebrow, Color.White.copy(alpha = 0.66f))
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = title,
-            style = DiscoverHeroStyle,
-            color = Color.White,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.semantics { heading() },
+        Artwork(
+            model = cover, shape = androidx.compose.ui.graphics.RectangleShape, hairline = false,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                val t = drift?.invoke() ?: 0f
+                scaleX = 1f + 0.06f * t
+                scaleY = scaleX
+                translationY = size.height * 0.025f * t
+            },
         )
-        Spacer(Modifier.height(18.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Artwork(
-                model = cover,
-                shape = RoundedCornerShape(10.dp),
-                hairline = false,
-                modifier = Modifier
-                    .size(HeroArtwork)
-                    .graphicsLayer {
-                        val t = drift?.invoke() ?: 0f
-                        translationY = t * driftPx
-                        val s = 1f - t * 0.04f
-                        scaleX = s
-                        scaleY = s
-                    },
-            )
-            Column(
-                Modifier
-                    .weight(1f)
-                    .padding(start = 16.dp),
-            ) {
-                DiscoverEyebrow(numberOne, Color.White.copy(alpha = 0.66f))
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = lead.title,
-                    style = LiquidTypography.headline.copy(fontSize = 18.sp, lineHeight = 23.sp),
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = lead.artist,
-                    style = LiquidTypography.subheadline,
-                    color = Color.White.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+            0f to Color.Black.copy(alpha = 0.32f), 0.32f to Color.Transparent,
+            0.72f to Color.Black.copy(alpha = 0.52f), 1f to Color.Black.copy(alpha = 0.88f),
+        )))
+        Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(44.dp).clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.42f)).combinedClickable(role = Role.Button, onClick = onMore),
+            contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.MoreHoriz, stringResource(R.string.more_options), tint = Color.White)
         }
-        Spacer(Modifier.height(20.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OnColorButton(
-                stringResource(R.string.liquid_play),
-                Icons.Rounded.PlayArrow,
-                primary = true,
-                onClick = onPlay,
-                modifier = Modifier.weight(1f),
-            )
-            OnColorButton(
-                stringResource(R.string.liquid_shuffle),
-                Icons.Rounded.Shuffle,
-                primary = false,
-                onClick = onShuffle,
-                modifier = Modifier.weight(1f),
-            )
+        Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                DiscoverEyebrow(stringResource(R.string.discover_number_one), Color.White)
+                Spacer(Modifier.height(4.dp))
+                Text(entry.title, style = DiscoverSectionStyle, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(entry.artist, style = LiquidTypography.subheadline, color = Color.White.copy(alpha = 0.85f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(Modifier.size(50.dp).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
+                if (busy) ActivityIndicator(size = 20.dp)
+                else Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    stringResource(if (playing) R.string.pause else R.string.liquid_play), tint = Color.Black, modifier = Modifier.size(28.dp))
+            }
         }
     }
 }

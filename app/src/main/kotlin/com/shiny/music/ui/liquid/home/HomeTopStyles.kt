@@ -62,7 +62,7 @@ internal fun HopInTop(title: String, section: ShortcutsSection, glowFrom: String
 }
 
 @Composable
-private fun CompactTop(glowFrom: String?, content: @Composable () -> Unit) {
+internal fun CompactTop(glowFrom: String?, content: @Composable () -> Unit) {
     val tones = rememberArtworkTones(glowFrom?.resize(120, 120), ArtworkTones(Color.Transparent, Color.Transparent, Color.Transparent, isMonochrome = true))
     val ground = Liquid.colors.background
     val vivid = tones.vivid

@@ -1,12 +1,18 @@
 package com.shiny.music.ui.liquid.customize
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,8 +28,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
-import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,7 +46,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,33 +57,30 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.lerp
-import androidx.datastore.preferences.core.edit
 import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.models.MediaMetadata
-import com.shiny.music.ui.component.backdrop.backdrops.LayerBackdrop
-import com.shiny.music.ui.component.backdrop.backdrops.layerBackdrop
-import com.shiny.music.ui.component.backdrop.backdrops.rememberLayerBackdrop
 import com.shiny.music.ui.liquid.Artwork
-import com.shiny.music.ui.liquid.GlassKind
-import com.shiny.music.ui.liquid.InterText
+import com.shiny.music.ui.liquid.ButtonTone
+import com.shiny.music.ui.liquid.Liquid
+import com.shiny.music.ui.liquid.LiquidButton
+import com.shiny.music.ui.liquid.LiquidPrefs
+import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.appearance.LocalShinyAppearance
 import com.shiny.music.ui.liquid.appearance.PlayerLook
-import com.shiny.music.ui.liquid.glassPressScale
-import com.shiny.music.ui.liquid.liquidGlass
+import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
 import com.shiny.music.ui.liquid.player.LiquidScrubber
 import com.shiny.music.ui.liquid.player.LiquidTransport
 import com.shiny.music.ui.liquid.player.LiquidVolumeSlider
@@ -98,30 +100,14 @@ import com.shiny.music.ui.liquid.player.styles.TurntablePlayer
 import com.shiny.music.ui.liquid.player.styles.rememberStyleTones
 import com.shiny.music.ui.liquid.player.styles.rememberSyncedLines
 import com.shiny.music.ui.liquid.player.styles.ring.RingPosterPlayer
-import com.shiny.music.ui.liquid.rememberGlassPress
 import com.shiny.music.ui.utils.resize
-import com.shiny.music.utils.dataStore
-import kotlinx.coroutines.launch
+import com.shiny.music.utils.rememberPreference
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
-private val GlassSelectedRim = Brush.linearGradient(
-    listOf(
-        Color.White.copy(alpha = 0.62f),
-        Color.White.copy(alpha = 0.16f),
-        Color.White.copy(alpha = 0.38f),
-    ),
-)
-private val GlassIdleRim = Brush.linearGradient(
-    listOf(
-        Color.White.copy(alpha = 0.16f),
-        Color.White.copy(alpha = 0.05f),
-    ),
-)
 private val VirtualPhoneWidth = 390.dp
-private const val PreviewCardAspect = 0.58f
 private const val FallbackDurationMs = 218_000L
-private const val FallbackPositionMs = 82_000L
 
 @Composable
 internal fun rememberCustomisePreviewSong(): StyleSong {
@@ -130,8 +116,8 @@ internal fun rememberCustomisePreviewSong(): StyleSong {
     val fallbackMetadata = remember {
         MediaMetadata(
             id = "customise_preview_track",
-            title = "Midnight Echoes",
-            artists = listOf(MediaMetadata.Artist(id = null, name = "SHINY")),
+            title = "Shiny Music",
+            artists = listOf(MediaMetadata.Artist(id = null, name = "Now Playing")),
             duration = (FallbackDurationMs / 1000L).toInt(),
             thumbnailUrl = null,
         )
@@ -210,12 +196,13 @@ internal fun FaithfulPlayerPreview(
     style: PlayerStyle,
     song: StyleSong,
     modifier: Modifier = Modifier,
+    animatePreview: Boolean = false,
 ) {
     when (style) {
         PlayerStyle.Shiny -> {
             val appearance = LocalShinyAppearance.current
             CompositionLocalProvider(LocalShinyAppearance provides appearance.copy(playerLook = PlayerLook.Shiny)) {
-                ShinyActualStagePreview(song, modifier)
+                ShinyActualStagePreview(song, modifier, animatePreview)
             }
         }
         else -> {
@@ -231,7 +218,7 @@ internal fun FaithfulPlayerPreview(
                 val posterLike = style == PlayerStyle.Poster || style == PlayerStyle.PosterRing
                 CompositionLocalProvider(LocalStyleBottomReserve provides if (posterLike) 0.dp else StyleRowHeight) {
                     when (style) {
-                        PlayerStyle.Turntable -> TurntablePlayer(song, showing = { false })
+                        PlayerStyle.Turntable -> TurntablePlayer(song, showing = { animatePreview })
                         PlayerStyle.Poster -> PosterPlayer(song)
                         PlayerStyle.PosterRing -> {
                             val lines = rememberSyncedLines(song.metadata)
@@ -262,7 +249,18 @@ internal fun FaithfulPlayerPreview(
 }
 
 @Composable
-private fun ShinyActualStagePreview(song: StyleSong, modifier: Modifier = Modifier) {
+private fun ShinyActualStagePreview(song: StyleSong, modifier: Modifier, animatePreview: Boolean) {
+    val volume by rememberPreference(LiquidPrefs.ShowVolume, true)
+    val breathe by rememberPreference(LiquidPrefs.ArtworkBreathe, true)
+    val showVolume = volume && !LocalShinyAppearance.current.softPlayer
+    val instant = rememberReducedMotion() || !CustomizeLook.animations
+    val coverScale = remember { Animatable(1f) }
+    LaunchedEffect(animatePreview, breathe, instant) {
+        if (animatePreview && breathe && !instant) {
+            coverScale.animateTo(0.88f, tween(350))
+            coverScale.animateTo(1f, tween(480))
+        } else coverScale.snapTo(1f)
+    }
     val backdrop = rememberNowPlayingBackdrop(song.artwork)
     val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -288,12 +286,17 @@ private fun ShinyActualStagePreview(song: StyleSong, modifier: Modifier = Modifi
             Box(
                 Modifier
                     .align(Alignment.CenterHorizontally)
-                    .size(coverSize),
+                    .size(coverSize)
+                    .graphicsLayer {
+                        scaleX = coverScale.value
+                        scaleY = scaleX
+                    },
             ) {
                 if (!song.artwork.isNullOrBlank()) {
                     Artwork(
                         model = song.artwork?.resize(coverPx, coverPx),
                         shape = coverShape,
+                        scaleCorners = false,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -345,8 +348,13 @@ private fun ShinyActualStagePreview(song: StyleSong, modifier: Modifier = Modifi
                     onPlayPause = {},
                     onNext = {},
                 )
-                Spacer(Modifier.height(18.dp))
-                LiquidVolumeSlider()
+                AnimatedVisibility(
+                    visible = showVolume,
+                    enter = fadeIn(tween(if (instant) 0 else 180)),
+                    exit = fadeOut(tween(if (instant) 0 else 110)),
+                ) {
+                    LiquidVolumeSlider(Modifier.padding(top = 18.dp))
+                }
                 Spacer(Modifier.height(18.dp))
                 NowPlayingUtilityRow(
                     lyricsActive = false,
@@ -372,262 +380,114 @@ private fun ShinyHeaderPill(icon: androidx.compose.ui.graphics.vector.ImageVecto
     }
 }
 
-/**
- * Preserved entry point for both [CustomizeStudioScreen] and [PlayerStylesScreen]: snaps cleanly
- * across [PlayerStyle] miniatures with partial side peeking, faithful shared song previews, and
- * SHINY glass morphism selection boundaries.
- */
 @Composable
 internal fun PlayerStyleTiles(
     selected: PlayerStyle,
+    onSelect: (PlayerStyle) -> Unit,
+    onEdit: (() -> Unit)?,
+    options: @Composable (PlayerStyle) -> Unit,
     modifier: Modifier = Modifier,
-    previewSong: StyleSong = rememberCustomisePreviewSong(),
-    onFocusedChange: ((PlayerStyle) -> Unit)? = null,
 ) {
     val styles = PlayerStyle.entries
-    val context = LocalContext.current
+    val song = rememberCustomisePreviewSong()
+    val pager = rememberPagerState(initialPage = selected.ordinal) { styles.size }
     val scope = rememberCoroutineScope()
+    val colors = Liquid.colors
+    val instant = rememberReducedMotion() || !CustomizeLook.animations
+    val height = LocalConfiguration.current.screenHeightDp.dp
+    val focused = styles[pager.currentPage]
+    val active = focused == selected
     val haptic = LocalHapticFeedback.current
-    val initialIndex = remember(styles) { styles.indexOf(selected).coerceAtLeast(0) }
-    val pagerState = rememberPagerState(initialPage = initialIndex) { styles.size }
-    val carouselBackdrop = rememberLayerBackdrop()
-    val ambientWash = remember(previewSong.tones.light, previewSong.tones.dark) {
-        Brush.verticalGradient(
-            listOf(
-                previewSong.tones.light.copy(alpha = 0.15f),
-                previewSong.tones.dark.copy(alpha = 0.08f),
-                Color.Transparent,
-            ),
-        )
-    }
 
-    LaunchedEffect(selected) {
-        val targetIndex = styles.indexOf(selected)
-        if (targetIndex >= 0 && pagerState.currentPage != targetIndex && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(targetIndex)
+    fun choose(style: PlayerStyle) {
+        if (selected != style) {
+            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            onSelect(style)
+        }
+        if (pager.currentPage != style.ordinal) scope.launch {
+            if (instant) pager.scrollToPage(style.ordinal)
+            else pager.animateScrollToPage(style.ordinal, animationSpec = tween(240))
         }
     }
 
-    LaunchedEffect(pagerState, onFocusedChange) {
-        if (onFocusedChange == null) return@LaunchedEffect
-        snapshotFlow { pagerState.currentPage }.collect { page ->
-            styles.getOrNull(page)?.let(onFocusedChange)
-        }
-    }
-
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val cardWidth = (maxWidth * 0.42f).coerceIn(146.dp, 182.dp)
-            val horizontalInset = ((maxWidth - cardWidth) / 2f).coerceAtLeast(24.dp)
-
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .layerBackdrop(carouselBackdrop)
-                    .drawWithCache { onDrawBehind { drawRect(ambientWash) } },
-            )
-
+            val width = minOf(maxWidth * 0.60f, (height * 0.28f).coerceIn(164.dp, 266.dp))
             HorizontalPager(
-                state = pagerState,
-                pageSize = PageSize.Fixed(cardWidth),
-                contentPadding = PaddingValues(horizontal = horizontalInset, vertical = 8.dp),
+                state = pager,
+                pageSize = PageSize.Fixed(width),
+                contentPadding = PaddingValues(horizontal = (maxWidth - width) / 2, vertical = 10.dp),
                 pageSpacing = 14.dp,
-                beyondViewportPageCount = 1,
-                flingBehavior = PagerDefaults.flingBehavior(
-                    state = pagerState,
-                    snapPositionalThreshold = 0.25f,
-                ),
+                key = { styles[it].name },
                 modifier = Modifier.fillMaxWidth(),
-            ) { page ->
-                val style = styles[page]
-                val isSelected = style == selected
-                val isCentered = pagerState.currentPage == page
-                PlayerCarouselCard(
-                    style = style,
-                    isSelected = isSelected,
-                    isCentered = isCentered,
-                    backdrop = carouselBackdrop,
-                    pageOffsetProvider = { abs(pagerState.getOffsetDistanceInPages(page)).coerceIn(0f, 1.5f) },
-                    song = previewSong,
-                    onClick = {
-                        if (style != selected) {
-                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                            scope.launch { context.dataStore.edit { it.choosePlayerStyle(style) } }
-                        }
-                        if (pagerState.currentPage != page) {
-                            scope.launch { pagerState.animateScrollToPage(page) }
-                        }
-                    },
+            ) { index ->
+                val style = styles[index]
+                val interaction = remember { MutableInteractionSource() }
+                val pressed by interaction.collectIsPressedAsState()
+                val scale by animateFloatAsState(
+                    if (pressed && !instant) 0.975f else 1f, tween(if (pressed) 80 else 170), label = "playerPress",
                 )
-            }
-        }
-
-        // Restrained frosted white page position dots aligned under the carousel.
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp),
-        ) {
-            styles.forEachIndexed { index, style ->
-                val isActiveStyle = style == selected
-                val isCurrentPage = pagerState.currentPage == index
-                val dotColor by animateColorAsState(
-                    targetValue = when {
-                        isActiveStyle -> Color.White.copy(alpha = 0.94f)
-                        isCurrentPage -> Color.White.copy(alpha = 0.54f)
-                        else -> Color.White.copy(alpha = 0.16f)
-                    },
-                    animationSpec = tween(180),
-                    label = "carouselDot",
-                )
+                val shape = RoundedCornerShape(width * 0.115f)
                 Box(
-                    Modifier
-                        .size(width = if (isCurrentPage) 14.dp else 5.dp, height = 5.dp)
-                        .clip(CircleShape)
-                        .background(dotColor),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlayerCarouselCard(
-    style: PlayerStyle,
-    isSelected: Boolean,
-    isCentered: Boolean,
-    backdrop: LayerBackdrop,
-    pageOffsetProvider: () -> Float,
-    song: StyleSong,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val press = rememberGlassPress(interaction)
-    val labelColor by animateColorAsState(
-        targetValue = when {
-            isSelected -> Color.White
-            isCentered -> Color.White.copy(alpha = 0.88f)
-            else -> Color.White.copy(alpha = 0.56f)
-        },
-        animationSpec = tween(200),
-        label = "playerCarouselLabel",
-    )
-    val cardShape = RoundedCornerShape(22.dp)
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                val d = pageOffsetProvider().coerceAtMost(1f)
-                val s = lerp(1f, 0.91f, d)
-                scaleX = s
-                scaleY = s
-                alpha = lerp(1f, 0.64f, d)
-            }
-            .semantics { this.selected = isSelected }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.RadioButton,
-                onClick = onClick,
-            ),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(PreviewCardAspect)
-                .glassPressScale(press, 0.03f)
-                .clip(cardShape)
-                .liquidGlass(
-                    shape = cardShape,
-                    kind = if (isSelected) GlassKind.Clear else GlassKind.Regular,
-                    tint = if (isSelected) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.03f),
-                    backdrop = backdrop,
-                    shadow = isSelected,
-                    pressProgress = { press.value },
-                )
-                .border(
-                    width = if (isSelected) 1.5.dp else 1.dp,
-                    brush = if (isSelected) GlassSelectedRim else GlassIdleRim,
-                    shape = cardShape,
-                )
-                .padding(5.dp),
-        ) {
-            ScaledPlayerViewport(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(17.dp))
-                    .background(Color(0xFF0A0A0C)),
-            ) {
-                FaithfulPlayerPreview(style = style, song = song)
-            }
-
-            if (isSelected) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .liquidGlass(
-                            shape = CircleShape,
-                            kind = GlassKind.Clear,
-                            tint = Color.White.copy(alpha = 0.24f),
-                            backdrop = backdrop,
-                            shadow = false,
-                        )
-                        .border(1.dp, Color.White.copy(alpha = 0.56f), CircleShape),
+                    Modifier.fillMaxWidth().aspectRatio(0.51f)
+                        .graphicsLayer {
+                            val distance = abs(pager.getOffsetDistanceInPages(index)).coerceAtMost(1f)
+                            val zoom = if (instant) 1f else scale * (1f - 0.105f * distance)
+                            scaleX = zoom
+                            scaleY = zoom
+                            alpha = if (instant) 1f else 1f - 0.46f * distance
+                        }
+                        .clip(shape).background(Color(0xFF151517))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), shape),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = "Active",
-                        tint = Color.White,
-                        modifier = Modifier.size(13.dp),
+                    ScaledPlayerViewport(Modifier.fillMaxSize().clearAndSetSemantics { }) {
+                        FaithfulPlayerPreview(style, song, animatePreview = pager.settledPage == index)
+                    }
+                    Box(
+                        Modifier.matchParentSize().semantics { contentDescription = style.title }
+                            .selectable(
+                                selected = selected == style,
+                                interactionSource = interaction,
+                                indication = null,
+                                role = Role.RadioButton,
+                                onClick = { choose(style) },
+                            ),
                     )
                 }
             }
         }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-            modifier = Modifier.padding(top = 8.dp),
-        ) {
-            Text(
-                text = style.title,
-                fontFamily = InterText,
-                fontSize = 13.sp,
-                fontWeight = if (isSelected || isCentered) FontWeight.SemiBold else FontWeight.Medium,
-                color = labelColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-            if (isSelected) {
-                Box(
-                    Modifier
-                        .size(5.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.9f)),
-                )
+        Canvas(Modifier.size(100.dp, 18.dp)) {
+            val gap = 13.dp.toPx()
+            val start = center.x - gap * (styles.size - 1) / 2f
+            repeat(styles.size) { i ->
+                drawCircle(colors.label.copy(alpha = 0.22f), 2.5.dp.toPx(), center.copy(x = start + i * gap))
+            }
+            val position = pager.currentPage + if (instant) 0f else pager.currentPageOffsetFraction
+            val sign = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) -1 else 1
+            drawCircle(colors.label, 3.5.dp.toPx(), center.copy(x = center.x + sign * (position - styles.lastIndex / 2f) * gap))
+        }
+        AnimatedContent(
+            targetState = focused to active,
+            transitionSpec = {
+                (fadeIn(tween(if (instant) 0 else 160)) togetherWith fadeOut(tween(if (instant) 0 else 90))).using(null)
+            },
+            contentAlignment = Alignment.Center,
+            label = "styleName",
+        ) { (style, applied) ->
+            Row(
+                Modifier.padding(top = 10.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(style.title, style = LiquidTypography.title2, color = colors.label)
+                if (applied) Icon(Icons.Rounded.Check, "Selected", tint = colors.accent, modifier = Modifier.size(22.dp))
             }
         }
-    }
-}
-
-@Composable
-internal fun PlayerStylePreview(style: PlayerStyle) {
-    val song = rememberCustomisePreviewSong()
-    ScaledPlayerViewport(
-        modifier = Modifier
-            .fillMaxSize()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF0A0A0C)),
-    ) {
-        FaithfulPlayerPreview(style = style, song = song)
+        if (!active) {
+            LiquidButton("Use ${focused.title}", { choose(focused) }, Modifier.padding(horizontal = 20.dp).fillMaxWidth(), tone = ButtonTone.Filled)
+        } else if (onEdit != null) {
+            LiquidButton("Edit player", onEdit, Modifier.padding(horizontal = 20.dp).fillMaxWidth(), contentColor = colors.label)
+        }
+        options(focused)
     }
 }

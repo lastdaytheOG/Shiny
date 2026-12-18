@@ -18,10 +18,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.runtime.LaunchedEffect
+import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -41,7 +47,6 @@ import com.shiny.music.BuildConfig
 import com.shiny.music.ui.liquid.Hairline
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidTypography
-import com.shiny.music.ui.liquid.liquidPanel
 @Composable
 fun WhatsNewScreen(navController: NavController) {
     val latest = ShinyReleases.first()
@@ -52,12 +57,14 @@ fun WhatsNewScreen(navController: NavController) {
 
         if (latest.featured.isNotEmpty()) {
             item(key = "featured") {
-                SettingsSection(title = "Featured") {
+                SettingsSection {
                     latest.featured.forEachIndexed { index, highlight ->
-                        FeaturedRow(
-                            number = index + 1,
-                            highlight = highlight,
+                        val route = highlight.route
+                        if (route == null) Note(highlight.text) else SettingsNavRow(
+                            title = highlight.title,
+                            subtitle = highlight.text,
                             divider = index != latest.featured.lastIndex,
+                            onClick = { navController.navigate(route) { launchSingleTop = true } },
                         )
                     }
                 }
@@ -82,82 +89,43 @@ fun WhatsNewScreen(navController: NavController) {
 
 @Composable
 private fun ReleaseHero(release: Release) {
-    val colors = Liquid.colors
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = SettingsGutter)
-            .padding(top = 8.dp, bottom = 4.dp)
-            .liquidPanel(fill = colors.accent.copy(alpha = 0.08f))
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+    val reduced = rememberReducedMotion()
+    val entry = remember { androidx.compose.animation.core.Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(reduced) {
+        if (reduced) entry.snapTo(1f)
+        else entry.animateTo(1f, androidx.compose.animation.core.tween(950))
+    }
+    val spectrum = remember { listOf(Color(0xFF9388FF), Color(0xFFFF83C2), Color(0xFFFFCA97)) }
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = SettingsCardMargin).padding(top = 10.dp)
+            .clip(RoundedCornerShape(26.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF170E2E), Color(0xFF482452), Color(0xFF251534)))),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(colors.accent.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            Column(Modifier.padding(start = 12.dp)) {
-                Text(
-                    text = if (release.version == BuildConfig.VERSION_NAME) "CURRENT VERSION" else "LATEST VERSION",
-                    style = LiquidTypography.caption1.copy(fontWeight = FontWeight.SemiBold),
-                    letterSpacing = 0.9.sp,
-                    color = colors.accent,
-                )
-                Text(
-                    text = "Version ${release.version}",
-                    style = LiquidTypography.title1,
-                    color = colors.label,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
+        Canvas(Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            val path = Path()
+            val brush = Brush.horizontalGradient(spectrum)
+            val p = entry.value
+            repeat(32) { index ->
+                val t = index / 31f
+                path.reset()
+                path.moveTo(-w * 0.1f, h * (0.88f + t * 0.28f))
+                path.cubicTo(w * 0.52f, h * (1.38f - t * 0.6f), w * 0.68f,
+                    h * (0.86f - p * 1.12f + t * 0.78f), w * 1.1f, h * (0.38f - t * 0.45f))
+                drawPath(path, brush, alpha = p * (0.7f - t * 0.44f), style = Stroke(width = 0.85.dp.toPx()))
             }
         }
-        release.summary?.let {
-            Text(
-                text = it,
-                style = LiquidTypography.callout,
-                color = colors.secondaryLabel,
-                modifier = Modifier.padding(top = 14.dp),
-            )
+        Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 24.dp, bottom = 52.dp)) {
+            Text(if (release.version == BuildConfig.VERSION_NAME) "Current version" else "Latest version",
+                style = LiquidTypography.subheadline, color = Color(0xFFFFCEE6))
+            Text(release.version, style = LiquidTypography.largeTitle.copy(fontSize = 54.sp, lineHeight = 62.sp),
+                color = Color.White)
         }
     }
-}
-
-@Composable
-private fun FeaturedRow(number: Int, highlight: Highlight, divider: Boolean) {
-    val colors = Liquid.colors
-    Box(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = SettingsGutter, vertical = 14.dp),
-        ) {
-            Text(
-                text = number.toString().padStart(2, '0'),
-                style = LiquidTypography.title3.copy(fontWeight = FontWeight.Bold),
-                color = colors.accent,
-                modifier = Modifier.widthIn(min = 38.dp),
-            )
-            Column(Modifier.weight(1f)) {
-                Text(text = highlight.title, style = LiquidTypography.headline, color = colors.label)
-                Text(
-                    text = highlight.text,
-                    style = LiquidTypography.subheadline,
-                    color = colors.secondaryLabel,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
-            }
-        }
-        if (divider) Hairline(Modifier.align(Alignment.BottomStart), startIndent = SettingsGutter + 38.dp)
+    release.summary?.let {
+        Text(it, style = LiquidTypography.title3, color = Liquid.colors.label,
+            modifier = Modifier.padding(horizontal = SettingsGutter).padding(top = 18.dp))
     }
 }
 

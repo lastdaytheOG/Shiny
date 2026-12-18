@@ -1,75 +1,87 @@
 package com.shiny.music.ui.liquid.settings
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.edit
 import androidx.navigation.NavController
 import com.shiny.music.LocalPlayerConnection
+import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidPrefs
-import com.shiny.music.ui.liquid.customize.CustomizePrefs
+import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
+import com.shiny.music.ui.liquid.customize.CustomizeLook
+import com.shiny.music.ui.liquid.customize.LocalPreviewArtist
+import com.shiny.music.ui.liquid.customize.LocalPreviewArtwork
+import com.shiny.music.ui.liquid.customize.LocalPreviewTitle
 import com.shiny.music.ui.liquid.customize.PlayerStyle
 import com.shiny.music.ui.liquid.customize.PlayerStylePrefs
 import com.shiny.music.ui.liquid.customize.PlayerStyleTiles
-import com.shiny.music.ui.liquid.customize.LocalPreviewArtwork
-import com.shiny.music.ui.liquid.customize.LocalPreviewArtist
-import com.shiny.music.ui.liquid.customize.LocalPreviewTitle
+import com.shiny.music.ui.liquid.customize.choosePlayerStyle
 import com.shiny.music.ui.liquid.customize.rememberPlayerStyle
+import com.shiny.music.ui.liquid.player.studio.PlayerStudioRequests
+import com.shiny.music.utils.dataStore
 import com.shiny.music.utils.rememberPreference
+import kotlinx.coroutines.launch
 
 @Composable
 fun PlayerStylesScreen(navController: NavController) {
     val style by rememberPlayerStyle()
-    val rounding by rememberPreference(CustomizePrefs.CoverRounding, CustomizePrefs.CoverRoundingDefault)
-    val playerConnection = LocalPlayerConnection.current
-    val metadata = playerConnection?.mediaMetadata?.collectAsState()?.value
-
+    val connection = LocalPlayerConnection.current
+    val metadata = connection?.mediaMetadata?.collectAsState()?.value
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val instant = rememberReducedMotion() || !CustomizeLook.animations
     CompositionLocalProvider(
         LocalPreviewArtwork provides metadata?.thumbnailUrl,
-        LocalPreviewTitle provides (metadata?.title?.takeIf { it.isNotBlank() } ?: "Shiny Music"),
-        LocalPreviewArtist provides (metadata?.artists?.joinToString { it.name }.orEmpty()),
+        LocalPreviewTitle provides (metadata?.title ?: "Shiny Music"),
+        LocalPreviewArtist provides metadata?.artists?.joinToString { it.name }.orEmpty(),
     ) {
-    SettingsPage(title = "Player styles", navController = navController) {
-        item(key = "preview") {
-            AnimatedContent(
-                targetState = style,
-                transitionSpec = {
-                    val direction = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                    (slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 430f)) { direction * it / 8 } + fadeIn(tween(140)))
-                        .togetherWith(slideOutHorizontally(tween(110)) { -direction * it / 10 } + fadeOut(tween(80)))
-                },
-                label = "playerStyleShowcase",
-            ) { shown -> PlayerStyleShowcase(shown, rounding, metadata) }
-        }
-
-        item(key = "styles") {
-            SettingsSection(title = "Choose a player") {
-                PlayerStyleTiles(selected = style)
+        SettingsPage(title = "Player styles", navController = navController, background = Liquid.colors.background) {
+            item("gallery") {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                    PlayerStyleTiles(
+                        selected = style,
+                        modifier = Modifier.widthIn(max = 600.dp),
+                        onSelect = { choice -> scope.launch { context.dataStore.edit { it.choosePlayerStyle(choice) } } },
+                        onEdit = if (metadata != null && connection?.player?.currentMediaItem != null) {
+                            { PlayerStudioRequests.request() }
+                        } else null,
+                        options = { focused ->
+                            AnimatedContent(
+                                targetState = focused,
+                                transitionSpec = {
+                                    (fadeIn(tween(if (instant) 0 else 180)) togetherWith
+                                        fadeOut(tween(if (instant) 0 else 100))).using(null)
+                                },
+                                label = "playerOptions",
+                            ) { current ->
+                                Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+                                    StyleOptions(current, navController)
+                                }
+                            }
+                        },
+                    )
+                }
             }
+            item("tail") { SettingsTailSpace() }
         }
-
-        item(key = "options_${style.name}") {
-            AnimatedContent(
-                targetState = style,
-                transitionSpec = {
-                    (fadeIn(tween(180)) + androidx.compose.animation.scaleIn(spring(dampingRatio = 0.9f, stiffness = 500f), initialScale = 0.985f))
-                        .togetherWith(fadeOut(tween(120)))
-                },
-                label = "playerStyleOptions",
-            ) { shown -> StyleOptions(shown, navController) }
-        }
-
-        item(key = "tail") { SettingsTailSpace() }
-    }
     }
 }
 
@@ -79,7 +91,7 @@ private fun StyleOptions(style: PlayerStyle, navController: NavController) {
         PlayerStyle.Shiny -> {
             var volume by rememberPreference(LiquidPrefs.ShowVolume, true)
             var breathe by rememberPreference(LiquidPrefs.ArtworkBreathe, true)
-            SettingsSection(title = "${style.title} options") {
+            Column {
                 SettingsToggleRow(
                     title = "Volume slider",
                     checked = volume,
@@ -100,7 +112,7 @@ private fun StyleOptions(style: PlayerStyle, navController: NavController) {
         PlayerStyle.Turntable -> {
             var spin by rememberPreference(PlayerStylePrefs.TurntableSpin, true)
             var armSeeks by rememberPreference(PlayerStylePrefs.TurntableArmSeeks, true)
-            SettingsSection(title = "Turntable options") {
+            Column {
                 SettingsToggleRow(
                     title = "Record spins",
                     checked = spin,
@@ -117,7 +129,7 @@ private fun StyleOptions(style: PlayerStyle, navController: NavController) {
         PlayerStyle.PosterRing, PlayerStyle.Dial -> Unit
         PlayerStyle.Poster -> {
             var words by rememberPreference(PlayerStylePrefs.PosterWords, true)
-            SettingsSection(title = "Poster options") {
+            Column {
                 SettingsToggleRow(
                     title = "Sing the words",
                     checked = words,
@@ -132,7 +144,7 @@ private fun StyleOptions(style: PlayerStyle, navController: NavController) {
             var night by rememberPreference(PlayerStylePrefs.BedsideNight, true)
             var awake by rememberPreference(PlayerStylePrefs.BedsideAwake, true)
             var clockTile by rememberPreference(PlayerStylePrefs.BedsideClockTile, true)
-            SettingsSection(title = "Bedside options") {
+            Column {
                 SettingsToggleRow(
                     title = "24-hour clock",
                     checked = h24,

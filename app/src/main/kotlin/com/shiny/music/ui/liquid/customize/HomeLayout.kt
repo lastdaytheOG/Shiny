@@ -40,6 +40,9 @@ enum class HomePart(
     fun shownWith(changed: Set<String>, style: HomeStyle): Boolean =
         (parentFor(style)?.shownWith(changed, style) ?: true) && ownShownWith(changed, style)
 
+    fun isPinnedTop(style: HomeStyle): Boolean =
+        this == Top && (style == HomeStyle.Hero || style == HomeStyle.Poster)
+
     fun label(style: HomeStyle): String = when {
         this == Top -> style.title
         this == History && style == HomeStyle.HopIn -> "History"
@@ -79,7 +82,12 @@ object HomeLayoutPrefs {
             .mapNotNull { token -> byName[token.trim()] }
             .distinct()
         val combined = parsed + HomePart.entries.filterNot { it in parsed }
-        val topParts = combined.filter { it.parentFor(style) == null }
+        val rawTopParts = combined.filter { it.parentFor(style) == null }
+        val topParts = if (style == HomeStyle.Hero || style == HomeStyle.Poster) {
+            rawTopParts.filter { it == HomePart.Top } + rawTopParts.filterNot { it == HomePart.Top }
+        } else {
+            rawTopParts
+        }
         return buildList(HomePart.entries.size) {
             topParts.forEach { parent ->
                 add(parent)
@@ -102,6 +110,7 @@ object HomeLayoutPrefs {
      */
     fun movePart(parts: List<HomePart>, moving: HomePart, target: HomePart, style: HomeStyle): List<HomePart> {
         if (moving == target) return parts
+        if (moving.isPinnedTop(style) || target.isPinnedTop(style)) return decodeOrder(encodeOrder(parts), style)
         val parent = moving.parentFor(style)
         if (parent != target.parentFor(style)) return parts
         val normalized = decodeOrder(encodeOrder(parts), style)

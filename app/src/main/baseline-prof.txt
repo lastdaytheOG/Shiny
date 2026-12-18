@@ -15,3 +15,6 @@ HSPLcom/shiny/music/ui/liquid/screens/**;->**(**)**
 Lcom/shiny/music/ui/liquid/screens/**;
 HSPLcom/shiny/music/ui/component/backdrop/**;->**(**)**
 Lcom/shiny/music/ui/component/backdrop/**;
+HPLcom/shiny/music/ui/liquid/shell/**;->**(**)**
+HPLcom/shiny/music/home/HomeFeedBuilder**;->**(**)**
+HPLcom/shiny/music/ui/theme/MotionKt**;->**(**)**

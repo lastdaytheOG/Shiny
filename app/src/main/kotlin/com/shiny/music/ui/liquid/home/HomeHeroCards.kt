@@ -23,7 +23,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private fun line(title: String, artists: String) = if (artists.isBlank()) title else "$title - $artists"
+private fun line(title: String, artists: String) =
+    listOf(homeTitle(title), homeByline(artists)).filter { it.isNotBlank() }.joinToString(" \u00b7 ")
 
 private fun Song.card(key: String, label: String, actions: LiquidActions) = HeroCard(
     key = key,

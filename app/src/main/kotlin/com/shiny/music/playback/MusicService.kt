@@ -968,11 +968,16 @@ class MusicService :
         dataStore.data
             .map { (it.getOrNull(SkipSilenceKey) ?: false) to (it.getOrNull(SkipSilenceInstantKey) ?: false) }
             .distinctUntilChanged()
-            .collectLatest(scope) { (skipSilence, instantSkip) ->
-                player.skipSilenceEnabled = skipSilence
-                secondaryPlayer?.skipSilenceEnabled = skipSilence
+            .combine(together.state.map { it.following }.distinctUntilChanged()) { pair, following ->
+                pair to following
+            }
+            .collectLatest(scope) { (pair, following) ->
+                val (skipSilence, instantSkip) = pair
+                val effectiveSkip = skipSilence && !following
+                player.skipSilenceEnabled = effectiveSkip
+                secondaryPlayer?.skipSilenceEnabled = effectiveSkip
 
-                val enableInstant = skipSilence && instantSkip
+                val enableInstant = effectiveSkip && instantSkip
                 instantSilenceSkipEnabled.value = enableInstant
 
                 playerSilenceProcessors.values.forEach { processor ->
@@ -1195,7 +1200,7 @@ class MusicService :
                 ) false
                 else cachedAudioOffload
             )
-            skipSilenceEnabled = cachedSkipSilence
+            skipSilenceEnabled = cachedSkipSilence && !together.isFollowing
             listenRecorders[this] = ListenRecorder(
                 player = this,
                 database = database,
@@ -1318,6 +1323,17 @@ class MusicService :
             }
         }
     }
+
+    fun isInternalPlaybackHold(): Boolean =
+        wasPlayingBeforeAudioFocusLoss ||
+            callHoldJob?.isActive == true ||
+            isPausedByVolumeMute ||
+            retryJob?.isActive == true
+
+    fun isRetryingPlayback(mediaId: String): Boolean =
+        retryJob?.isActive == true && player.currentMediaItem?.mediaId == mediaId
+
+    fun ensureAudioFocusForPlayback(): Boolean = !isPhoneCallActive() && requestAudioFocus()
 
     private fun requestAudioFocus(): Boolean {
         if (hasAudioFocus) return true
@@ -3225,8 +3241,14 @@ class MusicService :
         why: String = "recoveryFailed",
         unavailable: Boolean = false,
     ) {
+        val mediaId = player.currentMediaItem?.mediaId
         val title = player.currentMediaItem?.mediaMetadata?.title?.toString()
-        val skipped = if (cachedAutoSkipNextOnError) {
+        val skipped = if (!together.shouldSkipOnError()) {
+            Timber.tag(TAG).d("Following Together session; holding instead of auto-skipping failed track")
+            together.onGuestTrackFailed(mediaId)
+            stopOnError()
+            false
+        } else if (cachedAutoSkipNextOnError) {
             Timber.tag(TAG).d("All recovery attempts exhausted, auto-skipping to next track")
             skipOnError()
         } else {
@@ -3281,7 +3303,7 @@ class MusicService :
     private var isSilenceSkipping = false
 
     private fun handleLongSilenceDetected() {
-        if (!instantSilenceSkipEnabled.value) return
+        if (!instantSilenceSkipEnabled.value || together.isFollowing) return
         if (silenceSkipJob?.isActive == true) return
 
         silenceSkipJob = scope.launch {
@@ -4131,7 +4153,7 @@ class MusicService :
         crossfadeTriggerJob?.cancel()
         crossfadeTriggerJob = null
         releasePrebuffered()
-        if (!crossfadeEnabled) return
+        if (!crossfadeEnabled || together.isFollowing) return
         val overlap = effectiveOverlapMs(player.duration) ?: return
         if (crossfadeGapless && isNextItemGapless()) return
         if (!player.hasNextMediaItem() && player.repeatMode != REPEAT_MODE_ONE) return

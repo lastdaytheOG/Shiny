@@ -261,7 +261,7 @@ internal fun rememberReveal(key: String, seen: MutableSet<String>, reduceMotion:
         seen.add(key)
         progress.animateTo(1f, tween(RevealMs, delayMillis = HomeReveal.burstDelay(), easing = RevealEasing))
     }
-    val rise = with(LocalDensity.current) { 20.dp.toPx() }
+    val rise = with(LocalDensity.current) { 10.dp.toPx() }
     return Modifier.graphicsLayer {
         alpha = progress.value
         translationY = (1f - progress.value) * rise
@@ -269,7 +269,7 @@ internal fun rememberReveal(key: String, seen: MutableSet<String>, reduceMotion:
 }
 
 internal val RevealEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-internal const val RevealMs = 520
+internal const val RevealMs = 330
 
 // reveals that start together (a page of rows landing at once) go one after another
 internal object HomeReveal {
@@ -294,24 +294,28 @@ internal object HomeReveal {
             burstAt = now
             burst = 0
         }
-        return minOf(burst++, 6) * 60
+        return minOf(burst++, 3) * 32
     }
 }
 
 // a card fades and rises the first time it shows, each a beat after the one before it
 @Composable
 internal fun Modifier.cardReveal(key: String, index: Int): Modifier {
+    if (com.shiny.music.ui.liquid.appearance.rememberReducedMotion() ||
+        !com.shiny.music.ui.liquid.customize.CustomizeLook.animations) return this
     val already = remember(key) { key in HomeReveal.seenCards }
     if (already) return this
     val progress = remember(key) { Animatable(0f) }
     LaunchedEffect(key) {
         HomeReveal.markCardSeen(key)
-        progress.animateTo(1f, tween(RevealMs, delayMillis = minOf(index, 4) * 60, easing = RevealEasing))
+        progress.animateTo(1f, tween(RevealMs, delayMillis = minOf(index, 3) * 28, easing = RevealEasing))
     }
-    val rise = with(LocalDensity.current) { 20.dp.toPx() }
+    val rise = with(LocalDensity.current) { 10.dp.toPx() }
     return graphicsLayer {
         alpha = progress.value
         translationY = (1f - progress.value) * rise
+        scaleX = 0.975f + progress.value * 0.025f
+        scaleY = scaleX
     }
 }
 
@@ -326,12 +330,13 @@ internal fun Modifier.heroScrollAway(progress: () -> Float): Modifier = graphics
     alpha = 1f - smoothstep(0.2f, 0.85f, p)
     // softens as it goes, from just past rest to a little over half way
     val soft = 30f * smoothstep(HeroStillFrom, 0.55f, p)
-    renderEffect = if (soft > 0.5f && com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur) BlurEffectCache.get(soft) else null
+    renderEffect = if (alpha > 0f && soft > 0.5f && com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur) BlurEffectCache.get(soft) else null
 }.drawWithContent {
-    drawContent()
     val p = progress()
+    if (p >= 0.85f) return@drawWithContent
+    drawContent()
     if (p > 0f) drawRect(Color.Black.copy(alpha = 0.22f * p))
-}
+}.graphicsLayer()
 
 private fun smoothstep(from: Float, to: Float, x: Float): Float {
     val t = ((x - from) / (to - from)).coerceIn(0f, 1f)
@@ -442,7 +447,9 @@ internal fun HeroCarousel(
         val raw = (i - hero.pos.value) % n
         return ((raw + n + n / 2f) % n) - n / 2f
     }
-    val visible by remember(n) { derivedStateOf { (0 until n).filter { abs(distance(it)) < 0.999f } } }
+    val visible by remember(hero, n) { derivedStateOf { (0 until n).filter { abs(distance(it)) < 0.999f } } }
+    val latestProgress by androidx.compose.runtime.rememberUpdatedState(scrollProgress)
+    val nearTop by remember { derivedStateOf { latestProgress() < HeroStillFrom } }
 
     val context = LocalContext.current
     val covered by LocalPageCovered.current
@@ -452,7 +459,7 @@ internal fun HeroCarousel(
         while (true) {
             delay(7_000L)
             // Paused while scrolled away so the showcase stays still behind the fading chrome.
-            if (scrollProgress() > HeroStillFrom) continue
+            if (!nearTop) continue
             hero.pos.animateTo(hero.pos.value.roundToInt() + 1f, HeroFade)
         }
     }
@@ -528,6 +535,7 @@ internal fun HeroCarousel(
         visible.forEach { index ->
             val card = cards[index]
             key(card.key) {
+                val centered by remember(hero, index, n) { derivedStateOf { abs(distance(index)) < 0.05f } }
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -545,7 +553,7 @@ internal fun HeroCarousel(
                         card = card,
                         playing = playing && isPlaying,
                         immersive = immersive,
-                        motionAllowed = !reduceMotion && !dragging && !covered && scrollProgress() < HeroStillFrom && abs(distance(index)) < 0.05f,
+                        motionAllowed = !reduceMotion && !dragging && !covered && nearTop && centered,
                         onPlay = { if (playing) actions.togglePlayPause() else card.play() },
                     )
                 }
@@ -569,7 +577,7 @@ private val HeroPillFill = Color.White.copy(alpha = 0.82f)
 private val HeroPillInk = Color(0xFF1F1F23)
 
 @Composable
-private fun HeroArtSlide(
+internal fun HeroArtSlide(
     card: HeroCard,
     playing: Boolean,
     immersive: Boolean,

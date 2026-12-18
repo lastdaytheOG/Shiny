@@ -29,6 +29,10 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,48 +58,83 @@ constructor(
     private val pagesRead = mutableMapOf<String, Int>()
     private var loadingMore: Job? = null
 
+    private val retries = MutableStateFlow(0)
+    var failed by mutableStateOf(false)
+        private set
+    var moreFailed by mutableStateOf(false)
+        private set
+
+    fun retry() { retries.value++ }
+
     init {
         viewModelScope.launch {
-            filter.collect { filter ->
-                if (filter == null) {
-                    if (summary == null) {
-                        YouTube
-                            .searchSummary(query)
-                            .onSuccess {
-                                val hideExplicit = context.dataStore.get(HideExplicitKey, false)
-                                val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
-                                val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
-                                val page = it.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs).filterYoutubeShorts(hideYoutubeShorts)
-                                summary = withContext(Dispatchers.Default) { SearchResults.summary(query, page) }
-                                    .also { ranked -> SearchResults.log(ranked.report) }
-                            }.onFailure {
-                                reportException(it)
-                            }
-                    }
-                } else {
-                    if (viewStateMap[filter.value] == null) {
-                        YouTube
-                            .search(query, filter)
-                            .onSuccess { result ->
-                                corrections[filter.value] = result.correctedQuery
-                                viewStateMap[filter.value] = collect(filter, emptyList(), result)
-                            }.onFailure {
-                                reportException(it)
-                            }
-                    }
+            combine(filter, retries) { selected, _ -> selected }.collectLatest { selected ->
+                loadingMore?.cancel()
+                failed = false
+                moreFailed = false
+                val filter = selected
+                try {
+                    withTimeoutOrNull(12000L) { load(filter) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    reportException(e)
                 }
+                failed = if (filter == null) summary == null else viewStateMap[filter.value] == null
             }
         }
     }
 
-    fun loadMore() {
+    private suspend fun load(filter: YouTube.SearchFilter?) {
+        if (filter == null) {
+            if (summary == null) {
+                YouTube
+                    .searchSummary(query)
+                    .onSuccess {
+                        val hideExplicit = context.dataStore.get(HideExplicitKey, false)
+                        val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
+                        val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
+                        val page = it.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs).filterYoutubeShorts(hideYoutubeShorts)
+                        summary = withContext(Dispatchers.Default) { SearchResults.summary(query, page) }
+                            .also { ranked -> SearchResults.log(ranked.report) }
+                    }.onFailure {
+                        reportException(it)
+                    }
+            }
+        } else {
+            if (viewStateMap[filter.value] == null) {
+                YouTube
+                    .search(query, filter)
+                    .onSuccess { result ->
+                        corrections[filter.value] = result.correctedQuery
+                        viewStateMap[filter.value] = collect(filter, emptyList(), result)
+                    }.onFailure {
+                        reportException(it)
+                    }
+            }
+        }
+    }
+
+    fun loadMore(retry: Boolean = false) {
+        if (moreFailed && !retry) return
         val filter = filter.value ?: return
         if (loadingMore?.isActive == true) return
         loadingMore = viewModelScope.launch {
             val viewState = viewStateMap[filter.value] ?: return@launch
             val continuation = viewState.continuation ?: return@launch
-            val searchResult = YouTube.searchContinuation(continuation).getOrNull() ?: return@launch
-            viewStateMap[filter.value] = collect(filter, viewState.items, searchResult)
+            moreFailed = false
+            val page = try {
+                withTimeoutOrNull(12000L) {
+                    val result = YouTube.searchContinuation(continuation).getOrNull() ?: return@withTimeoutOrNull null
+                    collect(filter, viewState.items, result)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reportException(e)
+                null
+            }
+            if (page == null) moreFailed = true else viewStateMap[filter.value] = page
         }
     }
 

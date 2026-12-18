@@ -1,6 +1,18 @@
 package com.shiny.music.ui.liquid.discover
 
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import com.shiny.music.ui.liquid.PageMargin
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -19,9 +31,7 @@ import com.shiny.music.discover.ChartRegion
 import com.shiny.music.discover.ChartRegions
 import com.shiny.music.ui.liquid.EmptyState
 import com.shiny.music.ui.liquid.LiquidActions
-import com.shiny.music.ui.liquid.Shelf
 import com.shiny.music.ui.liquid.ShelfGap
-import com.shiny.music.ui.liquid.SongGrid
 import com.shiny.music.viewmodels.DiscoverCharts
 import com.shiny.music.viewmodels.DiscoverViewModel
 
@@ -60,7 +70,7 @@ internal const val DISCOVER_SONGS = "discover/songs"
 internal const val DISCOVER_ALBUMS = "discover/albums"
 internal const val DISCOVER_ARTISTS = "discover/artists"
 
-internal const val ARTIST_SHELF = 8
+internal const val ARTIST_SHELF = 10
 
 internal fun LazyListScope.discoverCharts(
     charts: DiscoverCharts?,
@@ -128,64 +138,66 @@ internal fun LazyListScope.discoverCharts(
         return
     }
 
-    when (selection) {
-        DiscoverChartSelection.Songs -> {
-            val songs = charts.songs.entries
-            item(key = "dc_songs", contentType = "dc_song_grid") {
-                val title = stringResource(R.string.discover_chart_queue_title, ChartRegions.name(charts.region.storefront))
-                val preview = remember(songs) { songs.take(12) }
-                SongGrid(items = preview, key = { it.id }, rows = 3, rowHeight = ChartRowHeight, peek = 36.dp) { entry, _, modifier, last ->
-                    val active = activeId != null && vm.playingId(entry) == activeId
-                    ChartSongRow(
-                        entry = entry,
-                        isActive = active,
-                        isPlaying = isPlaying,
-                        busy = busy == vm.songKey(entry),
-                        onClick = { if (active) ui.actions.togglePlayPause() else vm.playSong(entry, songs, title) },
-                        onMore = { vm.songMenu(entry) },
-                        showSeparator = !last,
-                        startPadding = 0.dp,
-                        highestRank = preview.size,
-                        modifier = modifier,
-                    )
-                }
-            }
-        }
-
-        DiscoverChartSelection.Artists -> {
-            val artists = charts.artists
-            item(key = "dc_artists", contentType = "dc_artist_shelf") {
-                val shown = remember(artists) { artists.take(ARTIST_SHELF).withIndex().toList() }
-                LaunchedEffect(artists) { vm.ensureArtists(artists.take(ARTIST_SHELF)) }
-                BoxWithConstraints {
-                    val width = peekWidth(maxWidth, visible = 3.2f, gap = 14.dp, min = 84.dp, max = 128.dp)
-                    Shelf(items = shown, key = { it.value.key }, gap = 14.dp) { (index, artist) ->
-                        ArtistTile(
-                            artist = artist,
-                            rank = index + 1,
-                            photo = artistItems[artist.key],
-                            busy = busy == vm.artistKey(artist),
-                            onClick = { vm.openArtist(artist) },
-                            width = width,
-                        )
+    item(key = HERO_KEY, contentType = "dc_chart") {
+        AnimatedContent(
+            targetState = selection,
+            transitionSpec = {
+                val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                val ms = if (ui.reduceMotion) 0 else 220
+                ((fadeIn(tween(ms)) + slideInHorizontally(tween(ms)) { direction * it / 10 }) togetherWith
+                    fadeOut(tween(ms / 2))).using(null)
+            },
+            label = "chartSelection",
+        ) { tab ->
+            when (tab) {
+                DiscoverChartSelection.Songs -> {
+                    val songs = charts.songs.entries
+                    val title = stringResource(R.string.discover_chart_queue_title, ChartRegions.name(charts.region.storefront))
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        songs.take(10).forEachIndexed { index, entry ->
+                            val active = activeId != null && vm.playingId(entry) == activeId
+                            val waiting = busy == vm.songKey(entry)
+                            val play: () -> Unit = { if (active) ui.actions.togglePlayPause() else vm.playSong(entry, songs, title) }
+                            if (index == 0) {
+                                ChartHero(entry, active && isPlaying, waiting, ui.heroDrift, play) { vm.songMenu(entry) }
+                            } else {
+                                ChartSongRow(entry, active, isPlaying, waiting, play, { vm.songMenu(entry) },
+                                    showSeparator = false, artworkSize = 52.dp, highestRank = 10)
+                            }
+                        }
                     }
                 }
-            }
-        }
-
-        DiscoverChartSelection.Albums -> {
-            val albums = charts.albums.entries
-            item(key = "dc_albums", contentType = "dc_album_shelf") {
-                BoxWithConstraints {
-                    val preview = remember(albums) { albums.take(8) }
-                    val width = peekWidth(maxWidth, visible = 2.2f, gap = ShelfGap, min = 128.dp, max = 196.dp)
-                    Shelf(items = preview, key = { it.id }) { entry ->
-                        AlbumTile(
-                            entry = entry,
-                            busy = busy == vm.albumKey(entry),
-                            onClick = { vm.openAlbum(entry) },
-                            width = width,
-                        )
+                DiscoverChartSelection.Artists -> {
+                    val artists = charts.artists.take(ARTIST_SHELF)
+                    LaunchedEffect(artists) { vm.ensureArtists(artists) }
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = PageMargin)) {
+                        val columns = if (maxWidth >= 540.dp) 4 else 2
+                        val width = (maxWidth - 20.dp * (columns - 1)) / columns
+                        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                            artists.withIndex().chunked(columns).forEach { group ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                    group.forEach { (index, artist) ->
+                                        ArtistTile(artist, index + 1, artistItems[artist.key], busy == vm.artistKey(artist),
+                                            { vm.openArtist(artist) }, width)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                DiscoverChartSelection.Albums -> {
+                    val state = rememberLazyListState()
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val width = minOf(maxWidth * 0.73f, 324.dp)
+                        LazyRow(
+                            state = state, contentPadding = PaddingValues(horizontal = PageMargin),
+                            horizontalArrangement = Arrangement.spacedBy(ShelfGap),
+                            flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start),
+                        ) {
+                            items(charts.albums.entries.take(10), key = { it.id }) { entry ->
+                                AlbumTile(entry, busy == vm.albumKey(entry), { vm.openAlbum(entry) }, width)
+                            }
+                        }
                     }
                 }
             }

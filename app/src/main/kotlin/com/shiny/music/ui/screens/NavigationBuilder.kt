@@ -385,7 +385,17 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     screen("hub") {
-        com.shiny.music.ui.liquid.settings.ShinyHubScreen(navController)
+        val home: com.shiny.music.viewmodels.HomeViewModel = androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(
+            viewModelStoreOwner = activity as androidx.activity.ComponentActivity,
+        )
+        com.shiny.music.ui.liquid.settings.ShinyHubScreen(navController, home.accountImageUrl.collectAsState().value)
+    }
+
+    screen("settings/profile") {
+        val home: com.shiny.music.viewmodels.HomeViewModel = androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(
+            viewModelStoreOwner = activity as androidx.activity.ComponentActivity,
+        )
+        com.shiny.music.ui.liquid.settings.ListenerProfileScreen(navController, home.accountImageUrl.collectAsState().value)
     }
 
     // Kept as an alias: anything that still points at the old updates page lands on About,

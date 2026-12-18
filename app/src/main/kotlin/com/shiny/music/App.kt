@@ -126,6 +126,7 @@ class App : Application(), SingletonImageLoader.Factory {
         }
 
         applicationScope.launch(Dispatchers.IO) {
+            delay(5_000L)
             runCatching { com.shiny.music.shinymusic.updater.UpdateCheckScheduler.sync(this@App) }
             runCatching { com.shiny.music.intelligence.AudioAnalysisWorker.schedule(this@App) }
         }

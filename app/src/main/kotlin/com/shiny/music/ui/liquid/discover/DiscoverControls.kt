@@ -1,14 +1,10 @@
 package com.shiny.music.ui.liquid.discover
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,7 +49,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.shiny.music.R
 import com.shiny.music.discover.ChartRegion
 import com.shiny.music.discover.ChartRegions
@@ -62,7 +57,6 @@ import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.PageMargin
 import com.shiny.music.ui.liquid.SkeletonBlock
-import com.shiny.music.ui.liquid.artworkRadius
 import kotlinx.coroutines.launch
 
 internal enum class DiscoverChartSelection {
@@ -142,7 +136,7 @@ internal fun DiscoverChartControls(
     onSeeAll: () -> Unit,
 ) {
     val colors = Liquid.colors
-    Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 14.dp)) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -182,7 +176,7 @@ internal fun DiscoverChartControls(
             Text(
                 text = stringResource(R.string.liquid_see_all),
                 style = LiquidTypography.subheadline.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.accent,
+                color = colors.label,
                 maxLines = 1,
                 modifier = Modifier
                     .heightIn(min = 44.dp)
@@ -206,7 +200,7 @@ private fun RegionButton(label: String?, enabled: Boolean, onClick: () -> Unit) 
     Row(
         Modifier
             .widthIn(max = 148.dp)
-            .heightIn(min = 40.dp)
+            .heightIn(min = 36.dp)
             .clip(CircleShape)
             .background(colors.tertiaryFill)
             .combinedClickable(
@@ -225,7 +219,7 @@ private fun RegionButton(label: String?, enabled: Boolean, onClick: () -> Unit) 
             color = if (enabled) colors.label else colors.secondaryLabel,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f, fill = false),
         )
         Icon(
             imageVector = Icons.Rounded.ExpandMore,
@@ -243,55 +237,17 @@ private fun ChartTypeTabs(
     onSelectionChange: (DiscoverChartSelection) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = Liquid.colors
-    Row(
-        modifier
-            .clip(CircleShape)
-            .background(colors.tertiaryFill)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        DiscoverChartSelection.entries.forEach { option ->
-            val selected = selection == option
-            val background by animateColorAsState(
-                targetValue = if (selected) colors.label else Color.Transparent,
-                animationSpec = if (reduceMotion) snap() else spring(stiffness = 700f),
-                label = "discoverTabBackground",
-            )
-            val foreground by animateColorAsState(
-                targetValue = if (selected) colors.background else colors.secondaryLabel,
-                animationSpec = if (reduceMotion) snap() else spring(stiffness = 700f),
-                label = "discoverTabForeground",
-            )
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(36.dp)
-                    .clip(CircleShape)
-                    .background(background)
-                    .selectable(
-                        selected = selected,
-                        role = Role.Tab,
-                        onClick = { onSelectionChange(option) },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(
-                        when (option) {
-                            DiscoverChartSelection.Songs -> R.string.discover_tab_songs
-                            DiscoverChartSelection.Artists -> R.string.discover_tab_artists
-                            DiscoverChartSelection.Albums -> R.string.discover_tab_albums
-                        }
-                    ),
-                    style = LiquidTypography.subheadline.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                    color = foreground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
+    com.shiny.music.ui.liquid.LiquidSegmentedControl(
+        items = listOf(
+            stringResource(R.string.discover_tab_songs),
+            stringResource(R.string.discover_tab_artists),
+            stringResource(R.string.discover_tab_albums),
+        ),
+        selectedIndex = selection.ordinal,
+        onSelect = { onSelectionChange(DiscoverChartSelection.entries[it]) },
+        modifier = modifier.height(42.dp),
+        reduceMotion = reduceMotion,
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)

@@ -61,6 +61,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import com.shiny.music.ui.liquid.screens.LocalSearchFlight
+import com.shiny.music.ui.liquid.screens.SearchFlight
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -86,7 +90,11 @@ import com.shiny.music.ui.liquid.rememberGlassPress
 import com.shiny.music.ui.player.ArtworkAnchor
 import com.shiny.music.ui.player.playerArtworkAnchor
 import com.shiny.music.ui.theme.pressScale
-import kotlinx.coroutines.CoroutineStart
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.lifecycle.repeatOnLifecycle
+import com.shiny.music.extensions.metadata
+import com.shiny.music.ui.utils.resize
+import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -473,14 +481,20 @@ private fun SearchOrb(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val flight = LocalSearchFlight.current
+    val origin = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
     val colors = Liquid.colors
     val interaction = remember { MutableInteractionSource() }
     val press = rememberGlassPress(interaction)
     Box(
         modifier = modifier
+            .onGloballyPositioned { origin[0] = it.boundsInWindow() }
             .glassPressScale(press)
             .liquidGlass(CircleShape, GlassKind.Regular, pressProgress = { press.value })
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .combinedClickable(interactionSource = interaction, indication = null, onClick = {
+                if (!selected) flight?.start("search", Unit, origin[0], SearchFlight.Target.Field)
+                onClick()
+            }),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -510,38 +524,124 @@ fun MiniPlayerAccessory(
     val isPlaying by playerConnection.isPlaying.collectAsState()
     val canSkipNext by playerConnection.canSkipNext.collectAsState()
     val scope = rememberCoroutineScope()
-    val drag = remember { Animatable(0f) }
+    var drag by remember { mutableFloatStateOf(0f) }
+    var settle by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val canSkipPrevious by playerConnection.canSkipPrevious.collectAsState()
+    val nextAllowed by rememberUpdatedState(canSkipNext)
+    val previousAllowed by rememberUpdatedState(canSkipPrevious)
+    val fraction = remember { mutableFloatStateOf(0f) }
+    val fallbackMs = (metadata?.duration ?: 0) * 1000L
+    var neighbour by remember { mutableStateOf<String?>(null) }
+    val player = playerConnection.player
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(player, fallbackMs) {
+        val observer = object : androidx.media3.common.Player.Listener {
+            override fun onEvents(source: androidx.media3.common.Player, events: androidx.media3.common.Player.Events) {
+                val length = source.duration.takeIf { it > 0L } ?: fallbackMs
+                fraction.floatValue = if (length > 0) (source.currentPosition.toFloat() / length).coerceIn(0f, 1f) else 0f
+            }
+        }
+        player.addListener(observer)
+        onDispose { player.removeListener(observer) }
+    }
+    LaunchedEffect(player, lifecycle, metadata?.id, isPlaying, fallbackMs) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            do {
+                val length = player.duration.takeIf { it > 0L } ?: fallbackMs
+                fraction.floatValue = if (length > 0) (player.currentPosition.toFloat() / length).coerceIn(0f, 1f) else 0f
+                if (isPlaying) kotlinx.coroutines.delay(1000)
+            } while (isPlaying)
+        }
+    }
     val interaction = remember { MutableInteractionSource() }
     val press = rememberGlassPress(interaction)
     val thresholdPx = with(density) { 72.dp.toPx() }
+    val openPlayer by rememberUpdatedState(onClick)
+    val currentCompact by rememberUpdatedState(compact)
+    val nextVisible by remember { androidx.compose.runtime.derivedStateOf { currentCompact() < 0.625f } }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     Box(
         modifier = modifier
             .glassPressScale(press, 0.025f)
             .liquidGlass(CircleShape, GlassKind.Regular, pressProgress = { press.value })
-            .pointerInput(Unit) {
-                detectVerticalDragGestures { _, dragAmount ->
-                    if (dragAmount < -12f) onClick()
-                }
+            .drawBehind {
+                val inset = size.height * 0.5f
+                val width = (size.width - 2f * inset).coerceAtLeast(0f)
+                val y = size.height - 1.5.dp.toPx()
+                drawLine(colors.label.copy(alpha = 0.12f), Offset(inset, y), Offset(inset + width, y), 1.5.dp.toPx())
+                drawLine(colors.label.copy(alpha = 0.72f), Offset(inset, y), Offset(inset + width * fraction.floatValue, y), 1.5.dp.toPx())
             }
             .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        val v = drag.value
-                        scope.launch {
-                            if (abs(v) > thresholdPx) {
-                                val direction = if (v < 0) -1f else 1f
-                                drag.animateTo(direction * thresholdPx * 3f, spring(stiffness = 900f))
+                val openDistance = 18.dp.toPx()
+                var travel = 0f
+                var opened = false
+                detectVerticalDragGestures(onDragStart = {
+                    travel = 0f
+                    opened = false
+                }) { _, amount ->
+                    travel += amount
+                    if (!opened && travel <= -openDistance) {
+                        opened = true
+                        openPlayer()
+                    }
+                }
+            }
+            .pointerInput(player, thresholdPx, haptic) {
+                var directionShown = 0
+                val tracker = VelocityTracker()
+                val flingSpeed = 850.dp.toPx()
+                var travel = 0f
+                var startIndex = -1
+                fun settleSwipe(commit: Boolean) {
+                    val direction = if (drag < 0) -1f else 1f
+                    val allowed = if (direction < 0) nextAllowed else previousAllowed
+                    val velocity = if (commit) tracker.calculateVelocity().x * direction else 0f
+                    val flick = velocity >= flingSpeed && abs(drag) >= thresholdPx * 0.32f
+                    val crossed = abs(drag) >= thresholdPx && velocity > -flingSpeed
+                    settle = scope.launch {
+                        if (commit && allowed && (crossed || flick) && startIndex == player.currentMediaItemIndex) {
+                            androidx.compose.animation.core.animate(drag, direction * thresholdPx * 2.4f,
+                                animationSpec = androidx.compose.animation.core.tween(115)) { x, _ -> drag = x }
+                            neighbour = null
+                            val stillAllowed = if (direction < 0) nextAllowed else previousAllowed
+                            if (stillAllowed && startIndex == player.currentMediaItemIndex) {
                                 if (direction < 0) playerConnection.seekToNext() else playerConnection.seekToPrevious()
-                                drag.snapTo(-direction * thresholdPx * 2f)
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                drag = -direction * thresholdPx * 1.5f
                             }
-                            drag.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 520f))
                         }
+                        androidx.compose.animation.core.animate(drag, 0f,
+                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 520f)) { x, _ -> drag = x }
+                        neighbour = null
+                    }
+                }
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        settle?.cancel()
+                        tracker.resetTracking()
+                        startIndex = player.currentMediaItemIndex
+                        travel = 0f
+                        directionShown = 0
+                        neighbour = null
                     },
-                    onDragCancel = { scope.launch { drag.animateTo(0f, spring()) } },
+                    onDragEnd = { settleSwipe(true) },
+                    onDragCancel = { settleSwipe(false) },
                 ) { change, amount ->
                     change.consume()
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) { drag.snapTo(drag.value + amount * 0.9f) }
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    travel += amount
+                    val allowed = if (travel < 0) nextAllowed else previousAllowed
+                    val sign = if (travel < 0f) -1 else 1
+                    if (directionShown != sign) {
+                        directionShown = sign
+                        val index = if (sign < 0) player.nextMediaItemIndex else player.previousMediaItemIndex
+                        neighbour = if (allowed && index in 0 until player.mediaItemCount)
+                            player.getMediaItemAt(index).metadata?.thumbnailUrl?.resize(160, 160) else null
+                    }
+                    val limit = thresholdPx * if (allowed) 2.4f else 0.46f
+                    drag = if (allowed) (travel * 0.9f).coerceIn(-limit, limit)
+                        else travel * 0.25f / (1f + abs(travel) * 0.25f / limit)
                 }
             }
             .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick),
@@ -553,9 +653,13 @@ fun MiniPlayerAccessory(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val miniCorner = 8.dp * com.shiny.music.ui.liquid.customize.CustomizeLook.coverScale
-            Box(Modifier.size(40.dp)) {
+            Box(Modifier.size(40.dp).graphicsLayer {
+                translationX = drag * 0.13f
+                rotationZ = drag / thresholdPx * 2.5f
+            }) {
                 Artwork(
                     model = metadata?.thumbnailUrl,
+                    dissolve = true,
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
                         .fillMaxSize()
@@ -565,6 +669,13 @@ fun MiniPlayerAccessory(
                             cornerRadius = miniCorner,
                         ),
                 )
+                neighbour?.let { cover ->
+                    Artwork(cover, Modifier.fillMaxSize().graphicsLayer {
+                        val p = (abs(drag) / thresholdPx).coerceIn(0f, 1f)
+                        alpha = p
+                        translationX = (if (drag < 0f) 1f else -1f) * (1f - p) * size.width * 0.45f
+                    }, shape = RoundedCornerShape(8.dp), hairline = false, placeholderContent = {})
+                }
                 if (com.shiny.music.ui.liquid.player.SongVideoState.view != com.shiny.music.ui.liquid.player.VideoView.Off) {
                     // lowest claim: it only shows the picture while Now Playing is not
                     val track = com.shiny.music.ui.liquid.player.rememberVideoTrack(
@@ -585,8 +696,8 @@ fun MiniPlayerAccessory(
                     .weight(1f)
                     .padding(start = 11.dp, end = 4.dp)
                     .graphicsLayer {
-                        translationX = drag.value
-                        alpha = (1f - abs(drag.value) / (thresholdPx * 2.4f)).coerceIn(0f, 1f)
+                        translationX = drag
+                        alpha = (1f - abs(drag) / (thresholdPx * 2.4f)).coerceIn(0f, 1f)
                     },
             ) {
                 Text(
@@ -606,6 +717,7 @@ fun MiniPlayerAccessory(
                 )
             }
             ChromeGlyphButton(
+                playing = isPlaying,
                 icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 label = stringResource(if (isPlaying) R.string.pause else R.string.play),
                 onClick = { playerConnection.togglePlayPause() },
@@ -622,7 +734,7 @@ fun MiniPlayerAccessory(
                     label = stringResource(R.string.next),
                     onClick = { playerConnection.seekToNext() },
                     size = 28.dp,
-                    enabled = canSkipNext,
+                    enabled = canSkipNext && nextVisible,
                 )
             }
         }
@@ -638,6 +750,7 @@ private fun ChromeGlyphButton(
     size: Dp,
     enabled: Boolean = true,
     tint: Color = Liquid.colors.label,
+    playing: Boolean? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box(
@@ -647,7 +760,14 @@ private fun ChromeGlyphButton(
             .combinedClickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, label, tint = if (enabled) tint else tint.copy(alpha = 0.3f), modifier = Modifier.size(size))
+        if (playing == null) {
+            Icon(icon, label, tint = if (enabled) tint else tint.copy(alpha = 0.3f), modifier = Modifier.size(size))
+        } else {
+            val morph = androidx.compose.animation.core.animateFloatAsState(if (playing) 0f else 1f, label = "miniPlayback")
+            Box(Modifier.semantics { contentDescription = label }) {
+                com.shiny.music.ui.liquid.player.TransportMark(size, tint) { morph.value }
+            }
+        }
     }
 }
 

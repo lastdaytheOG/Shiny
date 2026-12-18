@@ -6,6 +6,10 @@
     <string name="liquid_top_picks">Top Picks for You</string>
     <string name="liquid_made_for_you">Made for You</string>
     <string name="liquid_recently_played">Recently Played</string>
+    <string name="shiny_your_profile">Your profile</string>
+    <string name="spotify_webview_unavailable">Spotify sign-in could not open. Update Android System WebView or Chrome, then try again.</string>
+    <string name="shiny_profile_link">View profile</string>
+    <string name="shiny_profile_guest">Shiny listener</string>
     <string name="liquid_quick_picks">Quick Picks</string>
     <string name="liquid_pinned">Pinned</string>
     <string name="liquid_rediscover">Rediscover</string>
@@ -81,7 +85,7 @@
     <string name="liquid_lyrics_resync">Sync lyrics</string>
     <string name="liquid_recent_searches">Recent Searches</string>
     <string name="liquid_clear">Clear</string>
-    <string name="liquid_search_placeholder">Artists, Songs, Lyrics, and More</string>
+    <string name="liquid_search_placeholder">Songs, artists, albums, lyrics</string>
     <string name="liquid_top_results">Top Results</string>
 
     <!-- Search -->
@@ -176,9 +180,9 @@
     <string name="onboarding_appearance_subtitle">Start with your preferred theme and glass look. You can adjust this anytime in Settings.</string>
     <string name="onboarding_appearance_continue">Continue</string>
     <string name="onboarding_artists_skip">Skip</string>
-    <string name="onboarding_artists_title">Build your Home</string>
-    <string name="onboarding_artists_subtitle">Select 3 or more artists you love so Shiny can personalize your feed right away.</string>
-    <string name="onboarding_artists_subtitle_country">Select 3 or more artists popular in %1$s to tune your Home feed right away.</string>
+    <string name="onboarding_artists_title">Who do you love?</string>
+    <string name="onboarding_artists_subtitle">Choose an artist to start your mix.</string>
+    <string name="onboarding_artists_subtitle_country">Popular in %1$s. Search for anyone you like.</string>
     <string name="onboarding_artists_search">Search any artist</string>
     <string name="onboarding_artists_loading">Finding artists for you…</string>
     <string name="onboarding_artists_empty">Could not load suggestions. Search above or tap Skip.</string>
@@ -246,7 +250,7 @@
     <string name="home_mix_offline">Offline Mix</string>
     <!-- A Home with no listening behind it. No progress meter, no "unlock": real music, now. -->
     <string name="home_start_device_title">Your Music</string>
-    <string name="home_quiet_title">Nothing to play yet</string>
+    <string name="home_quiet_title">Find your first song</string>
     <string name="home_quiet_body">Search for a song to get started.</string>
     <string name="home_quiet_offline_title">Nothing here offline</string>
     <string name="home_quiet_offline_body">Downloaded songs play here with no connection.</string>
@@ -295,4 +299,19 @@
     <string name="shared_playlist_gone_body">The link may be mistyped or incomplete.</string>
     <string name="shared_playlist_unreachable">Couldn\'t open this playlist</string>
     <string name="shared_playlist_unreachable_body">Check your connection and try again.</string>
+    <string name="search_unavailable">Online results unavailable</string>
+    <string name="search_shiny_online">Online</string>
+    <string name="search_delete">Remove from history</string>
+    <string name="search_fill">Use as search text</string>
+    <string name="search_back">Back</string>
+    <string name="shiny_welcome">Music that feels\nlike you.</string>
+    <string name="shiny_start">Get started</string>
+    <string name="shiny_explore">Explore first</string>
+    <string name="shiny_choose">Choose an artist</string>
+    <string name="shiny_save_failed">Could not save your picks. Check available storage.</string>
+    <string name="shiny_first_mix">Your first mix</string>
+    <string name="shiny_mix_pending">Your picks are saved. Try loading songs again.</string>
+    <string name="stats_elapsed_hm">%1$d h %2$d min</string>
+    <string name="stats_leading_share">%2$d%% of your listening time went to “%1$s”</string>
+    <string name="stats_elapsed_dh">%1$d d %2$d h %3$d min</string>
 </resources>

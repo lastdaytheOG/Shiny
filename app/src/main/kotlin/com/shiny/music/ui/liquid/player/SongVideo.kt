@@ -265,6 +265,7 @@ fun rememberSongVideo(song: MediaMetadata?): SongVideo? {
     LaunchedEffect(song?.id) {
         SongVideoSession.beginSong(song?.id)
     }
+    if (SongVideoState.view == VideoView.Off) return null
     val found by produceState(song?.let { SongVideoLookup.cached(it) }, song?.id) {
         if (song == null) {
             value = null

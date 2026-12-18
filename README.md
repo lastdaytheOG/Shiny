@@ -35,13 +35,21 @@ No ads, no subscription, and no account needed.</p>
 
 <table align="center">
   <tr>
-    <td align="center"><img src="assets/screenshots/home.webp" width="160" alt="Home"/><br/><sub>Home</sub></td>
-    <td align="center"><img src="assets/screenshots/discover.webp" width="160" alt="Discover"/><br/><sub>Discover</sub></td>
-    <td align="center"><img src="assets/screenshots/now-playing.webp" width="160" alt="Now Playing"/><br/><sub>Now Playing</sub></td>
-    <td align="center"><img src="assets/screenshots/queue.webp" width="160" alt="Up Next"/><br/><sub>Up Next</sub></td>
-    <td align="center"><img src="assets/screenshots/together.webp" width="160" alt="Listen Together"/><br/><sub>Listen Together</sub></td>
+    <td align="center"><img src="assets/screenshots/refresh/home.png" width="200" alt="Home with a recommendation and recently played albums"/><br/><sub>Home</sub></td>
+    <td align="center"><img src="assets/screenshots/refresh/discover.png" width="200" alt="Trending songs in Discover"/><br/><sub>Discover</sub></td>
+    <td align="center"><img src="assets/screenshots/refresh/player.png" width="200" alt="Now Playing with artwork and playback controls"/><br/><sub>Now Playing</sub></td>
+    <td align="center"><img src="assets/screenshots/refresh/queue.png" width="200" alt="Playing Next with shuffle, repeat and autoplay"/><br/><sub>Playing Next</sub></td>
   </tr>
 </table>
+
+## What’s new in 1.3.3
+
+- **Your profile** brings together your last 12 songs and your top 10 by listening time.
+- **Minimal** is the new name for the Shortcuts Home style. Your tile order stays intact.
+- **YouTube Music** shows auto-sync status in Integrations and lets you refresh your library manually.
+- **Playback** can start from a verified stream while metadata loads. Partially downloaded tracks can preload too.
+
+[Read the release notes](https://shinymusic.in/#whats-new)
 
 ## Why Shiny
 

@@ -28,6 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.shiny.music.ui.theme.pressScale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -81,9 +84,47 @@ fun LiquidPullDownMenu(
     alignEnd: Boolean = true,
     width: androidx.compose.ui.unit.Dp = 250.dp,
 ) {
+    LiquidMenuPopup(expanded, onDismiss, alignEnd, width) {
+        val colors = Liquid.colors
+        val band = if (colors.isDark) Color.Black.copy(alpha = 0.32f) else Color.Black.copy(alpha = 0.07f)
+        var previousWasItem = false
+        entries.forEach { entry ->
+            when (entry) {
+                is MenuHeader -> {
+                    Text(
+                        entry.title,
+                        style = LiquidTypography.footnote,
+                        color = colors.secondaryLabel,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+                    )
+                    previousWasItem = false
+                }
+                MenuDivider -> {
+                    Box(Modifier.fillMaxWidth().height(8.dp).background(band))
+                    previousWasItem = false
+                }
+                is MenuAction -> {
+                    if (previousWasItem) Hairline()
+                    MenuRow(entry, onDismiss)
+                    previousWasItem = true
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LiquidMenuPopup(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    alignEnd: Boolean,
+    width: androidx.compose.ui.unit.Dp,
+    initialScale: Float = 0.82f,
+    content: @Composable () -> Unit,
+) {
     val visible = remember { MutableTransitionState(false) }
     visible.targetState = expanded
-    if (!visible.currentState && !visible.targetState) return
+    if (visible.isIdle && !visible.targetState) return
 
     val density = LocalDensity.current
     val provider = remember(alignEnd, density) {
@@ -95,7 +136,8 @@ fun LiquidPullDownMenu(
     }
     val colors = Liquid.colors
     val surface = if (colors.isDark) Color(0xFF252527) else Color(0xFFF7F7F8)
-    val band = if (colors.isDark) Color.Black.copy(alpha = 0.32f) else Color.Black.copy(alpha = 0.07f)
+    val instant = com.shiny.music.ui.liquid.appearance.rememberReducedMotion() ||
+        !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
 
     Popup(
         popupPositionProvider = provider,
@@ -104,7 +146,7 @@ fun LiquidPullDownMenu(
     ) {
         val transition = rememberTransition(visible, label = "pullDown")
         val progress by transition.animateFloat(
-            transitionSpec = { if (targetState) spring(dampingRatio = 0.74f, stiffness = 480f) else tween(130) },
+            transitionSpec = { if (instant) tween(0) else if (targetState) spring(dampingRatio = 0.94f, stiffness = 540f) else tween(130) },
             label = "pullDownProgress",
         ) { if (it) 1f else 0f }
         val shape = RoundedCornerShape(22.dp)
@@ -114,14 +156,11 @@ fun LiquidPullDownMenu(
                 .heightIn(max = 460.dp)
                 .graphicsLayer {
                     val p = progress
-                    val scale = 0.35f + 0.65f * p
+                    val scale = initialScale + (1f - initialScale) * p
                     scaleX = scale
                     scaleY = scale
                     alpha = p.coerceIn(0f, 1f)
-                    transformOrigin = TransformOrigin(
-                        pivotFractionX = if (provider.openedFromRight) 1f else 0f,
-                        pivotFractionY = if (provider.opensUp) 1f else 0f,
-                    )
+                    transformOrigin = provider.origin
                     this.shape = shape
                     clip = true
                     shadowElevation = 22.dp.toPx() * p.coerceIn(0f, 1f)
@@ -129,29 +168,7 @@ fun LiquidPullDownMenu(
                 .background(surface)
                 .verticalScroll(rememberScrollState()),
         ) {
-            var previousWasItem = false
-            entries.forEach { entry ->
-                when (entry) {
-                    is MenuHeader -> {
-                        Text(
-                            entry.title,
-                            style = LiquidTypography.footnote,
-                            color = colors.secondaryLabel,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
-                        )
-                        previousWasItem = false
-                    }
-                    MenuDivider -> {
-                        Box(Modifier.fillMaxWidth().height(8.dp).background(band))
-                        previousWasItem = false
-                    }
-                    is MenuAction -> {
-                        if (previousWasItem) Hairline()
-                        MenuRow(entry, onDismiss)
-                        previousWasItem = true
-                    }
-                }
-            }
+            content()
         }
     }
 }
@@ -164,7 +181,8 @@ private fun MenuRow(action: MenuAction, onDismiss: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 46.dp)
+            .heightIn(min = 50.dp)
+            .pressScale(interaction, 0.985f)
             .clickable(interactionSource = interaction, indication = rememberRowHighlight()) {
                 onDismiss()
                 action.onClick()
@@ -198,9 +216,7 @@ private class PullDownPositionProvider(
     private val gapPx: Int,
     private val marginPx: Int,
 ) : PopupPositionProvider {
-    var opensUp = false
-        private set
-    var openedFromRight = alignEnd
+    var origin by mutableStateOf(TransformOrigin.Center)
         private set
 
     override fun calculatePosition(
@@ -210,14 +226,18 @@ private class PullDownPositionProvider(
         popupContentSize: IntSize,
     ): IntOffset {
         val fromRight = alignEnd != (layoutDirection == LayoutDirection.Rtl)
-        openedFromRight = fromRight
         val rawX = if (fromRight) anchorBounds.right - popupContentSize.width else anchorBounds.left
         val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
         val x = rawX.coerceIn(marginPx, maxX)
         val below = anchorBounds.bottom + gapPx
         val above = anchorBounds.top - gapPx - popupContentSize.height
-        opensUp = below + popupContentSize.height > windowSize.height - marginPx && above >= marginPx
-        val y = if (opensUp) above else below.coerceAtMost((windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx))
+        val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
+        val opensUp = below > maxY && anchorBounds.top > windowSize.height - anchorBounds.bottom
+        val y = (if (opensUp) above else below).coerceIn(marginPx, maxY)
+        origin = TransformOrigin(
+            ((anchorBounds.center.x - x).toFloat() / popupContentSize.width.coerceAtLeast(1)).coerceIn(0f, 1f),
+            ((anchorBounds.center.y - y).toFloat() / popupContentSize.height.coerceAtLeast(1)).coerceIn(0f, 1f),
+        )
         return IntOffset(x, y)
     }
 }
@@ -239,9 +259,12 @@ fun LiquidAlert(
 ) {
     val colors = Liquid.colors
     val surface = if (colors.isDark) Color(0xFF2C2C2E) else Color(0xFFF9F9F9)
-    val appear = remember { androidx.compose.animation.core.Animatable(0f) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        appear.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 520f))
+    val instant = com.shiny.music.ui.liquid.appearance.rememberReducedMotion() ||
+        !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
+    val appear = remember { androidx.compose.animation.core.Animatable(if (instant) 1f else 0f) }
+    androidx.compose.runtime.LaunchedEffect(instant) {
+        if (instant) appear.snapTo(1f)
+        else appear.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = 520f))
     }
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
@@ -301,6 +324,7 @@ private fun AlertButton(label: String, container: Color, content: Color, modifie
     Box(
         modifier
             .height(48.dp)
+            .pressScale(interaction, 0.965f)
             .graphicsLayer {
                 shape = androidx.compose.foundation.shape.CircleShape
                 clip = true

@@ -16,8 +16,8 @@ class ReleaseNotesTest {
 
     @Test
     fun `release history is newest first and keeps 1 2 6 and 1 2 5 available`() {
-        assertEquals(listOf("1.2.8", "1.2.7", "1.2.6", "1.2.5"), ShinyReleases.map { it.version })
-        assertEquals("1.2.8", ShinyReleases.first().version)
+        assertEquals(listOf("1.3.3", "1.3.0", "1.2.8", "1.2.7", "1.2.6", "1.2.5"), ShinyReleases.map { it.version })
+        assertEquals("1.3.3", ShinyReleases.first().version)
         assertEquals(5, ShinyReleases.first { it.version == "1.2.6" }.improved.size)
         val previous = ShinyReleases.first { it.version == "1.2.5" }
         assertNotNull(previous.summary)

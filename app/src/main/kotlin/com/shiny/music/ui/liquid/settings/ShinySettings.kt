@@ -287,6 +287,7 @@ fun SettingsRow(
     Box(
         modifier
             .fillMaxWidth()
+            .then(if (clickable) Modifier.pressScale(interaction, 0.985f) else Modifier)
             .then(if (highlighted) Modifier.background(colors.accent.copy(alpha = 0.10f)) else Modifier)
             .combinedClickable(
                 interactionSource = interaction,

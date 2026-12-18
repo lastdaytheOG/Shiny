@@ -3,8 +3,6 @@ package com.shiny.music.ui.liquid.screens
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,7 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -62,7 +59,6 @@ import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.MediaTile
 import com.shiny.music.ui.liquid.PageMargin
 import com.shiny.music.ui.liquid.Shelf
-import com.shiny.music.ui.liquid.ShelfGap
 import com.shiny.music.ui.liquid.artworkRadius
 import com.shiny.music.ui.liquid.SkeletonShelf
 import com.shiny.music.ui.liquid.rememberListState
@@ -120,7 +116,7 @@ fun LiquidNewScreen(
     val notice by discover.notice.collectAsState()
     val artistItems by discover.artistItems.collectAsState()
     val chartsRefreshing by discover.isRefreshing.collectAsState()
-    val reduceMotion = rememberReducedMotion()
+    val reduceMotion = rememberReducedMotion() || !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
     val listState = rememberListState(discover.scroll)
     val pullState = rememberPullToRefreshState()
     val ui = rememberDiscoverUi(discover, actions, reduceMotion, listState)
@@ -189,7 +185,7 @@ fun LiquidNewScreen(
             val visibleSections = current?.sections.orEmpty().filter { section ->
                 when (section) {
                     is FeaturedSection -> section.release.reason == NewReason.Fresh
-                    is YourArtistsSection, is AdjacentSection -> false
+                    is FreshSection, is YourArtistsSection, is AdjacentSection -> false
                     else -> true
                 }
             }
@@ -214,7 +210,6 @@ fun LiquidNewScreen(
                         newSection(
                             section = section,
                             actions = actions,
-                            navController = navController,
                         )
                     }
                 }
@@ -235,44 +230,11 @@ fun LiquidNewScreen(
 private fun LazyListScope.newSection(
     section: NewSection,
     actions: LiquidActions,
-    navController: NavController,
 ) {
     when (section) {
         is FeaturedSection -> item(key = section.key) { FeaturedRelease(section.release, actions) }
 
-        is YourArtistsSection, is AdjacentSection -> Unit
-
-        is FreshSection -> {
-            item(key = "${section.key}_h") {
-                DiscoverHeader(
-                    title = stringResource(R.string.liquid_new_fresh),
-                    onSeeAll = { navController.navigate("new_release") },
-                )
-            }
-            items(section.albums.chunked(2), key = { "fresh_${it.first().id}" }) { row ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = PageMargin)
-                        .padding(bottom = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(ShelfGap),
-                ) {
-                    row.forEach { album ->
-                        Box(Modifier.weight(1f)) {
-                            MediaTile(
-                                title = album.title,
-                                subtitle = album.subtitleText(),
-                                artwork = album.thumbnail.resize(544, 544),
-                                width = Dp.Unspecified,
-                                onClick = { actions.open(album) },
-                                onLongClick = { actions.menu(album) },
-                            )
-                        }
-                    }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-        }
+        is FreshSection, is YourArtistsSection, is AdjacentSection -> Unit
 
         is AppleSection -> {
             item(key = "${section.key}_h") {

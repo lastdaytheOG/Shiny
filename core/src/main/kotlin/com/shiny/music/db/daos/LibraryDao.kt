@@ -46,6 +46,10 @@ interface LibraryDao {
     @Query("SELECT * FROM song WHERE $EVERY_SONG")
     fun everySong(): Flow<List<Song>>
 
+    @Transaction
+    @Query("SELECT * FROM song WHERE ($EVERY_SONG) AND NOT (:hideExplicit AND explicit) AND NOT (:hideVideos AND isVideo) ORDER BY COALESCE(inLibrary, dateDownload) DESC, rowid DESC LIMIT :limit")
+    fun recentlyAddedSongs(hideExplicit: Boolean, hideVideos: Boolean, limit: Int): Flow<List<Song>>
+
     @Query("SELECT COUNT(1) FROM song WHERE ($EVERY_SONG) AND NOT (:hideExplicit AND explicit) AND NOT (:hideVideos AND isVideo)")
     fun everySongCount(hideExplicit: Boolean, hideVideos: Boolean): Flow<Int>
 

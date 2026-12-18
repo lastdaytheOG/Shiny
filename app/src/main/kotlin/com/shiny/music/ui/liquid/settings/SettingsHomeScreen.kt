@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.shiny.music.BuildConfig
 import com.shiny.music.R
-import com.shiny.music.constants.AccountEmailKey
 import com.shiny.music.constants.AccountNameKey
 import com.shiny.music.shinymusic.updater.getAutoUpdateCheckSetting
 import com.shiny.music.shinymusic.updater.getUpdateAvailableState
@@ -158,33 +157,27 @@ fun SettingsHomeScreen(navController: NavController) {
 }
 
 @Composable
-fun ShinyHubScreen(navController: NavController) {
+fun ShinyHubScreen(navController: NavController, imageUrl: String? = null) {
     val accountName by rememberPreference(AccountNameKey, "")
-    val accountEmail by rememberPreference(AccountEmailKey, "")
     val first = accountName.trim().substringBefore(' ')
-    val studioPlaces = listOf(
+    val destinations = listOf(
         Category("Audio", "settings/audio", rememberVectorPainter(Icons.Rounded.GraphicEq)),
         Category("Customisation", "settings/customize", painterResource(R.drawable.palette)),
-    )
-    val systemPlaces = listOf(
         Category(stringResource(R.string.settings), "settings", painterResource(R.drawable.settings)),
-        Category("Integrations", "settings/integrations", painterResource(R.drawable.link)),
+        Category(stringResource(R.string.integrations), "settings/integrations", painterResource(R.drawable.link)),
     )
     SettingsPage(title = if (first.isNotBlank()) "Hey, $first!" else "Hey there!", navController = navController, search = false) {
-        if (accountEmail.isNotBlank()) {
-            item(key = "account_email") { SettingsIntro(accountEmail) }
-        }
-        item(key = "hub_studio") {
-            SettingsSection(title = "Studio") {
-                studioPlaces.forEachIndexed { i, item ->
-                    CategoryNavRow(item, divider = i != studioPlaces.lastIndex) { navController.navigate(item.route) }
-                }
+        item(key = "profile") {
+            ListenerCard(imageUrl) {
+                navController.navigate("settings/profile") { launchSingleTop = true }
             }
         }
         item(key = "hub_app") {
-            SettingsSection(title = "System") {
-                systemPlaces.forEachIndexed { i, item ->
-                    CategoryNavRow(item, divider = i != systemPlaces.lastIndex) { navController.navigate(item.route) }
+            SettingsSection {
+                destinations.forEachIndexed { i, item ->
+                    CategoryNavRow(item, divider = i != destinations.lastIndex) {
+                        navController.navigate(item.route) { launchSingleTop = true }
+                    }
                 }
             }
         }

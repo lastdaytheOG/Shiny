@@ -47,7 +47,7 @@ fun settingsCatalog(): List<SettingsEntry> = listOf(
 
     // Customise
     SettingsEntry("Customise", "Customise", "settings/customize", "customize customise personalise cover rounding animation gestures swipe player bars"),
-    SettingsEntry("Home styles", "Customise", "settings/customize", "home styles poster hop in showcase quick play shortcuts"),
+    SettingsEntry("Home styles", "Customise", "settings/customize", "home styles minimal poster hop in showcase quick play shortcuts"),
     SettingsEntry("Home screen", "Customise", "settings/customize", "home screen sections shelves rows show hide choose what appears because you like more like because you listen to new from your artists try something new history"),
     SettingsEntry("Playlist styles", "Customise", "settings/customize", "playlist styles flow classic minimal header"),
     SettingsEntry("Player styles", "Customise", "settings/customize", "player styles shiny soft turntable poster timeline lyrics video bedside clock editor customize"),

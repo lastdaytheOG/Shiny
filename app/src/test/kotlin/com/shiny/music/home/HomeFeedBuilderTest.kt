@@ -417,6 +417,21 @@ class HomeFeedBuilderTest {
     }
 
     @Test
+    fun `recent tracks stay out of discovery when a shorter fresh shelf is enough`() {
+        val (library, plays) = establishedLibrary()
+        val c = ctx(seed = 3)
+        val base = signals(library + relatedSongs(), plays, c, related())
+        val picks = base.discovery.take(10)
+        assertEquals(10, picks.size)
+        val recent = picks.take(3).map { it.songId }
+        val input = base.copy(discovery = picks + picks, recentIds = recent + base.recentIds)
+        val shelf = HomeFeedBuilder.build(input, null, c).find<DiscoverSection>()!!
+        val ids = shelf.picks.map { it.song.id }
+        assertTrue(ids.none { it in recent })
+        assertEquals(ids.distinct(), ids)
+    }
+
+    @Test
     fun `discover offers only never-played songs, each with the song that led to it`() {
         val (library, plays) = establishedLibrary()
         val c = ctx()

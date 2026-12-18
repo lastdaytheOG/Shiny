@@ -22,8 +22,9 @@ import com.shiny.music.ui.screens.Screens
  * first 40% — rather than Material's symmetric ease.
  *
  * That is [PageTransitions.Slide], the default. [PageTransitions.Fade] dissolves every
- * page change the way tab switches already do, and [PageTransitions.Instant] cuts. All
- * three keep predictive back working: it scrubs whichever pair is chosen.
+ * page change the way tab switches already do, and [PageTransitions.Instant] cuts. Pushes
+ * and pops use inverse transitions. The app opts out of platform predictive-back callbacks
+ * to avoid a Navigation Compose back-stack race; normal back handling remains enabled.
  */
 object LiquidNav {
     private val IosEase = CubicBezierEasing(0.2f, 0.9f, 0.25f, 1f)

@@ -358,12 +358,6 @@ class MainActivity : ComponentActivity() {
 
         if (!isChangingConfigurations) com.shiny.music.eq.fx.SoundFxEngine.onAppOpened(quietMs = 120_000L)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1000)
-            }
-        }
-
         if (hasStartedBefore) {
             bindPlaybackService(requireStarted = false)
         } else {
@@ -894,13 +888,17 @@ class MainActivity : ComponentActivity() {
                     ?: remember { mutableStateOf(null) })
                 val hasMedia = liveMediaMetadata != null
                 val showLiquidTabs = shouldShowNavigationBar && !showRail
-                val chromeHidden = currentRoute == "update" ||
+                val routePath = currentRoute?.substringBefore('?')
+                val chromeHidden = routePath == "update" ||
                     currentRoute == "together/chat" ||
                     currentRoute == "login" ||
                     currentRoute == "ambient_mode" ||
                     currentRoute == "uptime" ||
                     currentRoute == "recognition"
-                val inSettings = currentRoute == "settings" || currentRoute?.startsWith("settings/") == true || currentRoute == "hub"
+                val inSettings = when (routePath?.substringBefore('/')) {
+                    "settings", "hub", "account", "friends", "login", "uptime", "update" -> true
+                    else -> false
+                }
                 val showLiquidAccessory = hasMedia && !chromeHidden && !inSettings
                 val liquidChromeState = rememberLiquidChromeState()
                 val liquidSwipeRoutes = remember {
@@ -1064,6 +1062,20 @@ class MainActivity : ComponentActivity() {
 
                 val (onboardingCompleted, setOnboardingCompleted) = rememberPreference(OnboardingCompletedKey, false)
 
+                val firstListen = hiltViewModel<com.shiny.music.ui.liquid.screens.LiquidOnboardingViewModel>()
+                LaunchedEffect(onboardingCompleted, playerConnection) {
+                    if (Build.VERSION.SDK_INT < 33 || !onboardingCompleted) return@LaunchedEffect
+                    val connection = playerConnection ?: return@LaunchedEffect
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return@LaunchedEffect
+                    val prefs = getSharedPreferences("playback_prompt", MODE_PRIVATE)
+                    if (prefs.getBoolean("asked", false)) return@LaunchedEffect
+                    connection.isPlaying.first { it }
+                    if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                        prefs.edit().putBoolean("asked", true).apply()
+                        ActivityCompat.requestPermissions(this@MainActivity, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1000)
+                    }
+                }
+
                 var launchIntentHandled by rememberSaveable { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
                     if (launchIntentHandled) return@LaunchedEffect
@@ -1112,6 +1124,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 CompositionLocalProvider(
+                    com.shiny.music.ui.liquid.screens.LocalFirstListen provides firstListen,
+                    com.shiny.music.ui.liquid.screens.LocalRecentArt provides remember { androidx.compose.runtime.mutableStateMapOf<String, Pair<String?, Boolean>>() },
                     LocalDatabase provides database,
                     LocalIntelligence provides intelligence,
                     LocalContentColor provides if (pureBlack) Color.White else contentColorFor(MaterialTheme.colorScheme.surface),
@@ -1124,6 +1138,7 @@ class MainActivity : ComponentActivity() {
                     LocalGlassEffectConfig provides glassEffectConfig,
                     LocalAppBackdrop provides appBackdrop,
                     LocalPlayerExpansion provides playerExpansionState,
+                    com.shiny.music.ui.liquid.screens.LocalSearchFlight provides remember { com.shiny.music.ui.liquid.screens.SearchFlight() },
                     LocalLiquidBottomInset provides liquidBottomInset,
                 ) {
 
@@ -1305,7 +1320,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
 
-                                        if (showRail && currentRoute != "update") {
+                                        if (showRail && routePath != "update") {
                                             LiquidRail(
                                                 items = navigationItems,
                                                 currentRoute = currentRoute,
@@ -1384,6 +1399,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     PlayerArtworkFlight()
+                    com.shiny.music.ui.liquid.screens.SearchFlightOverlay()
 
                     BottomSheetMenu(
                         state = LocalMenuState.current,
@@ -1427,6 +1443,7 @@ class MainActivity : ComponentActivity() {
                         exit = fadeOut(androidx.compose.animation.core.tween(320)),
                     ) {
                         com.shiny.music.ui.liquid.screens.LiquidOnboarding(
+                            viewModel = firstListen,
                             onFinish = {
                                 setOnboardingCompleted(true)
                             }

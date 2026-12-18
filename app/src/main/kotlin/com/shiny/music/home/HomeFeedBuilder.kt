@@ -127,6 +127,7 @@ object HomeFeedBuilder {
             .let { capPerArtist(it, 2, ::primaryArtistKey) }
         val rediscover = rediscoverAll.take(10)
 
+        val recentIds = signals.recentIds.take(12).toHashSet()
         val discoverAll = if (!ctx.online) emptyList() else {
             signals.discovery.mapNotNull { link ->
                 val song = signals.songs[link.songId] ?: return@mapNotNull null
@@ -136,7 +137,7 @@ object HomeFeedBuilder {
                 DiscoverPick(song, because, recommendation?.reason, recommendation?.source)
             }.filter {
                 !(ctx.hideVideoSongs && it.song.song.isVideo) && !(ctx.hideExplicit && it.song.song.explicit) && !rejected(it.song)
-            }
+            }.distinctBy { it.song.id }.partition { it.song.id !in recentIds }.let { (fresh, recent) -> fresh + recent }
         }
 
         val continueSection = if (confidence < CONTINUE_RETIRES_AT) {
@@ -147,11 +148,16 @@ object HomeFeedBuilder {
         val continueIds = continueSection?.songs?.map { it.id }.orEmpty().toSet()
 
         val discover = run {
-            val pool = discoverAll.filterNot { it.song.id in continueIds }
-            // Breadth first: one song per artist unless that leaves too little to show.
-            val onePerArtist = capPerArtist(pool, 1) { primaryArtistKey(it.song) }
-            val chosen = if (onePerArtist.size >= 8) onePerArtist else capPerArtist(pool, 2) { primaryArtistKey(it.song) }
-            rotateHead(chosen, 16, ctx.seed).take(12)
+            val eligible = discoverAll.filterNot { it.song.id in continueIds }
+            val fresh = eligible.takeWhile { it.song.id !in recentIds }
+            val unique = capPerArtist(fresh, 1) { primaryArtistKey(it.song) }
+            val chosen = if (unique.size >= 8) unique else capPerArtist(fresh, 2) { primaryArtistKey(it.song) }
+            val minimum = HomeTaste.minimum(confidence, MIN_DISCOVER_LOW, MIN_DISCOVER_HIGH)
+            val ranked = rotateHead(chosen, 16, ctx.seed).take(12)
+            val filled = if (ranked.size >= minimum) ranked else {
+                capPerArtist(ranked + eligible.drop(fresh.size), 2) { primaryArtistKey(it.song) }.take(minimum)
+            }
+            spreadArtists(filled, artistOf = { primaryArtistKey(it.song) })
         }
 
         val hero = buildHero(
@@ -164,7 +170,7 @@ object HomeFeedBuilder {
             recent = resolve(signals.recentIds),
             offline = signals.offlineSongs.filter(::allowed),
             unexplored = signals.unexplored.filter(::allowed),
-            fresh = discoverAll.map { it.song }.filterNot { s -> discover.any { it.song.id == s.id } }
+            fresh = discoverAll.map { it.song }.filterNot { s -> s.id in continueIds || s.id in recentIds || discover.any { it.song.id == s.id } }
                 .ifEmpty { discover.map { it.song } },
         )
 
@@ -322,7 +328,8 @@ object HomeFeedBuilder {
         val freshShare = HomeTaste.freshShare(daypartShare, confidence).let { share ->
             if (intel.enabled) DiscoveryMix.freshShare(share, intel.style, intel.taste) else share
         }
-        val freshPool = fresh.filterNot { f -> familiarPool.any { it.id == f.id } }
+        val familiarIds = familiarPool.mapTo(HashSet()) { it.id }
+        val freshPool = fresh.distinctBy { it.id }.filterNot { it.id in familiarIds }
         val freshCount = (HERO_SIZE * freshShare).roundToInt().coerceAtMost(freshPool.size)
         val familiar = rotateHead(familiarPool, familiarPool.size, ctx.seed).take(HERO_SIZE - freshCount)
         val minHero = HomeTaste.minimum(confidence, MIN_HERO_LOW, MIN_HERO_HIGH)
@@ -476,7 +483,8 @@ object HomeFeedBuilder {
         pool.groupBy(::seedArtist)
             .mapNotNull { (artist, picks) ->
                 val shown = capPerArtist(picks, 2) { primaryArtistKey(it.song) }.take(8)
-                if (artist.isNullOrBlank() || shown.size < MIN_MORE_LIKE) null else MoreLikeSection(artist, shown)
+                if (artist.isNullOrBlank() || shown.size < MIN_MORE_LIKE) null
+                else MoreLikeSection(artist, spreadArtists(shown, artistOf = { primaryArtistKey(it.song) }))
             }
             .sortedByDescending { it.picks.size }
             .take(2)

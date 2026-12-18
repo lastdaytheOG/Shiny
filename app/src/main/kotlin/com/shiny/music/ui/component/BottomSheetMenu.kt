@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
@@ -90,22 +91,16 @@ fun AnimatedBottomSheet(
 ) {
     var lastContent by remember { mutableStateOf(content) }
 
-    LaunchedEffect(content) {
-        if (isVisible) {
-            lastContent = content
-        }
+    if (!isVisible && !sheetState.isVisible) return
+    if (isVisible) {
+        androidx.compose.runtime.SideEffect { lastContent = content }
     }
-
-    LaunchedEffect(isVisible) {
-        if (isVisible) {
-            sheetState.show()
-        } else {
+    LaunchedEffect(sheetState, isVisible) {
+        if (!isVisible) {
             sheetState.hide()
+        } else if (sheetState.isVisible && sheetState.targetValue == androidx.compose.material3.SheetValue.Hidden) {
+            sheetState.show()
         }
-    }
-
-    if (!sheetState.isVisible && !isVisible) {
-        return
     }
 
     ModalBottomSheet(
@@ -157,6 +152,11 @@ fun BottomSheetMenu(
         shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
         scrimColor = Color.Black.copy(alpha = 0.5f),
         dragHandle = {
+            val stretch = androidx.compose.animation.core.animateFloatAsState(
+                if (sheetState.targetValue == androidx.compose.material3.SheetValue.Expanded) 1.16f else 1f,
+                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.94f, stiffness = 540f),
+                label = "sheetHandle",
+            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -165,8 +165,11 @@ fun BottomSheetMenu(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 36.dp, height = 5.dp)
-                        .background(liquid.label.copy(alpha = 0.22f), CircleShape)
+                        .size(width = 38.dp, height = 5.dp)
+                        .graphicsLayer {
+                            scaleX = stretch.value
+                        }
+                        .background(liquid.label.copy(alpha = 0.34f), CircleShape)
                 )
             }
         },

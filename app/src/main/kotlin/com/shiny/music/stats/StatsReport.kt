@@ -20,12 +20,21 @@ import java.time.temporal.TemporalAdjusters
 import java.time.temporal.WeekFields
 import java.util.Locale
 
-enum class StatsPeriod { Today, Week, Year, All }
+enum class StatsPeriod { Today, Week, Month, Year, All }
 
 @Immutable
-class PeriodTotal(val period: StatsPeriod, val ms: Long, val songs: Int) {
+class PeriodTotal(
+    val period: StatsPeriod,
+    val ms: Long,
+    val songs: Int,
+    val artists: Int = 0,
+    val albums: Int = 0,
+) {
     val minutes get() = ms / 60_000
 }
+
+@Immutable
+data class PeriodTopSong(val song: Song, val listenedMs: Long, val plays: Int)
 
 @Immutable
 class HistoryPlay(val eventId: Long, val song: Song, val at: LocalDateTime)
@@ -36,9 +45,20 @@ class HistoryDay(val date: LocalDate, val ms: Long, val plays: List<HistoryPlay>
 }
 
 @Immutable
-class ListeningSummary(val totals: List<PeriodTotal>, val days: List<HistoryDay>) {
+class ListeningSummary(
+    val totals: List<PeriodTotal>,
+    val days: List<HistoryDay>,
+    val topSongs: Map<StatsPeriod, List<PeriodTopSong>> = emptyMap(),
+) {
     val isEmpty get() = days.isEmpty()
 }
+
+private data class MutableSongTotal(
+    val song: Song,
+    var listenedMs: Long = 0L,
+    var plays: Int = 0,
+    var lastPlayed: LocalDateTime = LocalDateTime.MIN,
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 object StatsReport {
@@ -73,11 +93,15 @@ object StatsReport {
         val starts = mapOf(
             StatsPeriod.Today to today,
             StatsPeriod.Week to weekStart,
+            StatsPeriod.Month to today.withDayOfMonth(1),
             StatsPeriod.Year to today.withDayOfYear(1),
             StatsPeriod.All to LocalDate.MIN,
         )
         val ms = HashMap<StatsPeriod, Long>()
         val songs = HashMap<StatsPeriod, HashSet<String>>()
+        val artists = HashMap<StatsPeriod, HashSet<String>>()
+        val albums = HashMap<StatsPeriod, HashSet<String>>()
+        val topSongs = HashMap<StatsPeriod, HashMap<String, MutableSongTotal>>()
         val days = LinkedHashMap<LocalDate, MutableList<HistoryPlay>>()
         val seenInDay = HashMap<LocalDate, HashSet<String>>()
         val dayMs = HashMap<LocalDate, Long>()
@@ -91,6 +115,18 @@ object StatsReport {
                 if (period == StatsPeriod.All || (!date.isBefore(start) && !date.isAfter(today))) {
                     ms.merge(period, played, Long::plus)
                     songs.getOrPut(period) { HashSet() }.add(e.song.id)
+                    e.song.artists.asSequence()
+                        .map { it.id }
+                        .filter(String::isNotBlank)
+                        .forEach { artists.getOrPut(period) { HashSet() }.add(it) }
+                    e.song.album?.id?.takeIf(String::isNotBlank)?.let {
+                        albums.getOrPut(period) { HashSet() }.add(it)
+                    }
+                    val songTotal = topSongs.getOrPut(period) { HashMap() }
+                        .getOrPut(e.song.id) { MutableSongTotal(e.song) }
+                    songTotal.listenedMs += played
+                    songTotal.plays += 1
+                    if (e.event.timestamp > songTotal.lastPlayed) songTotal.lastPlayed = e.event.timestamp
                 }
             }
             val nameKey = e.song.song.title.trim().lowercase(Locale.ROOT) + "|" +
@@ -111,8 +147,26 @@ object StatsReport {
         }
 
         return ListeningSummary(
-            totals = StatsPeriod.entries.map { PeriodTotal(it, ms[it] ?: 0L, songs[it]?.size ?: 0) },
+            totals = StatsPeriod.entries.map {
+                PeriodTotal(
+                    period = it,
+                    ms = ms[it] ?: 0L,
+                    songs = songs[it]?.size ?: 0,
+                    artists = artists[it]?.size ?: 0,
+                    albums = albums[it]?.size ?: 0,
+                )
+            },
             days = days.map { (date, plays) -> HistoryDay(date, dayMs[date] ?: 0L, plays) },
+            topSongs = StatsPeriod.entries.associateWith { period ->
+                topSongs[period].orEmpty().values
+                    .sortedWith(
+                        compareByDescending<MutableSongTotal> { it.listenedMs }
+                            .thenByDescending { it.plays }
+                            .thenByDescending { it.lastPlayed },
+                    )
+                    .take(10)
+                    .map { PeriodTopSong(it.song, it.listenedMs, it.plays) }
+            },
         )
     }
 }

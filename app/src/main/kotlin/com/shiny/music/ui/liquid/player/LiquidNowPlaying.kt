@@ -104,6 +104,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.material3.Icon
@@ -217,7 +218,7 @@ fun LiquidPlayerSheet(
     val navBarShown by rememberPreference(com.shiny.music.ui.liquid.customize.CustomizePrefs.PlayerNavBar, true)
     val hostContext = androidx.compose.ui.platform.LocalContext.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    val barsHiddenZone = state.progress > 0.5f
+    val barsHiddenZone by remember(state) { androidx.compose.runtime.derivedStateOf { state.progress > 0.5f } }
     DisposableEffect(barsHiddenZone, statusBarShown, navBarShown, lifecycleOwner) {
         val window = hostContext.findActivity()?.window
         val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView) }
@@ -255,28 +256,51 @@ fun LiquidPlayerSheet(
             studio.open(com.shiny.music.ui.liquid.customize.currentPlayerStyle())
         }
     }
-    LaunchedEffect(state.isCollapsed) { if (state.isCollapsed) studio.reset() }
+    var retainStage by remember(state) { mutableStateOf(false) }
+    var stageVisible by remember(state) { mutableStateOf(false) }
+    LaunchedEffect(state.isCollapsed) {
+        if (state.isCollapsed) {
+            studio.reset()
+            if (retainStage) {
+                delay(4500L)
+                retainStage = false
+                stageVisible = false
+            }
+        } else {
+            retainStage = true
+        }
+    }
 
     Box(modifier.fillMaxSize()) {
-        if (state.isCollapsed) return@Box
+        if (state.isCollapsed && (!retainStage || !stageVisible || SongVideoState.view != VideoView.Off)) return@Box
 
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = state.progress.coerceIn(0f, 1f) }
-                .background(Color.Black.copy(alpha = 0.5f))
-        )
-
-        val velocityTracker = remember { VelocityTracker() }
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                    alpha = state.progress.coerceIn(0f, 1f)
+                }
+                .background(Color.Black.copy(alpha = 0.5f))
+        )
+
+        val velocityTracker = remember { VelocityTracker() }
+        val openShape = remember { RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp) }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .layout { measurable, constraints ->
+                    val sheet = measurable.measure(constraints)
+                    layout(sheet.width, sheet.height) {
+                        if (!state.isCollapsed) sheet.place(0, 0)
+                    }
+                }
+                .graphicsLayer {
                     translationY = (state.expandedBound - state.value).toPx().coerceAtLeast(0f)
                     val p = state.progress.coerceIn(0f, 1f)
-                    val r = 34.dp.toPx() * ((1f - p) / 0.06f).coerceIn(0f, 1f)
-                    shape = RoundedCornerShape(topStart = r, topEnd = r, bottomEnd = 0f, bottomStart = 0f)
-                    clip = true
+                    val radius = ((1f - p) / 0.06f).coerceIn(0f, 1f)
+                    shape = if (radius == 1f) openShape else RoundedCornerShape(topStart = 34.dp * radius, topEnd = 34.dp * radius)
+                    clip = radius > 0f
                 }
                 .pointerInput(state) {
                     var follows = true
@@ -313,9 +337,10 @@ fun LiquidPlayerSheet(
                 Box(Modifier.fillMaxSize().studioSheetLayer(studio)) {
                     androidx.compose.runtime.CompositionLocalProvider(com.shiny.music.ui.liquid.player.styles.LocalEditPlayer provides editPlayer) {
                         if (style.alternate) {
+                            androidx.compose.runtime.SideEffect { stageVisible = false }
                             com.shiny.music.ui.liquid.player.styles.AlternatePlayer(style = style, sheet = state, navController = navController, swipeAnywhere = anywhere)
                         } else {
-                            NowPlaying(sheet = state, navController = navController, swipeAnywhere = anywhere)
+                            NowPlaying(sheet = state, navController = navController, swipeAnywhere = anywhere, onStage = { stageVisible = it })
                         }
                     }
                 }
@@ -347,6 +372,7 @@ fun LiquidPlayerSheet(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NowPlaying(
+    onStage: (Boolean) -> Unit,
     sheet: BottomSheetState,
     navController: NavController,
     swipeAnywhere: Boolean = true,
@@ -375,7 +401,11 @@ private fun NowPlaying(
     val canSkipNext by playerConnection.canSkipNext.collectAsState()
 
     var mode by rememberSaveable { mutableStateOf(NowPlayingMode.Stage) }
+    androidx.compose.runtime.SideEffect { onStage(mode == NowPlayingMode.Stage) }
     val modeProgress = remember { Animatable(if (mode == NowPlayingMode.Stage) 0f else 1f) }
+    val showOverlay by remember(modeProgress) {
+        androidx.compose.runtime.derivedStateOf { modeProgress.value > 0.001f }
+    }
     val coverSwipe = rememberCoverSwipe()
     val neighbours = rememberQueueNeighbours(playerConnection)
     LaunchedEffect(mode) {
@@ -409,17 +439,20 @@ private fun NowPlaying(
     // own that could drift away from the audio.
     val position = remember { mutableLongStateOf(0L) }
     val duration = remember { mutableLongStateOf(0L) }
+    val savedDuration = (metadata?.duration?.takeIf { it > 0 }
+        ?: currentSong?.takeIf { it.id == metadata?.id }?.song?.duration?.takeIf { it > 0 }
+        ?: 0) * 1000L
     // Keyed on the track as well as the surface state. Without the track in the key, a
     // song change left the last poll's value standing for up to half a second — the
     // previous track's position, read against the new track's lyrics, which resolved to
     // the last line and sent the lyrics page to the very bottom of a song that had not
     // started yet. From there nothing brought it back, because a position before the
     // first line produced no line change to scroll to.
-    DisposableEffect(playerConnection, metadata?.id) {
+    DisposableEffect(playerConnection, metadata?.id, savedDuration) {
         val player = playerConnection.player
         fun syncOnce() {
             position.longValue = player.currentPosition
-            duration.longValue = player.duration.takeIf { it > 0 } ?: ((metadata?.duration ?: 0) * 1000L)
+            duration.longValue = player.duration.takeIf { it > 0 } ?: savedDuration
         }
         syncOnce()
         val listener = object : androidx.media3.common.Player.Listener {
@@ -437,15 +470,15 @@ private fun NowPlaying(
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
-    LaunchedEffect(sheet.isExpanded, isPlaying, mode, metadata?.id) {
+    LaunchedEffect(sheet.isExpanded, isPlaying, mode, metadata?.id, savedDuration) {
         position.longValue = playerConnection.player.currentPosition
-        duration.longValue = playerConnection.player.duration.takeIf { it > 0 } ?: ((metadata?.duration ?: 0) * 1000L)
+        duration.longValue = playerConnection.player.duration.takeIf { it > 0 } ?: savedDuration
         if (!sheet.isExpanded || !isPlaying) return@LaunchedEffect
         val step = if (mode == NowPlayingMode.Lyrics) 80L else 200L
         while (isActive) {
             delay(step)
             position.longValue = playerConnection.player.currentPosition
-            duration.longValue = playerConnection.player.duration.takeIf { it > 0 } ?: ((metadata?.duration ?: 0) * 1000L)
+            duration.longValue = playerConnection.player.duration.takeIf { it > 0 } ?: savedDuration
         }
     }
     val positionProvider = remember { { position.longValue } }
@@ -807,7 +840,6 @@ private fun NowPlaying(
                             }
                         },
                         onQueue = { mode = if (mode == NowPlayingMode.Queue) NowPlayingMode.Stage else NowPlayingMode.Queue },
-                        hasVideo = songVideo != null,
                         onArtist = {
                             metadata?.artists?.firstOrNull()?.id?.let { id ->
                                 sheet.collapseSoft()
@@ -844,7 +876,7 @@ private fun NowPlaying(
                         alpha = ((p - 0.15f) / 0.85f).coerceIn(0f, 1f)
                     },
             ) {
-                if (modeProgress.value > 0.001f || mode != NowPlayingMode.Stage) {
+                if (showOverlay || mode != NowPlayingMode.Stage) {
                     // the queue has no row under it: it runs to the foot of the screen, its last song above the system bar
                     val paneBottom = (height - with(density) { paneControlsTop.toDp() }).coerceAtLeast(0.dp) * (1f - queueCompact.value)
                     val listPadding = PaddingValues(top = 18.dp, bottom = 56.dp)
@@ -1076,7 +1108,6 @@ private fun NowPlaying(
                             }
                         },
                         onQueue = { mode = if (mode == NowPlayingMode.Queue) NowPlayingMode.Stage else NowPlayingMode.Queue },
-                        hasVideo = songVideo != null,
                         onArtist = {
                             metadata?.artists?.firstOrNull()?.id?.let { id ->
                                 sheet.collapseSoft()
@@ -1116,12 +1147,14 @@ private fun NowPlaying(
                     exit = fadeOut(PlayerMotion.small()) + shrinkVertically(PlayerMotion.queue()),
                 ) {
                     Column {
-                        LiquidScrubber(
-                            positionProvider = positionProvider,
-                            durationProvider = durationProvider,
-                            onSeek = onSeek,
-                            enabled = controlsEnabled,
-                        )
+                        androidx.compose.runtime.key(metadata?.id) {
+                            LiquidScrubber(
+                                positionProvider = positionProvider,
+                                durationProvider = durationProvider,
+                                onSeek = onSeek,
+                                enabled = controlsEnabled,
+                            )
+                        }
                         Spacer(Modifier.height(if (appearance.softPlayer) 16.dp else 20.dp))
                         if (appearance.softPlayer) Spacer(Modifier.weight(1f))
                         LiquidTransport(
@@ -1218,7 +1251,6 @@ private fun StageTitleRow(
     onMore: () -> Unit,
     onQueue: () -> Unit,
     onArtist: () -> Unit,
-    hasVideo: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val soft = LocalShinyAppearance.current.softPlayer
@@ -1303,7 +1335,7 @@ private fun StageTitleRow(
                     iconSize = 22.dp,
                     onClick = { moreOpen = !moreOpen },
                 )
-                PlayerMoreMenu(expanded = moreOpen, onDismiss = { moreOpen = false }, hasVideo = hasVideo, onOtherMenu = onMore)
+                PlayerMoreMenu(expanded = moreOpen, onDismiss = { moreOpen = false }, onOtherMenu = onMore)
             }
         }
     }

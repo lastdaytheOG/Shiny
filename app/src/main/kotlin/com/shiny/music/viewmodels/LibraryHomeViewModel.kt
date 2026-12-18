@@ -159,12 +159,12 @@ class LibraryHomeViewModel @Inject constructor(
     val artistCount: StateFlow<Int> = libraryArtists.map { it.size }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
-    val recentSongs: StateFlow<List<Song>> = combine(dao.everySong(), hideFlags) { songs, (explicit, videos) ->
-        songs.filterExplicit(explicit)
-            .filterVideoSongs(videos)
-            .sortedByDescending { it.song.inLibrary ?: it.song.dateDownload ?: LocalDateTime.MIN }
-    }.flowOn(Dispatchers.Default)
+    private fun recentlyAdded(limit: Int) = hideFlags
+        .flatMapLatest { (explicit, videos) -> dao.recentlyAddedSongs(explicit, videos, limit) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val recentPreview = recentlyAdded(limit = 10)
+    val recentSongs = recentlyAdded(limit = -1)
 
     val deviceCount: StateFlow<Int> = dao.deviceCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)

@@ -5,12 +5,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -38,6 +34,16 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -48,6 +54,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Close
+import com.shiny.music.ui.liquid.LiquidActions
+import com.shiny.music.ui.liquid.PageMargin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -88,9 +98,14 @@ import coil3.compose.AsyncImage
 import com.music.innertube.YouTube
 import com.music.innertube.models.AlbumItem
 import com.music.innertube.models.ArtistItem
-import com.music.innertube.models.SongItem
 import com.shiny.music.R
 import com.shiny.music.constants.HomeChartsCountryKey
+import com.shiny.music.constants.LanguageCodeToName
+import com.shiny.music.constants.ContentLanguageKey
+import com.shiny.music.constants.SYSTEM_DEFAULT
+import com.shiny.music.utils.rememberPreference
+import com.shiny.music.ui.component.EnumDialog
+import androidx.compose.material.icons.rounded.Language
 import com.shiny.music.constants.PickArtistsDismissedKey
 import com.shiny.music.db.MusicDatabase
 import com.shiny.music.db.entities.ArtistEntity
@@ -101,9 +116,20 @@ import com.shiny.music.discover.ChartKind
 import com.shiny.music.discover.ChartRegions
 import com.shiny.music.discover.ChartResolver
 import com.shiny.music.discover.Resolution
-import com.shiny.music.home.HomeRemoteRepository
+import com.music.innertube.models.SongItem
+import com.music.innertube.models.filterExplicit
+import com.music.innertube.models.filterVideoSongs
+import com.shiny.music.models.toMediaMetadata
+import com.shiny.music.constants.HideExplicitKey
+import com.shiny.music.constants.HideVideoSongsKey
+import com.shiny.music.constants.OnboardingCompletedKey
+import com.shiny.music.db.entities.MusicFeedback
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONObject
 import com.shiny.music.intelligence.FeedbackKind
-import com.shiny.music.intelligence.IntelligenceRepository
 import com.shiny.music.ui.component.backdrop.backdrops.layerBackdrop
 import com.shiny.music.ui.component.backdrop.backdrops.rememberLayerBackdrop
 import com.shiny.music.ui.liquid.ButtonTone
@@ -138,7 +164,9 @@ import java.util.Locale
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
-private const val MIN_REQUIRED_ARTISTS = 3
+private val pendingPicks = androidx.datastore.preferences.core.stringPreferencesKey("pending_shiny_artists")
+internal val LocalFirstListen = androidx.compose.runtime.staticCompositionLocalOf<LiquidOnboardingViewModel?> { null }
+
 private const val MAX_SUGGESTED_ARTISTS = 36
 
 private val NON_ARTIST_NAME_TOKENS = setOf(
@@ -167,8 +195,6 @@ data class OnboardingArtist(
 @HiltViewModel
 class LiquidOnboardingViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val intelligence: IntelligenceRepository,
-    private val remote: HomeRemoteRepository,
     private val database: MusicDatabase,
     private val charts: AppleChartsRepository,
     private val resolver: ChartResolver,
@@ -179,6 +205,7 @@ class LiquidOnboardingViewModel @Inject constructor(
     val searchResults = MutableStateFlow<List<OnboardingArtist>>(emptyList())
     val loading = MutableStateFlow(true)
     val searching = MutableStateFlow(false)
+    val searchFailed = MutableStateFlow(false)
     val selected = MutableStateFlow<Map<String, OnboardingArtist>>(emptyMap())
     val saving = MutableStateFlow(false)
 
@@ -186,8 +213,51 @@ class LiquidOnboardingViewModel @Inject constructor(
     private var loadJob: Job? = null
     private var searchJob: Job? = null
 
+    val saveError = MutableStateFlow(false)
+    val firstArtists = MutableStateFlow<List<OnboardingArtist>>(emptyList())
+    val firstSongs = MutableStateFlow<List<SongItem>>(emptyList())
+    val preparing = MutableStateFlow(false)
+    private val gate = Semaphore(3)
+    private val previews = mutableMapOf<String, kotlinx.coroutines.Deferred<com.music.innertube.pages.ArtistPage?>>()
+    private var pending = emptyList<OnboardingArtist>()
+
     init {
-        loadCountryArtists()
+        viewModelScope.launch {
+            val prefs = context.dataStore.data.first()
+            if (prefs[OnboardingCompletedKey] != true && prefs[pendingPicks] == null) loadCountryArtists()
+            prefs[pendingPicks]?.let { encoded ->
+                val entries = runCatching { JSONArray(encoded) }.getOrNull() ?: return@let
+                pending = List(entries.length()) { index ->
+                    val obj = entries.optJSONObject(index) ?: return@let
+                    OnboardingArtist(obj.optString("key"), obj.optString("id").ifBlank { null },
+                        obj.optString("name"), obj.optString("art").ifBlank { null }, obj.optString("channel").ifBlank { null })
+                }
+                firstArtists.value = pending
+                prepareMix()
+            }
+        }
+    }
+
+    private fun preview(id: String) = previews.getOrPut(id) {
+        viewModelScope.async(Dispatchers.IO) {
+            gate.withPermit {
+                withTimeoutOrNull(8500L) { YouTube.artist(id).getOrNull() }
+            }
+        }
+    }
+
+    private suspend fun persist(artists: List<OnboardingArtist>) {
+        context.dataStore.edit { prefs ->
+            if (artists.isEmpty()) prefs.remove(pendingPicks)
+            else prefs[pendingPicks] = JSONArray().apply {
+                artists.forEach { artist ->
+                    put(JSONObject().put("key", artist.stableKey).put("id", artist.resolvedId)
+                        .put("name", artist.name).put("art", artist.thumbnailUrl).put("channel", artist.channelId))
+                }
+            }.toString()
+            prefs[PickArtistsDismissedKey] = true
+            prefs[OnboardingCompletedKey] = true
+        }
     }
 
     fun retryLoad() {
@@ -316,13 +386,14 @@ class LiquidOnboardingViewModel @Inject constructor(
 
             val sel = selected.value[stableKey]
             if (sel != null) {
-                val nextSel = LinkedHashMap(selected.value)
-                nextSel[stableKey] = sel.copy(
+                selected.update { snapshot ->
+                    if (stableKey !in snapshot) return@update snapshot
+                    snapshot + (stableKey to sel.copy(
                     resolvedId = resolved.id,
                     channelId = resolved.channelId ?: sel.channelId,
                     thumbnailUrl = bestThumb ?: sel.thumbnailUrl,
-                )
-                selected.value = nextSel
+                    ))
+                }
             }
         }
     }
@@ -447,6 +518,8 @@ class LiquidOnboardingViewModel @Inject constructor(
 
     fun search(query: String) {
         searchJob?.cancel()
+        searchFailed.value = false
+        searchResults.value = emptyList()
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             searchResults.value = emptyList()
@@ -456,26 +529,24 @@ class LiquidOnboardingViewModel @Inject constructor(
         searching.value = true
         searchJob = viewModelScope.launch(Dispatchers.IO) {
             delay(250)
-            val found = runCatching {
-                YouTube.search(trimmed, YouTube.SearchFilter.FILTER_ARTIST)
-                    .getOrNull()
-                    ?.items
-                    .orEmpty()
-                    .filterIsInstance<ArtistItem>()
-                    .mapNotNull { item ->
-                        if (item.id.isBlank() || item.title.isBlank()) null
-                        else OnboardingArtist(
-                            stableKey = item.id,
-                            resolvedId = item.id,
-                            name = item.title,
-                            thumbnailUrl = item.thumbnail,
-                            channelId = item.channelId,
-                        )
+            val result = try {
+                withTimeoutOrNull(8500L) {
+                    val page = YouTube.search(trimmed, YouTube.SearchFilter.FILTER_ARTIST).getOrNull()
+                    val matches = page?.items?.filterIsInstance<ArtistItem>().orEmpty()
+                    if (matches.isNotEmpty()) matches else {
+                        val fallback = YouTube.searchSuggestions(trimmed).getOrNull()
+                        if (page == null && fallback == null) null
+                        else fallback?.recommendedItems?.filterIsInstance<ArtistItem>().orEmpty()
                     }
-                    .distinctBy { it.stableKey }
-                    .take(24)
-            }.getOrDefault(emptyList())
-            searchResults.value = found
+                }
+            } catch (e: Exception) {
+                ensureActive()
+                null
+            }
+            ensureActive()
+            searchFailed.value = result == null
+            searchResults.value = result.orEmpty().filter { it.id.isNotBlank() && it.title.isNotBlank() }
+                .distinctBy { it.id }.take(24).map { OnboardingArtist(it.id, it.id, it.title, it.thumbnail, it.channelId) }
             searching.value = false
         }
     }
@@ -501,93 +572,143 @@ class LiquidOnboardingViewModel @Inject constructor(
             next.remove(matchingKey)
         } else {
             next[artist.stableKey] = artist
+            artist.resolvedId?.let { id ->
+                viewModelScope.launch {
+                    val related = preview(id).await()?.sections.orEmpty().flatMap { it.items.filterIsInstance<ArtistItem>() }
+                        .mapNotNull { toOnboardingArtist(it) }.take(4)
+                    if (artist.stableKey in selected.value && related.isNotEmpty()) {
+                        listMutex.withLock {
+                            val current = suggested.value
+                            val added = related.distinctBy { it.stableKey }.filter { other -> current.none { it.resolvedId == other.resolvedId || it.name.equals(other.name, true) } }
+                            val at = (current.indexOfFirst { it.stableKey == artist.stableKey }.coerceAtLeast(0) + 6).coerceAtMost(current.size)
+                            suggested.value = current.take(at) + added + current.drop(at)
+                        }
+                    }
+                }
+            }
         }
         selected.value = next
     }
 
     fun skip(onFinish: () -> Unit) {
         if (saving.value) return
-        onFinish()
+        loadJob?.cancel()
+        searchJob?.cancel()
+        previews.values.forEach { it.cancel() }
+        previews.clear()
+        viewModelScope.launch {
+            try {
+                context.dataStore.edit { it[PickArtistsDismissedKey] = true }
+            } catch (e: java.io.IOException) {
+                android.util.Log.w("FirstListen", "Could not save skip preference", e)
+            }
+            onFinish()
+        }
     }
 
     fun saveAndFinish(onFinish: () -> Unit) {
-        if (saving.value) return
+        if (saving.value || selected.value.isEmpty()) return
         val picked = selected.value.values.toList()
-        if (picked.isEmpty()) {
-            onFinish()
-            return
-        }
         saving.value = true
+        saveError.value = false
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    val resolvedPicked = coroutineScope {
-                        picked.map { artist ->
-                            async {
-                                if (!artist.resolvedId.isNullOrBlank()) return@async artist
-                                val found = withTimeoutOrNull(3_500L) {
-                                    artist.chartArtist?.let { (resolver.artist(it) as? Resolution.Found)?.item }
-                                        ?: YouTube.search(artist.name, YouTube.SearchFilter.FILTER_ARTIST)
-                                            .getOrNull()
-                                            ?.items
-                                            ?.filterIsInstance<ArtistItem>()
-                                            ?.firstOrNull { it.id.isNotBlank() }
-                                }
-                                found?.let {
-                                    artist.copy(
-                                        resolvedId = it.id,
-                                        channelId = it.channelId ?: artist.channelId,
-                                        thumbnailUrl = it.thumbnail?.takeIf { u -> u.isNotBlank() } ?: artist.thumbnailUrl,
-                                    )
-                                }
-                            }
-                        }.awaitAll().filterNotNull().distinctBy { it.resolvedId ?: it.stableKey }
-                    }
-
-                    val now = LocalDateTime.now()
-                    val saveable = resolvedPicked.filter { !it.resolvedId.isNullOrBlank() }
-                    database.query {
-                        saveable.forEachIndexed { index, artist ->
-                            val id = artist.resolvedId ?: return@forEachIndexed
-                            val existing = getArtistById(id)
-                            if (existing == null) {
-                                insert(
-                                    ArtistEntity(
-                                        id = id,
-                                        name = artist.name,
-                                        thumbnailUrl = artist.thumbnailUrl,
-                                        channelId = artist.channelId,
-                                        bookmarkedAt = now.minusSeconds(index.toLong()),
-                                    )
-                                )
-                            } else if (existing.bookmarkedAt == null || (existing.thumbnailUrl == null && artist.thumbnailUrl != null)) {
-                                update(
-                                    existing.copy(
-                                        thumbnailUrl = existing.thumbnailUrl ?: artist.thumbnailUrl,
-                                        channelId = existing.channelId ?: artist.channelId,
-                                        bookmarkedAt = existing.bookmarkedAt ?: now.minusSeconds(index.toLong()),
-                                    )
-                                )
-                            }
-                        }
-                    }
-                    saveable.forEach { artist ->
-                        val id = artist.resolvedId ?: return@forEach
-                        intelligence.setFeedback(FeedbackKind.SeedArtist, id, artist.name)
-                    }
-                    context.dataStore.edit { prefs ->
-                        prefs[PickArtistsDismissedKey] = true
-                    }
-                    val ids = saveable.mapNotNull { it.resolvedId }
-                    if (ids.isNotEmpty()) {
-                        withTimeoutOrNull(4_000L) {
-                            remote.fetchArtistSongs(ids)
-                        }
-                    }
-                }
+                persist(picked)
+                loadJob?.cancel()
+                searchJob?.cancel()
+                firstArtists.value = picked
+                pending = picked
+                prepareMix()
+                onFinish()
+            } catch (e: Exception) {
+                ensureActive()
+                saveError.value = true
             } finally {
                 saving.value = false
-                onFinish()
+            }
+        }
+    }
+
+    fun prepareMix() {
+        if (preparing.value) return
+        preparing.value = true
+        viewModelScope.launch {
+            try {
+                val prefs = context.dataStore.data.first()
+                val batches = mutableMapOf<String, List<SongItem>>()
+                val targets = (pending + firstArtists.value).distinctBy { it.stableKey }
+                coroutineScope {
+                    targets.map { pick -> launch {
+                        try {
+                            val resolved = if (pick.resolvedId != null) pick else {
+                                val match = gate.withPermit {
+                                    withTimeoutOrNull(7000L) {
+                                        pick.chartArtist?.let { (resolver.artist(it) as? Resolution.Found)?.item }
+                                            ?: YouTube.search(pick.name, YouTube.SearchFilter.FILTER_ARTIST).getOrNull()
+                                                ?.items?.filterIsInstance<ArtistItem>()?.firstOrNull { it.title.equals(pick.name, true) }
+                                    }
+                                } ?: return@launch
+                                pick.copy(resolvedId = match.id, thumbnailUrl = match.thumbnail ?: pick.thumbnailUrl, channelId = match.channelId)
+                            }
+                            val id = resolved.resolvedId?.takeIf { it.isNotBlank() } ?: return@launch
+                            if (pick in pending) {
+                                saveArtist(resolved)
+                                pending = pending - pick
+                            }
+                            val page = preview(id).await()
+                            if (page == null) {
+                                previews.remove(id)
+                                return@launch
+                            }
+                            val songs = page.sections.flatMap { it.items.filterIsInstance<SongItem>() }
+                                .filterExplicit(prefs[HideExplicitKey] ?: false)
+                                .filterVideoSongs(prefs[HideVideoSongsKey] ?: false)
+                                .filterIsInstance<SongItem>().distinctBy { it.id }.take(10)
+                            batches[id] = songs
+                            firstSongs.value = (0 until 10).flatMap { index -> batches.values.mapNotNull { it.getOrNull(index) } }.distinctBy { it.id }
+                            database.withTransaction { songs.forEach { insert(it.toMediaMetadata()) } }
+                        } catch (e: Exception) {
+                            ensureActive()
+                            android.util.Log.w("FirstListen", "Artist preparation failed", e)
+                        }
+                    } }.joinAll()
+                }
+                persist(pending)
+            } catch (e: Exception) {
+                ensureActive()
+                android.util.Log.w("FirstListen", "Could not finish mix", e)
+            } finally {
+                preparing.value = false
+                previews.clear()
+            }
+        }
+    }
+
+    private suspend fun saveArtist(artist: OnboardingArtist) {
+        val now = LocalDateTime.now()
+        val id = artist.resolvedId ?: return
+        database.withTransaction {
+            val kind = FeedbackKind.SeedArtist
+            intelligenceDao.upsertFeedback(MusicFeedback(kind.targetType, id, kind.name, artist.name, System.currentTimeMillis(), null))
+            val existing = getArtistById(id)
+            if (existing == null) {
+                insert(
+                    ArtistEntity(
+                        id = id,
+                        name = artist.name,
+                        thumbnailUrl = artist.thumbnailUrl,
+                        channelId = artist.channelId,
+                        bookmarkedAt = now,
+                    )
+                )
+            } else if (existing.bookmarkedAt == null || (existing.thumbnailUrl == null && artist.thumbnailUrl != null)) {
+                update(
+                    existing.copy(
+                        thumbnailUrl = existing.thumbnailUrl ?: artist.thumbnailUrl,
+                        channelId = existing.channelId ?: artist.channelId,
+                        bookmarkedAt = existing.bookmarkedAt ?: now,
+                    )
+                )
             }
         }
     }
@@ -640,34 +761,47 @@ fun LiquidOnboarding(
     val searchResults by viewModel.searchResults.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val searching by viewModel.searching.collectAsState()
+    val searchFailed by viewModel.searchFailed.collectAsState()
     val selected by viewModel.selected.collectAsState()
     val saving by viewModel.saving.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
 
-    // Animation timeline: emblem center entrance -> smooth flight to top-left -> artist picker reveal.
-    val emblemAlpha = remember { Animatable(0f) }
-    val emblemScale = remember { Animatable(0.84f) }
-    val flight = remember { Animatable(0f) }
-    val contentReveal = remember { Animatable(0f) }
-
-    LaunchedEffect(Unit) {
-        launch { emblemAlpha.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
-        emblemScale.animateTo(1f, tween(260, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)))
-        delay(160)
-        launch {
-            flight.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 720, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
-            )
-        }
-        delay(320)
-        contentReveal.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 440, easing = CubicBezierEasing(0.2f, 0.9f, 0.3f, 1f)),
+    val reduceMotion = rememberReducedMotion()
+    val haptics = LocalHapticFeedback.current
+    var languageDialog by rememberSaveable { mutableStateOf(false) }
+    val (language, changeLanguage) = rememberPreference(ContentLanguageKey, SYSTEM_DEFAULT)
+    if (languageDialog) {
+        EnumDialog(
+            onDismiss = { languageDialog = false },
+            onSelect = {
+                changeLanguage(it)
+                languageDialog = false
+            },
+            title = stringResource(R.string.content_language),
+            current = language,
+            values = listOf(SYSTEM_DEFAULT) + LanguageCodeToName.keys,
+            valueText = { LanguageCodeToName.getOrElse(it) { stringResource(R.string.system_default) } },
         )
+    }
+    val saveError by viewModel.saveError.collectAsState()
+    var picking by rememberSaveable { mutableStateOf(false) }
+    val flight = remember { Animatable(if (picking) 1f else 0f) }
+    val contentReveal = remember { Animatable(if (picking) 1f else 0f) }
+    androidx.activity.compose.BackHandler(picking && !saving) {
+        if (query.isNotEmpty()) {
+            query = ""
+            viewModel.search("")
+        } else picking = false
+    }
+    LaunchedEffect(query) { viewModel.search(query) }
+    LaunchedEffect(picking) {
+        val target = if (picking) 1f else 0f
+        launch { flight.animateTo(target, tween(if (reduceMotion) 0 else 380)) }
+        contentReveal.animateTo(target, tween(if (reduceMotion) 0 else 240))
     }
 
     val gridState: LazyGridState = rememberLazyGridState()
+    LaunchedEffect(query) { gridState.scrollToItem(0) }
     val hideRangePx = with(density) { 160.dp.toPx() }
     val headerAlpha by remember(hideRangePx) {
         derivedStateOf {
@@ -700,10 +834,10 @@ fun LiquidOnboarding(
             .background(colors.background)
             .clickable(interactionSource = blockUnderlyingClicks, indication = null) {},
     ) {
-        val startSize = 114.dp
+        val startSize = 66.dp
         val endSize = 34.dp
-        val startX = (maxWidth - startSize) / 2f
-        val startY = (maxHeight - startSize) / 2f
+        val startX = HomeInset - 10.dp
+        val startY = topInset + 16.dp
         val endX = HomeInset - 8.dp
         val endY = topInset + 14.dp
 
@@ -714,7 +848,7 @@ fun LiquidOnboarding(
         val currentY = lerp(startY, endY, flightProgress) - arcLift.dp
 
         if (flightProgress < 0.98f) {
-            val haloAlpha = emblemAlpha.value * (1f - flightProgress) * if (colors.isDark) 0.24f else 0.16f
+            val haloAlpha = (1f - flightProgress) * if (colors.isDark) 0.24f else 0.16f
             Box(
                 Modifier
                     .fillMaxSize()
@@ -727,7 +861,46 @@ fun LiquidOnboarding(
             )
         }
 
-        val reduceMotion = rememberReducedMotion()
+        val screenWidth = maxWidth
+        val screenHeight = maxHeight
+        if (!picking) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp)
+                    .padding(top = topInset + 96.dp, bottom = navBottomInset + 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.fillMaxWidth().height((screenHeight * 0.36f).coerceIn(124.dp, 330.dp)),
+                    contentAlignment = Alignment.Center) {
+                    val portraits = suggested.filter { !it.thumbnailUrl.isNullOrBlank() }.take(3)
+                    if (portraits.isEmpty()) {
+                        Icon(painterResource(R.drawable.ic_launcher_nobg), null, Modifier.size(136.dp), tint = colors.label)
+                    }
+                    portraits.forEachIndexed { index, artist ->
+                        val position = when (portraits.size) { 1 -> 0; 2 -> index * 2 - 1; else -> listOf(-1, 1, 0)[index] }
+                        val intro = remember { Animatable(if (reduceMotion) 1f else 0f) }
+                        LaunchedEffect(Unit) { intro.animateTo(1f, tween(360, delayMillis = index * 55)) }
+                        AsyncImage(model = artist.thumbnailUrl?.resize(480, 480), contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.offset(x = (screenWidth * 0.21f) * position, y = if (position == 0) 16.dp else (-12).dp)
+                                .size((screenWidth * 0.46f).coerceAtMost(220.dp))
+                                .graphicsLayer {
+                                    alpha = intro.value
+                                    rotationZ = position * 14f * intro.value
+                                    scaleX = 0.88f + 0.12f * intro.value
+                                    scaleY = scaleX
+                                }.clip(androidx.compose.foundation.shape.RoundedCornerShape(26.dp)))
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(stringResource(R.string.shiny_welcome), Modifier.fillMaxWidth(), color = colors.label,
+                    fontWeight = FontWeight.Bold, fontSize = 41.sp, lineHeight = 44.sp, letterSpacing = (-1.6).sp)
+                Spacer(Modifier.height(32.dp))
+                LiquidButton(stringResource(R.string.shiny_start), { picking = true }, Modifier.fillMaxWidth(),
+                    tone = ButtonTone.Filled, height = 54.dp, containerColor = colors.label, contentColor = colors.background)
+                Text(stringResource(R.string.shiny_explore), Modifier.clickable { viewModel.skip(onFinish) }.padding(18.dp),
+                    color = colors.secondaryLabel, fontSize = 16.sp)
+            }
+        }
         val fontScale = density.fontScale
         val columns = when {
             maxWidth < 360.dp || fontScale >= 1.3f -> 2
@@ -740,7 +913,7 @@ fun LiquidOnboarding(
         val nameMaxLines = if (fontScale >= 1.3f) 3 else 2
 
         val reveal = contentReveal.value
-        if (reveal > 0.01f) {
+        if (picking) {
             // Captured scrollable grid (header, subtitle, and search bar scroll smoothly out on scroll).
             Box(
                 modifier = Modifier
@@ -754,12 +927,12 @@ fun LiquidOnboarding(
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(columns),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().imePadding(),
                     contentPadding = PaddingValues(
                         start = horizontalPad,
                         end = horizontalPad,
                         top = topInset + endSize + 24.dp,
-                        bottom = navBottomInset + 108.dp,
+                        bottom = navBottomInset + 156.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -779,19 +952,21 @@ fun LiquidOnboarding(
                                 },
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 12.dp)) {
-                                Text(
-                                    text = stringResource(R.string.onboarding_artists_title),
-                                    style = LiquidTypography.title1,
-                                    color = colors.label,
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = countryName?.let {
-                                        stringResource(R.string.onboarding_artists_subtitle_country, it)
-                                    } ?: stringResource(R.string.onboarding_artists_subtitle),
-                                    style = LiquidTypography.subheadline,
-                                    color = colors.secondaryLabel,
-                                )
+                                if (query.isBlank()) {
+                                    Text(
+                                        text = stringResource(R.string.onboarding_artists_title),
+                                        style = LiquidTypography.title1,
+                                        color = colors.label,
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = countryName?.let {
+                                            stringResource(R.string.onboarding_artists_subtitle_country, it)
+                                        } ?: stringResource(R.string.onboarding_artists_subtitle),
+                                        style = LiquidTypography.subheadline,
+                                        color = colors.secondaryLabel,
+                                    )
+                                }
                             }
 
                             Spacer(Modifier.height(16.dp))
@@ -800,7 +975,6 @@ fun LiquidOnboarding(
                                 value = query,
                                 onValueChange = {
                                     query = it
-                                    viewModel.search(it)
                                 },
                                 placeholder = stringResource(R.string.onboarding_artists_search),
                                 modifier = Modifier
@@ -810,9 +984,11 @@ fun LiquidOnboarding(
                         }
                     }
 
-                    if ((loading || searching) && displayedArtists.isEmpty()) {
-                        items(12) {
-                            OnboardingArtistSkeleton(bubbleSize = bubbleSize, reduceMotion = reduceMotion)
+                    if ((if (query.isBlank()) loading else searching) && displayedArtists.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(Modifier.fillMaxWidth().height(124.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = colors.secondaryLabel)
+                            }
                         }
                     } else if (displayedArtists.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -824,20 +1000,21 @@ fun LiquidOnboarding(
                             ) {
                                 Text(
                                     text = stringResource(
-                                        if (query.isNotBlank()) R.string.onboarding_artists_no_matches
+                                        if (searchFailed) R.string.search_unavailable
+                                        else if (query.isNotBlank()) R.string.onboarding_artists_no_matches
                                         else R.string.onboarding_artists_empty
                                     ),
                                     style = LiquidTypography.subheadline,
                                     color = colors.secondaryLabel,
                                     textAlign = TextAlign.Center,
                                 )
-                                if (query.isBlank()) {
+                                if (query.isBlank() || searchFailed) {
                                     Spacer(Modifier.height(14.dp))
                                     LiquidButton(
                                         text = stringResource(R.string.onboarding_artists_retry),
                                         tone = ButtonTone.Tinted,
                                         height = 38.dp,
-                                        onClick = { viewModel.retryLoad() },
+                                        onClick = { if (query.isBlank()) viewModel.retryLoad() else viewModel.search(query) },
                                     )
                                 }
                             }
@@ -851,7 +1028,10 @@ fun LiquidOnboarding(
                                 bubbleSize = bubbleSize,
                                 nameMaxLines = nameMaxLines,
                                 reduceMotion = reduceMotion,
-                                onClick = { viewModel.toggleArtist(artist) },
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.toggleArtist(artist)
+                                },
                             )
                         }
                     }
@@ -878,7 +1058,11 @@ fun LiquidOnboarding(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Spacer(Modifier.size(endSize))
+                    Spacer(Modifier.weight(1f))
+                    Icon(Icons.Rounded.Language, stringResource(R.string.content_language),
+                        Modifier.size(46.dp).clip(CircleShape).clickable { languageDialog = true }.padding(11.dp),
+                        tint = colors.secondaryLabel)
+                    Spacer(Modifier.width(8.dp))
                     LiquidButton(
                         text = stringResource(R.string.onboarding_artists_skip),
                         tone = ButtonTone.Glass,
@@ -894,6 +1078,7 @@ fun LiquidOnboarding(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .imePadding()
                     .fillMaxWidth()
                     .graphicsLayer {
                         alpha = reveal
@@ -914,19 +1099,28 @@ fun LiquidOnboarding(
                     ),
             ) {
                 val count = selected.size
-                val remaining = (MIN_REQUIRED_ARTISTS - count).coerceAtLeast(0)
-                val ready = remaining == 0
+                val ready = count > 0
                 val label = when {
                     saving -> stringResource(R.string.onboarding_artists_saving)
-                    count == 0 -> stringResource(R.string.onboarding_artists_pick_n, MIN_REQUIRED_ARTISTS)
-                    !ready -> stringResource(R.string.onboarding_artists_more_n, remaining)
+                    saveError -> stringResource(R.string.retry)
+                    !ready -> stringResource(R.string.shiny_choose)
                     else -> stringResource(R.string.onboarding_artists_continue, count)
                 }
-
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (ready) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(bottom = 10.dp)) {
+                            items(selected.values.toList().asReversed(), key = { it.stableKey }) { artist ->
+                                AsyncImage(artist.thumbnailUrl?.resize(120, 120), artist.name,
+                                    modifier = Modifier.animateItem().size(40.dp).clip(CircleShape).background(colors.tertiaryFill)
+                                        .clickable { viewModel.toggleArtist(artist) }, contentScale = ContentScale.Crop)
+                            }
+                        }
+                    }
+                    if (saveError) Text(stringResource(R.string.shiny_save_failed), color = colors.label)
                     LiquidButton(
                         text = label,
-                        tone = if (ready) ButtonTone.Filled else ButtonTone.Glass,
+                        tone = if (ready) ButtonTone.Filled else ButtonTone.Tinted,
                         height = 54.dp,
                         enabled = ready && !saving,
                         contentColor = if (ready) colors.onAccent else colors.secondaryLabel,
@@ -968,10 +1162,7 @@ fun LiquidOnboarding(
                 }
                 .size(currentSize)
                 .graphicsLayer {
-                    alpha = emblemAlpha.value
-                    val s = emblemScale.value
-                    scaleX = s
-                    scaleY = s
+                    alpha = if (picking || suggested.any { !it.thumbnailUrl.isNullOrBlank() }) 1f else 0f
                 },
         )
     }
@@ -988,6 +1179,7 @@ private fun OnboardingArtistBubble(
 ) {
     val colors = Liquid.colors
     val interaction = remember { MutableInteractionSource() }
+    val ring by animateFloatAsState(if (selected) 1f else 0f, tween(if (reduceMotion) 0 else 180), label = "artistRing")
     val selectedScale by animateFloatAsState(
         targetValue = if (!reduceMotion && selected) 1.04f else 1f,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium),
@@ -998,6 +1190,7 @@ private fun OnboardingArtistBubble(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxWidth()
+            .semantics { this.selected = selected }
             .pressScale(interactionSource = interaction)
             .clickable(
                 interactionSource = interaction,
@@ -1020,7 +1213,7 @@ private fun OnboardingArtistBubble(
                     .clip(CircleShape)
                     .background(colors.secondaryGroupedBackground)
                     .border(
-                        width = if (selected) 2.5.dp else 0.75.dp,
+                        width = (0.75f + 2f * ring).dp,
                         color = if (selected) colors.accent else colors.glassRim,
                         shape = CircleShape,
                     ),
@@ -1091,43 +1284,65 @@ private fun OnboardingArtistBubble(
 }
 
 @Composable
-private fun OnboardingArtistSkeleton(
-    bubbleSize: Dp,
-    reduceMotion: Boolean,
+internal fun FirstListenMix(
+    viewModel: LiquidOnboardingViewModel,
+    artists: List<OnboardingArtist>,
+    actions: LiquidActions,
 ) {
-    val colors = Liquid.colors
-    val pulse = if (reduceMotion) {
-        0.5f
-    } else {
-        rememberInfiniteTransition(label = "skeletonPulse").animateFloat(
-            initialValue = 0.35f,
-            targetValue = 0.72f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(850, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "alpha",
-        ).value
+    val songs by viewModel.firstSongs.collectAsState()
+    val preparing by viewModel.preparing.collectAsState()
+    val title = stringResource(R.string.shiny_first_mix)
+    val reduceMotion = rememberReducedMotion()
+    val enter = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, tween(540)) }
+    val interaction = remember { MutableInteractionSource() }
+    val portraits = artists.mapNotNull { it.thumbnailUrl }.take(3)
+    val play = {
+        if (songs.isNotEmpty()) actions.playSongItems(title, songs)
     }
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(bubbleSize)
-                .clip(CircleShape)
-                .background(colors.tertiaryFill.copy(alpha = pulse))
-                .border(0.75.dp, colors.glassRim, CircleShape),
-        )
-        Spacer(Modifier.height(8.dp))
-        Box(
-            modifier = Modifier
-                .width(64.dp)
-                .height(12.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(colors.tertiaryFill.copy(alpha = pulse)),
-        )
+    Column(Modifier.fillMaxWidth().padding(horizontal = PageMargin).padding(bottom = 22.dp)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 264.dp)
+            .graphicsLayer {
+                alpha = enter.value
+                scaleX = 0.95f + enter.value * 0.05f
+                scaleY = scaleX
+            }
+            .pressScale(interaction, 0.98f).clip(RoundedCornerShape(28.dp))
+            .background(Color(0xff211f26))
+            .clickable(interactionSource = interaction, indication = null, enabled = songs.isNotEmpty(), onClick = play)) {
+            Row(Modifier.matchParentSize()) {
+                portraits.forEachIndexed { index, url ->
+                    AsyncImage(url.resize(640, 640), null, Modifier.weight(if (index == 0) 1.4f else 1f)
+                        .fillMaxSize().graphicsLayer {
+                            translationY = (1f - enter.value) * (32 + index * 18).dp.toPx()
+                        }, contentScale = ContentScale.Crop)
+                }
+            }
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                listOf(Color.Transparent, Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.94f)))))
+            Icon(Icons.Rounded.Close, stringResource(R.string.onboarding_artists_skip),
+                Modifier.align(Alignment.TopEnd).padding(12.dp).size(44.dp).clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.52f)).clickable { viewModel.firstArtists.value = emptyList() }
+                    .padding(12.dp), tint = Color.White)
+            Row(Modifier.align(Alignment.BottomStart).padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 33.sp)
+                    Text(artists.joinToString { it.name }, color = Color.White.copy(alpha = 0.86f),
+                        fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (songs.isNotEmpty()) {
+                    Icon(Icons.Rounded.PlayArrow, stringResource(R.string.play),
+                        Modifier.size(54.dp).background(Color.White, CircleShape).padding(12.dp), tint = Color.Black)
+                } else if (preparing) {
+                    CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
+                }
+            }
+        }
+        if (songs.isEmpty() && !preparing) {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.shiny_mix_pending), Modifier.weight(1f), color = Liquid.colors.secondaryLabel)
+                LiquidButton(stringResource(R.string.retry), viewModel::prepareMix)
+            }
+        }
     }
 }

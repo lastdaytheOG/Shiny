@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -33,7 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
@@ -331,97 +329,6 @@ internal fun PlaylistStylePreview(style: PlaylistStyle) {
 }
 
 @Composable
-internal fun HomeStylePreview(style: HomeStyle) {
-    val title = LocalPreviewTitle.current
-    val artist = LocalPreviewArtist.current.ifBlank { "Shiny Music" }
-    when (style) {
-        HomeStyle.Hero -> Column(Modifier.fillMaxSize()) {
-            HomeShowcaseHeroPreview(Modifier.fillMaxWidth().height(78.dp), title, artist, immersive = true)
-            Spacer(Modifier.height(9.dp))
-            Text("Recently played", color = Ink, fontSize = 7.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 9.dp))
-            Spacer(Modifier.height(6.dp))
-            ArtworkShelf()
-        }
-        HomeStyle.Poster -> Column(Modifier.fillMaxSize()) {
-            HomeShowcaseHeroPreview(Modifier.fillMaxWidth().height(78.dp), title, artist, immersive = false)
-            Spacer(Modifier.height(9.dp))
-            Text("Recently played", color = Ink, fontSize = 7.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 9.dp))
-            Spacer(Modifier.height(6.dp))
-            ArtworkShelf()
-        }
-        HomeStyle.ListenNow -> Column(Modifier.fillMaxSize().padding(top = 18.dp)) {
-            Text(style.title, color = Ink, fontSize = 8.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 9.dp))
-            Spacer(Modifier.height(7.dp))
-            PreviewSongRow(title, artist)
-            PreviewSongRow("A song for the drive", "Shiny Music")
-            PreviewSongRow("Your recent mix", "Made for you")
-            Spacer(Modifier.height(8.dp))
-            Text("Made for you", color = Ink, fontSize = 7.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 9.dp))
-            Spacer(Modifier.height(6.dp))
-            ArtworkShelf()
-        }
-        HomeStyle.HopIn -> Column(Modifier.fillMaxSize().padding(top = 18.dp, start = 7.dp, end = 7.dp)) {
-            Text(style.title, color = Ink, fontSize = 8.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 2.dp))
-            Spacer(Modifier.height(7.dp))
-            repeat(3) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    repeat(2) {
-                        Column(Modifier.weight(1f).clip(RoundedCornerShape(5.dp)).background(Color(0xFF28282B))) {
-                            PreviewArtwork(Modifier.fillMaxWidth().aspectRatio(1.2f), RoundedCornerShape(5.dp))
-                            Text(title.take(13), color = Ink, fontSize = 5.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp))
-                        }
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-            }
-        }
-    }
-}
-
-@Composable
-internal fun HomeShowcaseHeroPreview(modifier: Modifier = Modifier, title: String, artist: String, immersive: Boolean) {
-    val shape = RoundedCornerShape(14.dp)
-    Box(modifier.clip(shape)) {
-        if (immersive) {
-            PreviewArtwork(Modifier.fillMaxSize(), shape)
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.05f),
-                        0.42f to Color.Transparent,
-                        0.68f to Liquid.colors.background.copy(alpha = 0.72f),
-                        1f to Liquid.colors.background,
-                    ),
-                ),
-            )
-        } else {
-            Box(Modifier.fillMaxSize().background(Liquid.colors.background))
-            BoxWithConstraints(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 5.dp)) {
-                val artSize = minOf(maxWidth * 0.54f, maxHeight * 0.55f)
-                PreviewArtwork(Modifier.align(Alignment.TopCenter).size(artSize), RoundedCornerShape(7.dp))
-            }
-        }
-        Row(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(title, color = Ink, fontSize = 7.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(artist.ifBlank { "Shiny Music" }, color = Color.White.copy(alpha = 0.64f), fontSize = 5.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Box(
-                Modifier.size(22.dp).clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.17f), CircleShape)
-                    .border(0.75.dp, Color.White.copy(alpha = 0.7f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-            }
-        }
-    }
-}
-
-@Composable
 internal fun LyricsStylePreview(style: LyricsStyle) {
     Column(
         Modifier
@@ -487,7 +394,7 @@ internal fun BlurPreview(on: Boolean, progressive: Boolean, strength: Float, tit
                 Text(artist.ifBlank { "Shiny Music" }, color = Color.White.copy(alpha = 0.74f), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.weight(1f))
-            Text("Ⅱ", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("â…¡", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -517,25 +424,7 @@ private fun PreviewSongRow(title: String, artist: String) {
             Text(title, color = Ink, fontSize = 5.5.sp, lineHeight = 6.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(artist, color = Bone, fontSize = 4.5.sp, lineHeight = 5.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text("•••", color = Bone, fontSize = 5.sp)
-    }
-}
-
-@Composable
-private fun ArtworkShelf() {
-    Row(Modifier.padding(horizontal = 9.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        repeat(3) { index ->
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                PreviewArtwork(Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(4.dp))
-                Text(
-                    text = when (index) { 0 -> "Recently played"; 1 -> "For you"; else -> "Your mix" },
-                    color = Bone,
-                    fontSize = 4.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+        Text("â€¢â€¢â€¢", color = Bone, fontSize = 5.sp)
     }
 }
 
