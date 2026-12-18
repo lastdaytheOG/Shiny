@@ -44,10 +44,14 @@ No ads, no subscription, and no account needed.</p>
 
 ## What’s new in 1.3.3
 
-- **Your profile** brings together your last 12 songs and your top 10 by listening time.
-- **Minimal** is the new name for the Shortcuts Home style. Your tile order stays intact.
-- **YouTube Music** shows auto-sync status in Integrations and lets you refresh your library manually.
-- **Playback** can start from a verified stream while metadata loads. Partially downloaded tracks can preload too.
+- **Your listening profile** brings together your last 12 songs and your top 10 by listening time.
+- **Audio studio** adds parametric and 10-band EQ, effects, and crossfade controls in one place.
+- **A more personal Home** adds Minimal, section visibility and ordering controls, and the interactive Spiral list style.
+- **Set a ringtone** by choosing a 15-second excerpt from a song.
+- **YouTube Music sync** shows status and progress, supports manual refresh, and safely retries incomplete results.
+- **A refreshed interface** spans Home, Discover, Library, Search, Now Playing, Settings and Customisation, with more responsive motion.
+- **Playback starts sooner** from verified stream metadata, and partially downloaded tracks can preload.
+- **Choose a version** filters out unrelated artists with the same song title.
 
 [Read the release notes](https://shinymusic.in/#whats-new)
 
@@ -80,7 +84,7 @@ If Shiny earns a place on your phone, a ⭐ on this repository helps other peopl
 
 ### Discover
 - **A Home that learns what you like:** mixes for the time of day, *Pick up where you left off*, and the charts for your country and the world.
-- **New:** fresh releases from the artists you actually play.
+- **Trending music** in a calmer Discover layout.
 - **Your Spotify mixes on Home**, once Spotify is connected.
 - **Recognise the song playing around you**, from Search, a widget or a Quick Settings tile.
 - **Listening stats.**

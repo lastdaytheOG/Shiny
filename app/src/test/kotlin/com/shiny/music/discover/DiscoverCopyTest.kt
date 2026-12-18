@@ -35,11 +35,10 @@ class DiscoverCopyTest {
     }
 
     @Test
-    fun `the region is chosen in Settings only`() {
-        ui.forEach { (name, text) ->
-            listOf("RegionButton", "DiscoverRegionsScreen", "setRegion").forEach { assertTrue("$it is still in $name", it !in text) }
-        }
-        assertTrue("RegionButton" !in discoverScreen && "titleAccessory" !in discoverScreen)
-        assertTrue("discover_region" !in strings)
+    fun `the chart region can be chosen from Discover and Settings`() {
+        assertTrue("RegionButton" in ui["DiscoverControls.kt"].orEmpty())
+        assertTrue("DiscoverRegionSheet" in discoverScreen)
+        assertTrue("HomeChartsCountryKey" in discoverScreen)
+        assertTrue("discover_region_title" in strings)
     }
 }

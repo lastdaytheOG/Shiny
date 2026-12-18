@@ -2,6 +2,32 @@
 
 The same notes appear in the app under *Settings → About → What's New*. APKs are on the [Releases](https://github.com/lastdaytheOG/Shiny/releases) page.
 
+## 1.3.3
+
+A more personal Home, a new Audio studio, and a smoother way to find and play music.
+
+**New**
+- Your listening profile brings together your last 12 songs and your top 10 by listening time.
+- The Audio hub includes parametric and 10-band EQ, audio effects and crossfade controls.
+- Set a song as your ringtone by choosing a 15-second excerpt.
+- Browse compatible song lists in the interactive Spiral style.
+- Choose the Minimal Home style, hide or reorder Home sections, and preview player styles before selecting one.
+
+**Improved**
+- Home, Discover, Library, Search, Now Playing, Settings and Customisation have clearer layouts and more considered motion.
+- Search and first launch make useful actions easier to find. Discover puts trending music up front.
+- The mini-player supports a horizontal flick to skip and an upward swipe to open Now Playing.
+- Playback can start from a verified stream while song details load, and partially downloaded tracks can preload.
+- Unneeded off-screen animation, repeated drawing and background work are reduced to keep the interface responsive.
+- YouTube Music sync shows status and progress, supports manual refresh, and retries failed or incomplete results safely.
+
+**Fixed**
+- Choose a version filters unrelated artists with the same song title and no longer stays stuck loading.
+- Incomplete YouTube Music results no longer reconcile into the saved library.
+- Listening stats avoid counting repeated plays as separate entries for the same song on the same day.
+- Ringtone conversion reports progress and completes without leaving its loading dialog running indefinitely.
+- Fixed reported crashes in playback sessions, downloads, update notifications, Spotify sign-in and artist navigation.
+
 ## 1.2.8
 
 Downloads that keep their covers offline, Autoplay without a connection, and your full Top Songs list.

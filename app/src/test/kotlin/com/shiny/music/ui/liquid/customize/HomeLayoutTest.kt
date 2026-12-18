@@ -51,7 +51,9 @@ class HomeLayoutTest {
     fun `reordering top-level part moves it cleanly and carries children with parent`() {
         val initial = HomeLayoutPrefs.defaultOrder(HomeStyle.Hero)
         val movedDownloads = HomeLayoutPrefs.movePart(initial, HomePart.Downloads, HomePart.Top, HomeStyle.Hero)
-        assertEquals(HomePart.Downloads, HomeLayoutPrefs.topOrder(movedDownloads, HomeStyle.Hero).first())
+        val topOrder = HomeLayoutPrefs.topOrder(movedDownloads, HomeStyle.Hero)
+        assertEquals(HomePart.Top, topOrder.first())
+        assertEquals(HomePart.Downloads, topOrder[1])
 
         val movedPicks = HomeLayoutPrefs.movePart(movedDownloads, HomePart.Picks, HomePart.LikedSongs, HomeStyle.Hero)
         val picksIdx = movedPicks.indexOf(HomePart.Picks)

@@ -106,13 +106,18 @@ object HomeLayoutPrefs {
 
     /**
      * Reorders [moving] onto [target]'s slot when both share the same parent level for [style].
-     * Moving a parent section carries its attached child rows with it.
+     * Moving a parent section carries its attached child rows with it. The pinned Home header
+     * stays first; dropping another section on it places that section immediately below it.
      */
     fun movePart(parts: List<HomePart>, moving: HomePart, target: HomePart, style: HomeStyle): List<HomePart> {
         if (moving == target) return parts
-        if (moving.isPinnedTop(style) || target.isPinnedTop(style)) return decodeOrder(encodeOrder(parts), style)
+        if (moving.isPinnedTop(style)) return decodeOrder(encodeOrder(parts), style)
         val parent = moving.parentFor(style)
-        if (parent != target.parentFor(style)) return parts
+        if (target.isPinnedTop(style)) {
+            if (parent != null) return parts
+        } else if (parent != target.parentFor(style)) {
+            return parts
+        }
         val normalized = decodeOrder(encodeOrder(parts), style)
         if (parent != null) {
             val siblings = normalized.filter { it.parentFor(style) == parent }.toMutableList()
@@ -138,7 +143,7 @@ object HomeLayoutPrefs {
             listOf(top) + normalized.filter { it.parentFor(style) == top }
         }.toMutableList()
         val from = blocks.indexOfFirst { it.first() == moving }
-        val to = blocks.indexOfFirst { it.first() == target }
+        val to = if (target.isPinnedTop(style)) 1 else blocks.indexOfFirst { it.first() == target }
         if (from < 0 || to < 0 || from == to) return normalized
         blocks.add(to, blocks.removeAt(from))
         return blocks.flatten()

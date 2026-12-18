@@ -46,6 +46,13 @@
   "com.arthenica:ffmpeg-kit-audio": {
    "evidence": "POM says LGPL v3. The native libraries' configure string and the FFmpegKit licence page give the bundled libraries' licences.",
    "noticeFiles": ["licenses/notices/ffmpeg-kit-audio.md"]
+  },
+  "org.tukaani:xz": {
+    "name": "XZ for Java",
+    "spdx": ["0BSD"],
+    "declared": ["0BSD"],
+    "url": "https://tukaani.org/xz/java.html",
+    "evidence": "The XZ for Java licensing page states releases from 1.10 onward use the BSD Zero Clause License (0BSD); the org.tukaani:xz:1.10 Maven POM also declares 0BSD."
   }
  }
 }

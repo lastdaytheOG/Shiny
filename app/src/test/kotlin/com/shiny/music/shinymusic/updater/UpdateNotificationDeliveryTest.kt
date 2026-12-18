@@ -17,6 +17,7 @@ class UpdateNotificationDeliveryTest {
     private fun deliver(
         recorder: Recorder,
         latest: String?,
+        currentVersion: String = "1.2.7",
         lastNotified: String? = null,
         autoCheck: Boolean = true,
         notifications: Boolean = true,
@@ -26,7 +27,7 @@ class UpdateNotificationDeliveryTest {
         deliverUpdateNotification(
             autoCheck = autoCheck,
             notificationsEnabled = notifications,
-            currentVersion = "1.2.7",
+            currentVersion = currentVersion,
             lastNotified = lastNotified,
             check = {
                 recorder.checks++
@@ -44,6 +45,14 @@ class UpdateNotificationDeliveryTest {
         assertEquals(UpdateDelivery.Posted, deliver(recorder, latest = "v1.2.8"))
         assertEquals(listOf("v1.2.8"), recorder.posted)
         assertEquals(listOf("v1.2.8"), recorder.remembered)
+    }
+
+    @Test
+    fun `v1 3 3 is notified to v1 2 8 installs`() {
+        val recorder = Recorder()
+        assertEquals(UpdateDelivery.Posted, deliver(recorder, latest = "v1.3.3", currentVersion = "1.2.8"))
+        assertEquals(listOf("v1.3.3"), recorder.posted)
+        assertEquals(listOf("v1.3.3"), recorder.remembered)
     }
 
     @Test

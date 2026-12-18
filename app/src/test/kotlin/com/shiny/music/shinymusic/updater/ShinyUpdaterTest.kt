@@ -15,6 +15,13 @@ class ShinyUpdaterTest {
     }
 
     @Test
+    fun `v1 3 3 is available to v1 2 8 and current installs`() {
+        assertTrue(isNewerVersion("v1.3.3", "1.2.8"))
+        assertTrue(isNewerVersion("v1.3.3", "1.3.2"))
+        assertFalse(isNewerVersion("v1.3.3", "1.3.3"))
+    }
+
+    @Test
     fun `a release tag with a v prefix matches the installed version`() {
         assertFalse(isNewerVersion("v1.2.4", "1.2.4"))
         assertFalse(isNewerVersion("1.2.4", "v1.2.4"))

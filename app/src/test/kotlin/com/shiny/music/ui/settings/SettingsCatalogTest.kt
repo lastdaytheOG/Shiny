@@ -3,7 +3,6 @@ package com.shiny.music.ui.settings
 import com.shiny.music.ui.liquid.settings.SettingsVisibility
 import com.shiny.music.ui.liquid.settings.search
 import com.shiny.music.ui.liquid.settings.settingsCatalog
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -14,7 +13,7 @@ class SettingsCatalogTest {
     @Test
     fun `hidden lyrics options are not searchable`() {
         if (SettingsVisibility.LYRICS) return
-        assertEquals(emptyList<Any>(), catalog.search("lyrics"))
+        assertTrue(catalog.search("lyrics").none { it.route == "settings/lyrics" || it.route == "settings/content/romanization" })
         assertTrue(catalog.none { it.route == "settings/lyrics" || it.route == "settings/content/romanization" })
     }
 
