@@ -35,6 +35,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
@@ -100,6 +103,7 @@ class SyncUtils @Inject constructor(
     private var processingJob: Job? = null
 
     private val _syncState = MutableStateFlow(SyncState())
+    private val fullSyncMutex = Mutex()
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
 
     companion object {
@@ -182,7 +186,7 @@ class SyncUtils @Inject constructor(
     }
 
     private fun updateState(update: SyncState.() -> SyncState) {
-        _syncState.value = _syncState.value.update()
+        _syncState.update { it.update() }
     }
 
     
@@ -335,13 +339,15 @@ class SyncUtils @Inject constructor(
 
     
 
-    private suspend fun executeFullSync() = withContext(Dispatchers.IO) {
+    private suspend fun executeFullSync() = fullSyncMutex.withLock { syncLibrary() }
+
+    private suspend fun syncLibrary() = withContext(Dispatchers.IO) {
         if (!isLoggedIn()) {
             Timber.w("Skipping full sync - user not logged in")
             return@withContext
         }
 
-        updateState { copy(overallStatus = SyncStatus.Syncing, currentOperation = "Starting full sync") }
+        updateState { SyncState(overallStatus = SyncStatus.Syncing, currentOperation = "Starting full sync") }
 
         try {
             
