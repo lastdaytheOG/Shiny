@@ -759,7 +759,7 @@ class SyncUtils @Inject constructor(
         updateState { copy(artists = SyncStatus.Syncing, currentOperation = "Syncing artist subscriptions") }
 
         withRetry {
-            YouTube.library("FEmusic_library_corpus_artists").completed()
+            YouTube.library("FEmusic_library_corpus_artists").completed(requireComplete = true)
         }.onSuccess { result ->
             result.onSuccess { page ->
                 try {
@@ -846,7 +846,7 @@ class SyncUtils @Inject constructor(
         updateState { copy(playlists = SyncStatus.Syncing, currentOperation = "Syncing saved playlists") }
 
         withRetry {
-            YouTube.library("FEmusic_liked_playlists").completed()
+            YouTube.library("FEmusic_liked_playlists").completed(requireComplete = true)
         }.onSuccess { result ->
             result.onSuccess { page ->
                 try {
@@ -944,7 +944,7 @@ class SyncUtils @Inject constructor(
         Timber.d("syncPlaylist: Starting sync for browseId=$browseId, playlistId=$playlistId")
 
         withRetry {
-            YouTube.playlist(browseId).completed()
+            YouTube.playlist(browseId).completed(requireComplete = true)
         }.onSuccess { result ->
             result.onSuccess { page ->
                 try {
