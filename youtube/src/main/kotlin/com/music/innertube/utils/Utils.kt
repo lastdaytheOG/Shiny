@@ -45,7 +45,7 @@ suspend fun Result<PlaylistPage>.completed(requireComplete: Boolean = false): Re
 }
 
 @JvmName("completedPlaylist")
-suspend fun Result<LibraryPage>.completed(): Result<LibraryPage> = runCatching {
+suspend fun Result<LibraryPage>.completed(requireComplete: Boolean = false): Result<LibraryPage> = runCatching {
     val page = getOrThrow()
     val items = page.items.toMutableList()
     var continuation = page.continuation
@@ -61,7 +61,8 @@ suspend fun Result<LibraryPage>.completed(): Result<LibraryPage> = runCatching {
         seenContinuations.add(continuation)
         requestCount++
         
-        val continuationPage = YouTube.libraryContinuation(continuation).getOrNull() ?: break
+        val next = YouTube.libraryContinuation(continuation)
+        val continuationPage = if (requireComplete) next.getOrThrow() else next.getOrNull() ?: break
         
         if (continuationPage.items.isEmpty()) {
             consecutiveEmptyResponses++
@@ -73,6 +74,7 @@ suspend fun Result<LibraryPage>.completed(): Result<LibraryPage> = runCatching {
         
         continuation = continuationPage.continuation
     }
+    check(!requireComplete || continuation == null) { "Incomplete YouTube library" }
     LibraryPage(
         items = items,
         continuation = null
