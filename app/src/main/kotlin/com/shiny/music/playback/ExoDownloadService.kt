@@ -53,8 +53,11 @@ class ExoDownloadService : DownloadService(
                 this,
                 R.drawable.download,
                 null,
-                if (downloads.size == 1) Util.fromUtf8Bytes(downloads[0].request.data)
-                else resources.getQuantityString(R.plurals.n_song, downloads.size, downloads.size),
+                when (downloads.size) {
+                    0 -> null
+                    1 -> Util.fromUtf8Bytes(downloads[0].request.data)
+                    else -> resources.getQuantityString(R.plurals.n_song, downloads.size, downloads.size)
+                },
                 downloads,
                 notMetRequirements
             )
