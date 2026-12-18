@@ -4791,7 +4791,10 @@ class MusicService :
         preloadJob = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             for (mediaId in upcomingMediaIds) {
 
-                val isFullyDownloaded = downloadCache.getCachedSpans(mediaId).isNotEmpty() ||
+                val downloadLength = androidx.media3.datasource.cache.ContentMetadata.getContentLength(
+                    downloadCache.getContentMetadata(mediaId)
+                )
+                val isFullyDownloaded = (downloadLength > 0 && downloadCache.isCached(mediaId, 0, downloadLength)) ||
                     downloadFolderStore.contains(mediaId)
                 if (!mediaId.isLocalMediaId() && !isFullyDownloaded) {
                     val quality = audioQuality
