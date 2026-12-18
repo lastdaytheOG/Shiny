@@ -374,6 +374,14 @@ class SyncUtils @Inject constructor(
 
             executeSyncAutoSyncPlaylists()
 
+            val state = syncState.value
+            val stages = listOf(state.likedSongs, state.librarySongs, state.uploadedSongs, state.likedAlbums,
+                state.uploadedAlbums, state.artists, state.playlists)
+            if (stages.any { it != SyncStatus.Completed }) {
+                val failure = stages.filterIsInstance<SyncStatus.Error>().firstOrNull()
+                updateState { copy(overallStatus = failure ?: SyncStatus.Error("Incomplete library sync"), currentOperation = "") }
+                return@withContext
+            }
             context.dataStore.edit { settings ->
                 settings[LastFullSyncKey] = LocalDateTime.now().toEpochSecond(ZoneOffset.UTC)
             }
