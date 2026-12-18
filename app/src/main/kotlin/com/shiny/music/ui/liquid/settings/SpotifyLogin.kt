@@ -109,6 +109,7 @@ fun SpotifyLoginPage(
     var cookie by remember { mutableStateOf("") }
     var captured by remember { mutableStateOf(false) }
     var disposed by remember { mutableStateOf(false) }
+    var browserUnavailable by remember { mutableStateOf(false) }
 
     fun capture(url: String?): Boolean {
         if (captured) return true
@@ -219,14 +220,27 @@ fun SpotifyLoginPage(
                             },
                     )
                 }
-                AndroidView(
+                if (browserUnavailable) {
+                    Column(
+                        Modifier.fillMaxWidth().weight(1f).padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                    ) {
+                        Text(stringResource(R.string.spotify_webview_unavailable), color = colors.label,
+                            style = LiquidTypography.body)
+                        LiquidButton(
+                            text = stringResource(R.string.try_again),
+                            onClick = { browserUnavailable = false },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                } else AndroidView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
                         .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)),
                     factory = { ctx ->
                         val container = android.widget.FrameLayout(ctx)
-                        val main = WebView(ctx).apply {
+                        val main = createSpotifyBrowser(ctx) {
                             configureForSpotify()
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -259,7 +273,7 @@ fun SpotifyLoginPage(
                                     isUserGesture: Boolean,
                                     resultMsg: android.os.Message,
                                 ): Boolean {
-                                    val popup = WebView(view.context).apply {
+                                    val popup = createSpotifyBrowser(view.context) {
                                         configureForSpotify()
                                         webViewClient = object : WebViewClient() {
                                             override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
@@ -284,6 +298,10 @@ fun SpotifyLoginPage(
                                             }
                                         }
                                     }
+                                        ?: run {
+                                            showCookie = true
+                                            return false
+                                        }
                                     val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
                                     transport.webView = popup
                                     resultMsg.sendToTarget()
@@ -301,6 +319,10 @@ fun SpotifyLoginPage(
                                     if (!disposed) loadUrl(SpotifyAuth.LOGIN_URL)
                                 }
                             }
+                        }
+                        if (main == null) {
+                            browserUnavailable = true
+                            return@AndroidView container
                         }
                         webView = main
                         container.addView(
@@ -419,6 +441,21 @@ fun SpotifyLoginPage(
 
 // Keep Android WebView's genuine User-Agent so HTTP headers, Client Hints (Sec-CH-UA-Platform),
 // and JS navigator fields stay consistent during Spotify's login & reCAPTCHA verification.
+private fun createSpotifyBrowser(context: android.content.Context, configure: WebView.() -> Unit): WebView? {
+    var browser: WebView? = null
+    return try {
+        WebView(context).also { browser = it }.apply(configure)
+    } catch (error: RuntimeException) {
+        android.util.Log.w("SpotifyLogin", "WebView initialization failed", error)
+        runCatching { browser?.destroy() }
+        null
+    } catch (error: LinkageError) {
+        android.util.Log.w("SpotifyLogin", "WebView provider unavailable", error)
+        runCatching { browser?.destroy() }
+        null
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 private fun WebView.configureForSpotify() {
     settings.apply {
