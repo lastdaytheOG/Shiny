@@ -375,15 +375,35 @@ object YTPlayerUtils {
 
             // Taken once the stream request is already out, so waiting for an extraction holds
             // up only the metadata.
-            val (metadataSts, fromStore) = signatureTimestampForMetadata(videoId, fx)
-            metadataStsFromStore = fromStore
-            val main = Fix403.trapRethrow(fx, "mainClient.player") {
-                Fix403.timed(fx, "mainClient.request") {
-                    YouTube.player(videoId, playlistId, MAIN_CLIENT, metadataSts, poToken?.playerRequestPoToken).getOrThrow()
-                }
+            val metadata = async {
+                runCatching {
+                    val (metadataSts, fromStore) = signatureTimestampForMetadata(videoId, fx)
+                    val response = Fix403.trapRethrow(fx, "mainClient.player") {
+                        Fix403.timed(fx, "mainClient.request") {
+                            YouTube.player(videoId, playlistId, MAIN_CLIENT, metadataSts, poToken?.playerRequestPoToken).getOrThrow()
+                        }
+                    }
+                    response to fromStore
+                }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
             }
             speculative?.await()?.let { prefetched.putAll(it) }
-            main
+            val ready = prefetched.values.firstOrNull {
+                it.probe?.accepted == true && it.response?.videoDetails?.videoId == videoId &&
+                    it.response.playabilityStatus.status == "OK"
+            }?.response
+            if (ready != null) {
+                val result = withTimeoutOrNull(350L) { metadata.await() }?.getOrNull()
+                if (result == null) {
+                    metadata.cancel()
+                    return@coroutineScope ready
+                }
+                metadataStsFromStore = result.second
+                result.first
+            } else {
+                val (response, fromStore) = metadata.await().getOrThrow()
+                metadataStsFromStore = fromStore
+                response
+            }
         }
         Fix403.i(fx, "mainClient.response", describeResponse(MAIN_CLIENT, mainPlayerResponse))
 
