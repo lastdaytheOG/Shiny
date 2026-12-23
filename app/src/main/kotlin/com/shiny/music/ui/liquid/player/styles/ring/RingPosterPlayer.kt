@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player.styles.ring
 
+import com.shiny.music.ui.liquid.player.titleMarquee
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -8,7 +9,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -52,7 +52,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -65,10 +64,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -302,7 +299,6 @@ private fun ColumnScope.PosterText(
 @Composable
 private fun CreditLine(text: String, color: Color, style: TextStyle, modifier: Modifier = Modifier) {
     val rtl = remember(text) { isRtlText(text) }
-    var fullWidth by remember { mutableIntStateOf(0) }
     CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
         Text(
             text = text,
@@ -310,28 +306,7 @@ private fun CreditLine(text: String, color: Color, style: TextStyle, modifier: M
             style = style,
             maxLines = 1,
             softWrap = false,
-            onTextLayout = { fullWidth = it.size.width },
-            modifier = modifier
-                .graphicsLayer {
-                    compositingStrategy = if (fullWidth > size.width + 0.5f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
-                }
-                .drawWithCache {
-                    val fade = if (rtl) {
-                        Brush.horizontalGradient(0f to Color.Transparent, 0.18f to Color.Black)
-                    } else {
-                        Brush.horizontalGradient(0.82f to Color.Black, 1f to Color.Transparent)
-                    }
-                    onDrawWithContent {
-                        drawContent()
-                        if (fullWidth > size.width + 0.5f) drawRect(brush = fade, blendMode = BlendMode.DstIn)
-                    }
-                }
-                .basicMarquee(
-                    iterations = Int.MAX_VALUE,
-                    initialDelayMillis = 2500,
-                    repeatDelayMillis = 2500,
-                    velocity = 26.dp,
-                ),
+            modifier = modifier.titleMarquee(),
         )
     }
 }

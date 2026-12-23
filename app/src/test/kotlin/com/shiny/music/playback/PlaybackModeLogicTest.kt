@@ -9,6 +9,24 @@ import kotlin.random.Random
 
 class PlaybackModeLogicTest {
     @Test
+    fun `repeat one stays on the selected entry across successive queue transitions`() {
+        var current = 2
+        repeat(100) { pass ->
+            val next = listOf(3, 0, 1, -1)[pass % 4]
+            current = automaticTransitionIndex(Player.REPEAT_MODE_ONE, current, next)
+            assertEquals(2, current)
+        }
+    }
+
+    @Test
+    fun `leaving repeat one uses the current queue order again`() {
+        assertEquals(1, automaticTransitionIndex(Player.REPEAT_MODE_ONE, 1, 2))
+        assertEquals(2, automaticTransitionIndex(Player.REPEAT_MODE_OFF, 1, 2))
+        assertEquals(0, automaticTransitionIndex(Player.REPEAT_MODE_ALL, 2, 0))
+        assertEquals(-1, automaticTransitionIndex(Player.REPEAT_MODE_OFF, 2, -1))
+    }
+
+    @Test
     fun `repeat control cycles off all one off`() {
         assertEquals(Player.REPEAT_MODE_ALL, nextRepeatMode(Player.REPEAT_MODE_OFF))
         assertEquals(Player.REPEAT_MODE_ONE, nextRepeatMode(Player.REPEAT_MODE_ALL))

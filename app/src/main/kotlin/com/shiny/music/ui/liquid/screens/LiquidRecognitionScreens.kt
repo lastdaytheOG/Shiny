@@ -144,7 +144,7 @@ private val OnColorSecondary = Color.White.copy(alpha = 0.74f)
 
 private class RecognizedPlayback(val videoId: String, val queue: YouTubeQueue)
 
-private suspend fun findRecognizedSong(title: String, artist: String, youtubeVideoId: String?): RecognizedPlayback? =
+private suspend fun findRecognizedSong(title: String, artist: String, youtubeVideoId: String?, isrc: String?): RecognizedPlayback? =
     withContext(Dispatchers.IO) {
         val songs = YouTube.search("$title $artist", YouTube.SearchFilter.FILTER_SONG)
             .getOrNull()?.items.orEmpty().filterIsInstance<SongItem>()
@@ -153,7 +153,9 @@ private suspend fun findRecognizedSong(title: String, artist: String, youtubeVid
             ?: songs.firstOrNull { normalizeTitle(it.title).let { t -> t.contains(wanted) || wanted.contains(t) } }
         fun of(song: SongItem) = RecognizedPlayback(
             song.id,
-            YouTubeQueue(song.endpoint ?: WatchEndpoint(videoId = song.id), song.toMediaMetadata()),
+            YouTubeQueue(song.endpoint ?: WatchEndpoint(videoId = song.id), song.toMediaMetadata().let { metadata ->
+                if (song.id == youtubeVideoId) metadata.copy(isrc = isrc) else metadata
+            }),
         )
         when {
             match != null -> of(match)
@@ -238,7 +240,7 @@ fun LiquidRecognitionScreen(navController: NavController) {
             finding = true
             notFound = false
             scope.launch {
-                val playback = findRecognizedSong(found.title, found.artist, found.youtubeVideoId)
+                val playback = findRecognizedSong(found.title, found.artist, found.youtubeVideoId, found.isrc)
                 finding = false
                 if (playback == null || playerConnection == null) {
                     notFound = true
@@ -635,7 +637,7 @@ fun LiquidRecognitionHistoryScreen(navController: NavController) {
 
     fun play(item: RecognitionHistory) {
         scope.launch {
-            val playback = findRecognizedSong(item.title, item.artist, item.youtubeVideoId)
+            val playback = findRecognizedSong(item.title, item.artist, item.youtubeVideoId, item.isrc)
             if (playback == null) {
                 android.widget.Toast.makeText(context, R.string.recognition_song_not_found, android.widget.Toast.LENGTH_SHORT).show()
             } else {

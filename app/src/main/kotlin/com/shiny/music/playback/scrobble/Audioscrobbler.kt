@@ -178,13 +178,13 @@ class AudioscrobblerScrobbler(
         }
     }
 
-    fun attach(next: Player) {
+    fun attach(next: Player, sameRecording: Boolean = false) {
         val previous = player
         if (previous === next) return
         previous?.removeListener(this)
         player = next
         next.addListener(this)
-        sync(newPlay = previous != null)
+        sync(newPlay = previous != null && !sameRecording)
     }
 
     fun release() {

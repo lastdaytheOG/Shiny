@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
 class ListenRecorder(
-    private val player: Player,
+    private var player: Player,
     private val database: MusicDatabase,
     private val thresholdMs: () -> Long,
     allowed: Boolean,
@@ -65,6 +65,13 @@ class ListenRecorder(
         if (released) return
         counter.setAllowed(allowed)
         schedule()
+    }
+
+    fun transferTo(next: Player) {
+        player.removeListener(this)
+        player = next
+        next.addListener(this)
+        onIsPlayingChanged(next.isPlaying)
     }
 
     fun release() {

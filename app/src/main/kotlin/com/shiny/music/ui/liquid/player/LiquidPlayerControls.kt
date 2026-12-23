@@ -134,8 +134,12 @@ fun LiquidScrubber(
         }
     }
     val totalSeconds by remember(durationProvider) { derivedStateOf { durationProvider() / 1000L } }
+    var glide by remember { mutableStateOf<Float?>(null) }
 
     Column(modifier) {
+        if (!preview && enabled && totalSeconds in 45L..1200L) {
+            BestPartControl(totalSeconds * 1000L, positionProvider, onSeek) { glide = it }
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -171,7 +175,7 @@ fun LiquidScrubber(
                 val h = (7.dp.toPx() + 5.dp.toPx() * s)
                 val top = (size.height - h) / 2f
                 val d = durationProvider().coerceAtLeast(1L)
-                val f = scrubFraction ?: if (d <= 1L) 0f else (positionProvider().toFloat() / d).coerceIn(0f, 1f)
+                val f = scrubFraction ?: glide ?: if (d <= 1L) 0f else (positionProvider().toFloat() / d).coerceIn(0f, 1f)
                 drawRoundRect(
                     color = if (soft) SoftInk.track else NowPlayingInk.track,
                     topLeft = Offset(0f, top),
@@ -216,6 +220,13 @@ fun LiquidScrubber(
                 color = if (soft) SoftInk.time else NowPlayingInk.secondary,
                 modifier = Modifier.weight(1f),
             )
+            if (!preview) {
+                AudioQualityIndicator(
+                    modifier = Modifier.weight(2.8f),
+                    style = if (soft) SoftTimeStyle else TimeStyle,
+                    tint = if (soft) SoftInk.time else NowPlayingInk.secondary,
+                )
+            }
             Text(
                 text = when {
                     totalSeconds <= 0 -> "–:––"

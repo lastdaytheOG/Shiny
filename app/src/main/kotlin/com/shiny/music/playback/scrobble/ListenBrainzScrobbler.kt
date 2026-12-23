@@ -59,13 +59,13 @@ class ListenBrainzScrobbler(
      * Follows [next] from now on. The service hands playback to a second player for a
      * crossfade, and what that player holds is a new play even when it is the same song.
      */
-    fun attach(next: Player) {
+    fun attach(next: Player, sameRecording: Boolean = false) {
         val previous = player
         if (previous === next) return
         previous?.removeListener(this)
         player = next
         next.addListener(this)
-        sync(newPlay = previous != null)
+        sync(newPlay = previous != null && !sameRecording)
     }
 
     fun release() {

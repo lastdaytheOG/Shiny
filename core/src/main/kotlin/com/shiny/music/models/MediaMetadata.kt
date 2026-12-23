@@ -27,7 +27,11 @@ data class MediaMetadata(
     val libraryRemoveToken: String? = null,
     val suggestedBy: String? = null,
     val source: QueueItemSource = QueueItemSource.USER,
+    val isrc: String? = null,
 ) : Serializable {
+    // Preserve queues serialized before the optional recording code was added.
+    companion object { private const val serialVersionUID = 4230754199900198355L }
+
     val isVideoSong: Boolean
         get() = musicVideoType != null && musicVideoType != MUSIC_VIDEO_TYPE_ATV
 

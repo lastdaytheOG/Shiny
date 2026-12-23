@@ -720,12 +720,13 @@ fun PlayerMenu(
                             )
                         },
                         onClick = {
-                            // The id is read now, from the song this menu was opened
-                            // for — not from whatever is playing when the page appears.
-                            val song = mediaMetadata
                             onDismiss()
                             bottomSheetPageState.show {
-                                ShowMediaInfo(song.id, fallback = song)
+                                val now by playerConnection.mediaMetadata.collectAsState()
+                                val song = now ?: mediaMetadata
+                                androidx.compose.runtime.key(song.id) {
+                                    ShowMediaInfo(song.id, fallback = song)
+                                }
                             }
                         }
                     )

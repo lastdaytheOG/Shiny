@@ -95,6 +95,8 @@ fun ShowMediaInfo(videoId: String, fallback: MediaMetadata? = null) {
     val sheetState = LocalBottomSheetPageState.current
     val downloadUtil = LocalDownloadUtil.current
     val isLocalFile = remember(videoId) { videoId.startsWith("content://") }
+    val playingAudio = com.shiny.music.LocalPlayerConnection.current?.service?.playbackQuality
+        ?.collectAsState()?.value?.takeIf { it.id == videoId }
 
     val song by remember(videoId) { database.song(videoId) }.collectAsState(initial = null)
     val format by remember(videoId) { database.format(videoId) }.collectAsState(initial = null)
@@ -124,7 +126,8 @@ fun ShowMediaInfo(videoId: String, fallback: MediaMetadata? = null) {
         isLocalFile = isLocalFile,
         song = song,
         album = album,
-        format = format,
+        format = if (playingAudio == null) format else null,
+        playingAudio = playingAudio,
         info = info,
         file = fileFacts,
         downloaded = download?.state == Download.STATE_COMPLETED || song?.song?.isDownloaded == true,
@@ -268,6 +271,7 @@ private fun songFacts(
     song: Song?,
     album: Album?,
     format: FormatEntity?,
+    playingAudio: com.shiny.music.playback.lossless.PlaybackQuality?,
     info: MediaInfo?,
     file: LocalFileFacts?,
     downloaded: Boolean,
@@ -308,26 +312,36 @@ private fun songFacts(
     add(stringResource(R.string.song_detail_disc), file?.disc?.let { ofTotal(context, it) })
 
     // The audio itself.
-    val mime = file?.mimeType ?: format?.mimeType?.takeIf { it.isNotBlank() && it != "audio/*" }
-    add(stringResource(R.string.song_detail_format), mime?.let(::containerName))
-    add(
-        stringResource(R.string.codecs),
-        file?.codecMime?.let(::codecName) ?: format?.codecs?.takeIf { it.isNotBlank() }?.let(::codecName),
-    )
-    val bitrate = format?.bitrate?.takeIf { it > 0 } ?: file?.bitrate?.takeIf { it > 0 }
-    add(stringResource(R.string.bitrate), bitrate?.let { "${it / 1000} kbps" })
-    val sampleRate = format?.sampleRate?.takeIf { it > 0 } ?: file?.sampleRate?.takeIf { it > 0 }
-    add(stringResource(R.string.sample_rate), sampleRate?.let(::sampleRateLabel))
-    add(stringResource(R.string.song_detail_channels), file?.channels?.takeIf { it > 0 }?.let(::channelLabel))
-    val size = file?.sizeBytes?.takeIf { it > 0 } ?: format?.contentLength?.takeIf { it > 0 }
-    add(stringResource(R.string.song_detail_size), size?.let { Formatter.formatShortFileSize(context, it) })
-    add(stringResource(R.string.loudness), format?.loudnessDb?.let { "%.1f dB".format(it) })
-    add(stringResource(R.string.song_info_itag_label), format?.itag?.takeIf { it > 0 }?.toString())
+    if (playingAudio != null) {
+        add(stringResource(R.string.codecs), playingAudio.codec + if (playingAudio.lossless) " · Lossless" else "")
+        add(stringResource(R.string.sample_rate), playingAudio.rateLabel)
+        add("Bit depth", playingAudio.bits?.let { "$it-bit" })
+        add(stringResource(R.string.bitrate), playingAudio.bitrateLabel ?: file?.bitrate?.let { "${it / 1000} kbps" } ?: "Unavailable")
+        add(stringResource(R.string.song_detail_channels), playingAudio.channels?.let(::channelLabel))
+        add(stringResource(R.string.song_detail_size), (playingAudio.size ?: file?.sizeBytes)?.let { Formatter.formatShortFileSize(context, it) })
+        add("Lossless audio", playingAudio.status?.explanation)
+    } else {
+        val mime = file?.mimeType ?: format?.mimeType?.takeIf { it.isNotBlank() && it != "audio/*" }
+        add(stringResource(R.string.song_detail_format), mime?.let(::containerName))
+        add(
+            stringResource(R.string.codecs),
+            file?.codecMime?.let(::codecName) ?: format?.codecs?.takeIf { it.isNotBlank() }?.let(::codecName),
+        )
+        val bitrate = format?.bitrate?.takeIf { it > 0 } ?: file?.bitrate?.takeIf { it > 0 }
+        add(stringResource(R.string.bitrate), bitrate?.let { "${it / 1000} kbps" })
+        val sampleRate = format?.sampleRate?.takeIf { it > 0 } ?: file?.sampleRate?.takeIf { it > 0 }
+        add(stringResource(R.string.sample_rate), sampleRate?.let(::sampleRateLabel))
+        add(stringResource(R.string.song_detail_channels), file?.channels?.takeIf { it > 0 }?.let(::channelLabel))
+        val size = file?.sizeBytes?.takeIf { it > 0 } ?: format?.contentLength?.takeIf { it > 0 }
+        add(stringResource(R.string.song_detail_size), size?.let { Formatter.formatShortFileSize(context, it) })
+        add(stringResource(R.string.loudness), format?.loudnessDb?.let { "%.1f dB".format(it) })
+        add(stringResource(R.string.song_info_itag_label), format?.itag?.takeIf { it > 0 }?.toString())
+    }
 
     // Where it comes from.
     add(
         stringResource(R.string.song_detail_source),
-        stringResource(
+        playingAudio?.provider ?: stringResource(
             when {
                 isLocalFile -> R.string.song_detail_source_local
                 downloaded -> R.string.song_detail_source_downloaded

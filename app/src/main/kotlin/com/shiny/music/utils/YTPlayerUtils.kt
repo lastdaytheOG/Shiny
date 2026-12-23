@@ -182,17 +182,19 @@ object YTPlayerUtils {
      * still beats no stream at all if everything above fails. They must never be reached while a
      * client above them can serve the file.
      */
+    private const val METADATA_FALLBACK_TIMEOUT_MS = 6_000L
+
     private val STREAM_FALLBACK_CLIENTS: Array<YouTubeClient> = arrayOf(
         VISIONOS,                        // only client measured to serve a complete file
         ANDROID_VR_1_65_10,              // current yt-dlp/YouTube.js pin; whole-file capable
         TVHTML5,
-        ANDROID_VR_1_43_32,              // version-gated; kept as the control against 1.65.10
-        IPADOS,                          // ~1 MiB preview only — last resort
-        IOS,                             // ~1 MiB preview only — last resort
         // The only client that answers OK for age-restricted / explicit tracks, because it is the
         // only authenticated one left in the chain. Its formats are always behind the signature
         // cipher, so it only works while PlayerConfigStore has a config for the live player.
-        WEB_CREATOR
+        // Placed ahead of the ~1 MiB preview clients so logged-in users don't burn two dead probes.
+        WEB_CREATOR,
+        IPADOS,                          // ~1 MiB preview only — last resort
+        IOS,                             // ~1 MiB preview only — last resort
     )
     // TVHTML5_SIMPLY_EMBEDDED_PLAYER was here as the login-free age-restriction bypass. It is dead
     // server-side: measured on device across four consecutive cascades and again in isolated probes,
@@ -345,8 +347,8 @@ object YTPlayerUtils {
         // Skip it and go straight to the fallback chain.
         val skipMainClient = mainClientNeedsPoToken && poToken == null
         if (skipMainClient) {
-            Timber.tag(TAG).w("PoToken unavailable — skipping MAIN_CLIENT and using fallback chain directly")
-            Fix403.w(fx, "mainClient.skipped", Fix403.kv("reason" to "poTokenUnavailable"))
+            Timber.tag(TAG).w("PoToken unavailable — skipping MAIN_CLIENT streams (metadata still fetched)")
+            Fix403.w(fx, "mainClient.streamsSkipped", Fix403.kv("reason" to "poTokenUnavailable"))
         }
 
         // The MAIN_CLIENT call supplies metadata (loudness, videoDetails, tracking) and the
@@ -400,9 +402,15 @@ object YTPlayerUtils {
                 metadataStsFromStore = result.second
                 result.first
             } else {
-                val (response, fromStore) = metadata.await().getOrThrow()
-                metadataStsFromStore = fromStore
-                response
+                val result = withTimeoutOrNull(METADATA_FALLBACK_TIMEOUT_MS) { metadata.await() }?.getOrNull()
+                if (result == null) {
+                    metadata.cancel()
+                    Fix403.w(fx, "mainClient.timeoutOrFailed", Fix403.kv("timeoutMs" to METADATA_FALLBACK_TIMEOUT_MS))
+                    null
+                } else {
+                    metadataStsFromStore = result.second
+                    result.first
+                }
             }
         }
         Fix403.i(fx, "mainClient.response", describeResponse(MAIN_CLIENT, mainPlayerResponse))
@@ -411,7 +419,7 @@ object YTPlayerUtils {
         // UNPLAYABLE from WEB_REMIX while the stream client serves the same video. Replace it in
         // the background so the resolves after this one get their metadata back.
         if (metadataStsFromStore &&
-            mainPlayerResponse.playabilityStatus.status == "UNPLAYABLE" &&
+            mainPlayerResponse?.playabilityStatus?.status == "UNPLAYABLE" &&
             prefetched.values.any { it.response?.playabilityStatus?.status == "OK" }
         ) {
             Fix403.w(fx, "resolve.sts.stored.rejected", Fix403.kv("videoId" to videoId))
@@ -420,46 +428,48 @@ object YTPlayerUtils {
 
         // Debug uploaded track response
         if (isUploadedTrack || playlistId?.contains("MLPT") == true) {
-            println("[PLAYBACK_DEBUG] Main player response status: ${mainPlayerResponse.playabilityStatus.status}")
-            PlaybackLogManager.log(PlaybackLogLevel.DEBUG, "Status: ${mainPlayerResponse.playabilityStatus.status}", "Reason: ${mainPlayerResponse.playabilityStatus.reason}")
-            println("[PLAYBACK_DEBUG] Playability reason: ${mainPlayerResponse.playabilityStatus.reason}")
-            println("[PLAYBACK_DEBUG] Video details: title=${mainPlayerResponse.videoDetails?.title}, videoId=${mainPlayerResponse.videoDetails?.videoId}")
-            println("[PLAYBACK_DEBUG] Streaming data null? ${mainPlayerResponse.streamingData == null}")
-            println("[PLAYBACK_DEBUG] Adaptive formats count: ${mainPlayerResponse.streamingData?.adaptiveFormats?.size ?: 0}")
+            println("[PLAYBACK_DEBUG] Main player response status: ${mainPlayerResponse?.playabilityStatus?.status}")
+            PlaybackLogManager.log(PlaybackLogLevel.DEBUG, "Status: ${mainPlayerResponse?.playabilityStatus?.status}", "Reason: ${mainPlayerResponse?.playabilityStatus?.reason}")
+            println("[PLAYBACK_DEBUG] Playability reason: ${mainPlayerResponse?.playabilityStatus?.reason}")
+            println("[PLAYBACK_DEBUG] Video details: title=${mainPlayerResponse?.videoDetails?.title}, videoId=${mainPlayerResponse?.videoDetails?.videoId}")
+            println("[PLAYBACK_DEBUG] Streaming data null? ${mainPlayerResponse?.streamingData == null}")
+            println("[PLAYBACK_DEBUG] Adaptive formats count: ${mainPlayerResponse?.streamingData?.adaptiveFormats?.size ?: 0}")
         }
 
         var usedAgeRestrictedClient: YouTubeClient? = null
+        var prefetchedCreatorResponse: PlayerResponse? = null
         val wasOriginallyAgeRestricted: Boolean
 
         // Check if WEB_REMIX response indicates age-restricted
-        val mainStatus = mainPlayerResponse.playabilityStatus.status
+        val mainStatus = mainPlayerResponse?.playabilityStatus?.status
         val isAgeRestrictedFromResponse = mainStatus in listOf("AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED", "LOGIN_REQUIRED", "CONTENT_CHECK_REQUIRED")
         wasOriginallyAgeRestricted = isAgeRestrictedFromResponse
 
         if (isAgeRestrictedFromResponse && isLoggedIn) {
-            // Age-restricted: use WEB_CREATOR directly (no NewPipe needed from here)
+            // Age-restricted: reuse WEB_CREATOR response directly inside the cascade instead of discarding it.
             Timber.tag(logTag).d("Age-restricted detected, using WEB_CREATOR")
             Timber.tag(TAG).i("Age-restricted: using WEB_CREATOR for videoId=$videoId")
             val creatorResponse = YouTube.player(videoId, playlistId, WEB_CREATOR, null, null).getOrNull()
             if (creatorResponse?.playabilityStatus?.status == "OK") {
                 Timber.tag(logTag).d("WEB_CREATOR works for age-restricted content")
                 mainPlayerResponse = creatorResponse
+                prefetchedCreatorResponse = creatorResponse
                 usedAgeRestrictedClient = WEB_CREATOR
             }
         }
 
         // If we still don't have a valid response, throw
 
-        val audioConfig = mainPlayerResponse.playerConfig?.audioConfig
-        val videoDetails = mainPlayerResponse.videoDetails
-        val playbackTracking = mainPlayerResponse.playbackTracking
+        val audioConfig = mainPlayerResponse?.playerConfig?.audioConfig
+        val videoDetails = mainPlayerResponse?.videoDetails
+        val playbackTracking = mainPlayerResponse?.playbackTracking
         var format: PlayerResponse.StreamingData.Format? = null
         var streamUrl: String? = null
         var streamExpiresInSeconds: Int? = null
         var streamPlayerResponse: PlayerResponse? = null
         val retryMainPlayerResponse: PlayerResponse? = if (usedAgeRestrictedClient != null) mainPlayerResponse else null
 
-        val currentStatus = mainPlayerResponse.playabilityStatus.status
+        val currentStatus = mainPlayerResponse?.playabilityStatus?.status
         val isAgeRestricted = currentStatus in listOf("AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED", "LOGIN_REQUIRED", "CONTENT_CHECK_REQUIRED")
 
         if (isAgeRestricted) {
@@ -469,13 +479,14 @@ object YTPlayerUtils {
         }
 
         // Check if this is a privately owned track (uploaded song)
-        val isPrivateTrack = mainPlayerResponse.videoDetails?.musicVideoType == "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK"
+        val isPrivateTrack = mainPlayerResponse?.videoDetails?.musicVideoType == "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK"
 
         // For private tracks: use TVHTML5 with PoToken + n-transform
-        // For age-restricted: skip main client, start with fallbacks
+        // For age-restricted with a verified WEB_CREATOR response: jump directly to WEB_CREATOR
         // For normal content: standard order
         val startIndex = when {
             isPrivateTrack -> PRIVATE_TRACK_STREAM_START_INDEX
+            usedAgeRestrictedClient === WEB_CREATOR -> STREAM_FALLBACK_CLIENTS.indexOf(WEB_CREATOR).takeIf { it >= 0 } ?: 0
             isAgeRestricted -> 0
             skipMainClient -> 0  // MAIN_CLIENT streams unplayable without PoToken
             // Normal content: skip the WEB_REMIX stream attempt (its formats are behind the
@@ -543,10 +554,10 @@ object YTPlayerUtils {
                         "poToken" to Fix403.redact(clientPoToken),
                     ),
                 )
-                // Reuse the response already fetched alongside the metadata request, but only
-                // when it was made under the same terms: age-restricted content asks without a
-                // signature timestamp, so a speculative one taken with it would not match.
-                val speculative = prefetched[client]?.response?.takeIf { !wasOriginallyAgeRestricted }
+                // Reuse the response already fetched alongside the metadata request (or the
+                // age-restricted WEB_CREATOR call above), only when it matches the request terms.
+                val speculative = prefetchedCreatorResponse?.takeIf { client === WEB_CREATOR }
+                    ?: prefetched[client]?.response?.takeIf { !wasOriginallyAgeRestricted }
                 streamPlayerResponse = if (speculative != null) {
                     Fix403.i(fx, "client.speculative.hit", Fix403.kv("client" to client.clientName))
                     speculative

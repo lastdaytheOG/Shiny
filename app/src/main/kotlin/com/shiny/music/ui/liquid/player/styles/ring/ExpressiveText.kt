@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player.styles.ring
 
+import com.shiny.music.ui.liquid.player.titleMarquee
 import android.graphics.Shader
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -123,6 +124,7 @@ fun ExpressiveTitle(
         LaunchedEffect(text) { enter.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 180f)) }
         CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
             FlowRow(
+                modifier = Modifier.titleMarquee(),
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(fitted.value.dp * TitleSpacing),
                 itemVerticalAlignment = Alignment.Bottom,
             ) {

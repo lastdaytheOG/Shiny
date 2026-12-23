@@ -801,98 +801,49 @@ object YouTube {
         )
     }
 
-    suspend fun library(browseId: String, tabIndex: Int = 0): Result<LibraryPage> {
-        println("[UPLOAD_DEBUG] library() called with browseId=$browseId, tabIndex=$tabIndex")
-        return runCatching {
-            val response = innerTube.browse(
-                client = WEB_REMIX,
-                browseId = browseId,
-                setLogin = true
-            ).body<BrowseResponse>()
+    suspend fun library(browseId: String, tabIndex: Int = 0): Result<LibraryPage> = runCatching {
+        val response = innerTube.browse(
+            client = WEB_REMIX,
+            browseId = browseId,
+            setLogin = true
+        ).body<BrowseResponse>()
+        val tabs = response.contents?.singleColumnBrowseResultsRenderer?.tabs.orEmpty()
+        val sections = (tabs.getOrNull(tabIndex) ?: tabs.singleOrNull())
+            ?.tabRenderer?.content?.sectionListRenderer ?: error("Missing library tab for $browseId")
+        parseLibrarySections(sections)
+    }
 
-            val tabs = response.contents?.singleColumnBrowseResultsRenderer?.tabs
-            println("[UPLOAD_DEBUG] tabs count: ${tabs?.size ?: 0}")
-
-            // Debug: log the structure for uploaded songs browseId
-            if (browseId == "FEmusic_library_privately_owned_tracks") {
-                println("[UPLOAD_DEBUG] Raw response.contents: ${response.contents}")
-                tabs?.forEachIndexed { idx, tab ->
-                    println("[UPLOAD_DEBUG] Tab $idx: tabRenderer.content null? ${tab.tabRenderer.content == null}")
-                    println("[UPLOAD_DEBUG] Tab $idx: sectionListRenderer null? ${tab.tabRenderer.content?.sectionListRenderer == null}")
-                    println("[UPLOAD_DEBUG] Tab $idx: sectionListRenderer.contents size: ${tab.tabRenderer.content?.sectionListRenderer?.contents?.size ?: 0}")
-                    tab.tabRenderer.content?.sectionListRenderer?.contents?.forEachIndexed { cIdx, content ->
-                        println("[UPLOAD_DEBUG] Tab $idx Content $cIdx: gridRenderer=${content.gridRenderer != null}, musicShelfRenderer=${content.musicShelfRenderer != null}")
-                    }
+    internal fun parseLibrarySections(sections: SectionListRenderer): LibraryPage {
+        val items = mutableListOf<YTItem>()
+        var continuation = sections.continuations?.getContinuation()
+        var found = false
+        var notice = false
+        for (section in sections.contents.orEmpty()) {
+            section.gridRenderer?.let { grid ->
+                found = true
+                items += grid.items.mapNotNull(GridRenderer.Item::musicTwoRowItemRenderer)
+                    .mapNotNull { LibraryPage.fromMusicTwoRowItemRenderer(it) }
+                continuation = grid.continuations?.getContinuation() ?: continuation
+            }
+            section.musicShelfRenderer?.let { shelf ->
+                found = true
+                items += shelf.contents.orEmpty().mapNotNull(MusicShelfRenderer.Content::musicResponsiveListItemRenderer)
+                    .mapNotNull { LibraryPage.fromMusicResponsiveListItemRenderer(it) }
+                continuation = shelf.continuations?.getContinuation() ?: continuation
+            }
+            for (row in section.itemSectionRenderer?.contents.orEmpty()) {
+                if (row.messageRenderer != null || row.musicMessageRenderer != null || row.backgroundPromoRenderer != null) {
+                    notice = true
+                }
+                row.musicResponsiveListItemRenderer?.let { renderer ->
+                    items += checkNotNull(LibraryPage.fromMusicResponsiveListItemRenderer(renderer))
+                    found = true
                 }
             }
-
-            val contents = if (tabs != null && tabs.size >= tabIndex) {
-                tabs[tabIndex].tabRenderer.content?.sectionListRenderer?.contents?.firstOrNull()
-            }
-            else {
-                println("[UPLOAD_DEBUG] No tabs or tabIndex out of range")
-                null
-            }
-
-            println("[UPLOAD_DEBUG] contents null? ${contents == null}")
-            println("[UPLOAD_DEBUG] gridRenderer null? ${contents?.gridRenderer == null}")
-            println("[UPLOAD_DEBUG] musicShelfRenderer null? ${contents?.musicShelfRenderer == null}")
-
-            when {
-                contents?.gridRenderer != null -> {
-                    val gridItems = contents.gridRenderer.items
-                    println("[UPLOAD_DEBUG] gridRenderer items count: ${gridItems.size}")
-                    val twoRowItems = gridItems.mapNotNull(GridRenderer.Item::musicTwoRowItemRenderer)
-                    println("[UPLOAD_DEBUG] musicTwoRowItemRenderer count: ${twoRowItems.size}")
-                    val parsedItems = twoRowItems.mapNotNull { LibraryPage.fromMusicTwoRowItemRenderer(it) }
-                    println("[UPLOAD_DEBUG] Successfully parsed items: ${parsedItems.size}")
-                    LibraryPage(
-                        items = parsedItems,
-                        continuation = contents.gridRenderer.continuations?.getContinuation()
-                    )
-                }
-
-                else -> { // contents?.musicShelfRenderer != null
-                    val shelfContents = contents?.musicShelfRenderer?.contents
-                    println("[UPLOAD_DEBUG] musicShelfRenderer contents count: ${shelfContents?.size ?: 0}")
-                    if (shelfContents == null) {
-                        println("[UPLOAD_DEBUG] ERROR: musicShelfRenderer contents is null!")
-                        throw IllegalStateException("No content found for browseId=$browseId")
-                    }
-                    val listItemRenderers = shelfContents.mapNotNull(MusicShelfRenderer.Content::musicResponsiveListItemRenderer)
-                    println("[UPLOAD_DEBUG] musicResponsiveListItemRenderer count: ${listItemRenderers.size}")
-
-                    listItemRenderers.forEachIndexed { index, renderer ->
-                        println("[UPLOAD_DEBUG] Item $index: isSong=${renderer.isSong}, isArtist=${renderer.isArtist}, isAlbum=${renderer.isAlbum}, isPlaylist=${renderer.isPlaylist}")
-                        println("[UPLOAD_DEBUG] Item $index: playlistItemData=${renderer.playlistItemData}")
-                        println("[UPLOAD_DEBUG] Item $index: flexColumns count=${renderer.flexColumns.size}")
-                        renderer.flexColumns.forEachIndexed { colIdx, col ->
-                            println("[UPLOAD_DEBUG] Item $index flexColumn $colIdx: ${col.musicResponsiveListItemFlexColumnRenderer.text?.runs?.map { it.text }}")
-                        }
-                        println("[UPLOAD_DEBUG] Item $index: thumbnail=${renderer.thumbnail?.musicThumbnailRenderer?.thumbnail}")
-                    }
-
-                    val parsedItems = listItemRenderers.mapNotNull { renderer ->
-                        val result = LibraryPage.fromMusicResponsiveListItemRenderer(renderer)
-                        if (result == null) {
-                            println("[UPLOAD_DEBUG] Failed to parse renderer: videoId=${renderer.playlistItemData?.videoId}")
-                        }
-                        result
-                    }
-                    println("[UPLOAD_DEBUG] Successfully parsed items: ${parsedItems.size}")
-                    parsedItems.filterIsInstance<SongItem>().forEach { song ->
-                        println("[UPLOAD_DEBUG] Parsed song: id=${song.id}, title=${song.title}, artists=${song.artists.map { it.name }}")
-                    }
-                    LibraryPage(
-                        items = parsedItems,
-                        continuation = contents.musicShelfRenderer.continuations?.getContinuation()
-                    )
-                }
-            }
-        }.onFailure { e ->
-            println("[UPLOAD_DEBUG] library() EXCEPTION for browseId=$browseId: ${e::class.simpleName}: ${e.message}")
-            e.printStackTrace()
         }
+        if (!found && notice && continuation == null) return LibraryPage(emptyList(), null, noticeOnly = true)
+        check(found && (items.isNotEmpty() || continuation != null)) { "Unrecognized YouTube library section" }
+        return LibraryPage(items, continuation)
     }
 
     suspend fun libraryContinuation(continuation: String) = runCatching {
@@ -1319,7 +1270,7 @@ object YouTube {
         val currentIndex = items.indexOfFirst { it.second }.takeIf { it != -1 }
 
         playlistPanelRenderer.contents.lastOrNull()?.automixPreviewVideoRenderer?.content?.automixPlaylistVideoRenderer?.navigationEndpoint?.watchPlaylistEndpoint?.let { watchPlaylistEndpoint ->
-            return@runCatching next(watchPlaylistEndpoint).getOrThrow().let { result ->
+            return@runCatching next(watchPlaylistEndpoint).getOrNull()?.let { result ->
                 result.copy(
                     title = title,
                     items = songs + result.items,
@@ -1329,7 +1280,15 @@ object YouTube {
                     endpoint = watchPlaylistEndpoint,
                     automixStartIndex = songs.size,
                 )
-            }
+            } ?: NextResult(
+                title = title,
+                items = songs,
+                currentIndex = currentIndex,
+                lyricsEndpoint = tabs?.endpointOfPage(MUSIC_PAGE_TYPE_TRACK_LYRICS),
+                relatedEndpoint = tabs?.endpointOfPage(MUSIC_PAGE_TYPE_TRACK_RELATED),
+                continuation = playlistPanelRenderer.continuations?.getContinuation(),
+                endpoint = endpoint,
+            )
         }
         NextResult(
             title = title,

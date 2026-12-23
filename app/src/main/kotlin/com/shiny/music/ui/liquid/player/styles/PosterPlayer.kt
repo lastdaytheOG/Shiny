@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player.styles
 
+import com.shiny.music.ui.liquid.player.titleMarquee
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -98,9 +99,9 @@ internal fun PosterPlayer(song: StyleSong) {
                         lineHeight = 48.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-2).sp,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.align(Alignment.BottomStart),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.align(Alignment.BottomStart).titleMarquee(),
                     )
                 }
             }
@@ -111,7 +112,7 @@ internal fun PosterPlayer(song: StyleSong) {
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.then(if (words) Modifier.titleMarquee() else Modifier),
                 )
                 Spacer(Modifier.height(8.dp))
                 LiquidScrubber(

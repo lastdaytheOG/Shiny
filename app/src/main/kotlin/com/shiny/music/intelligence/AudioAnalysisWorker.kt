@@ -76,7 +76,7 @@ class AudioAnalysisWorker(context: Context, params: WorkerParameters) : Coroutin
                 coroutineContext.ensureActive()
                 if (measured >= BATCH) break@pages
                 lookedAt++
-                val stored = if (song.isLocal) null else storedCopy(deps, song.songId)
+                val stored = if (song.isLocal) null else storedCopy(applicationContext, deps, song.songId)
                 if (!song.isLocal && stored == null) {
                     skipped++
                     continue
@@ -109,30 +109,31 @@ class AudioAnalysisWorker(context: Context, params: WorkerParameters) : Coroutin
         Result.success()
     }
 
-    private fun storedCopy(deps: AudioAnalysisEntryPoint, id: String): MediaDataSource? {
-        val store = deps.folderStore()
-        if (store.readableDocument(id) != null) {
-            val uri = DownloadFolderStore.playbackUri(id)
-            val source = OfflineFileDataSource(applicationContext, store, PlaceholderDataSource.INSTANCE)
-            val length = runCatching {
-                try {
-                    source.open(DataSpec.Builder().setUri(uri).setKey(id).build())
-                } finally {
-                    source.close()
-                }
-            }.getOrDefault(C.LENGTH_UNSET.toLong())
-            if (length > 0) return DataSourceAudio(source, uri, id, length)
-        }
-        for (cache in listOf(deps.downloadCache(), deps.playerCache())) {
-            val length = runCatching { ContentMetadata.getContentLength(cache.getContentMetadata(id)) }
-                .getOrDefault(C.LENGTH_UNSET.toLong())
-            if (length <= 0 || !runCatching { cache.isCached(id, 0, length) }.getOrDefault(false)) continue
-            return DataSourceAudio(CacheDataSource(cache, null), "shiny-analysis://$id".toUri(), id, length)
-        }
-        return null
-    }
-
     companion object {
+        internal fun storedCopy(applicationContext: Context, deps: AudioAnalysisEntryPoint, id: String): MediaDataSource? {
+            val store = deps.folderStore()
+            if (store.readableDocument(id) != null) {
+                val uri = DownloadFolderStore.playbackUri(id)
+                val source = OfflineFileDataSource(applicationContext, store, PlaceholderDataSource.INSTANCE)
+                val length = runCatching {
+                    try {
+                        source.open(DataSpec.Builder().setUri(uri).setKey(id).build())
+                    } finally {
+                        source.close()
+                    }
+                }.getOrDefault(C.LENGTH_UNSET.toLong())
+                if (length > 0) return DataSourceAudio(source, uri, id, length)
+            }
+            for (cache in listOf(deps.downloadCache(), deps.playerCache())) {
+                val length = runCatching { ContentMetadata.getContentLength(cache.getContentMetadata(id)) }
+                    .getOrDefault(C.LENGTH_UNSET.toLong())
+                if (length <= 0 || !runCatching { cache.isCached(id, 0, length) }.getOrDefault(false)) continue
+                return DataSourceAudio(CacheDataSource(cache, null), "shiny-analysis://$id".toUri(), id, length)
+            }
+            return null
+        }
+
+
         private const val BATCH = 25
         private const val PAGE = 200
         private const val MAX_CHECKED = 5_000
@@ -159,18 +160,25 @@ class DataSourceAudio(
     private val uri: Uri,
     private val key: String,
     private val length: Long,
+    private val chunkSize: Long? = null,
 ) : MediaDataSource() {
     private var opened = false
     private var cursor = 0L
+    private var end = length
 
     override fun getSize(): Long = length
 
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
         if (position >= length) return -1
-        if (!opened || position != cursor) {
-            if (opened) source.close()
-            source.open(DataSpec.Builder().setUri(uri).setKey(key).setPosition(position).build())
+        if (!opened || position != cursor || position >= end) {
+            close()
+            val spec = DataSpec.Builder().setUri(uri).setKey(key).setPosition(position)
+            if (chunkSize != null) {
+                end = minOf(length, position + chunkSize)
+                spec.setLength(end - position)
+            }
             opened = true
+            source.open(spec.build())
             cursor = position
         }
         val read = source.read(buffer, offset, size)
@@ -221,7 +229,10 @@ object AudioDecoder {
     fun decode(source: MediaDataSource, keepGoing: () -> Boolean = { true }): FloatArray? =
         decode(keepGoing) { it.setDataSource(source) }
 
-    private fun decode(keepGoing: () -> Boolean, open: (MediaExtractor) -> Unit): FloatArray? {
+    internal fun fullTrack(seconds: Int, keepGoing: () -> Boolean, open: (MediaExtractor) -> Unit): FloatArray? =
+        decode(keepGoing, seconds, 4000, open)
+
+    private fun decode(keepGoing: () -> Boolean, seconds: Int = SECONDS, rate: Int = TARGET_RATE, open: (MediaExtractor) -> Unit): FloatArray? {
         val extractor = MediaExtractor()
         try {
             open(extractor)
@@ -231,13 +242,13 @@ object AudioDecoder {
             extractor.selectTrack(track)
             val format = extractor.getTrackFormat(track)
             val duration = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L
-            if (duration > (SECONDS + 30) * 1_000_000L) extractor.seekTo(duration / 3, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            if (rate == TARGET_RATE && duration > (SECONDS + 30) * 1_000_000L) extractor.seekTo(duration / 3, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
             val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
             try {
                 codec.configure(format, null, null, 0)
                 codec.start()
-                return drain(extractor, codec, format, keepGoing)
+                return drain(extractor, codec, format, keepGoing, seconds, rate)
             } finally {
                 runCatching { codec.stop() }
                 codec.release()
@@ -247,19 +258,20 @@ object AudioDecoder {
         }
     }
 
-    private fun drain(extractor: MediaExtractor, codec: MediaCodec, input: MediaFormat, keepGoing: () -> Boolean): FloatArray? {
+    private fun drain(extractor: MediaExtractor, codec: MediaCodec, input: MediaFormat, keepGoing: () -> Boolean, seconds: Int, rate: Int): FloatArray? {
         var sourceRate = input.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         var channels = input.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
         var encoding = AudioFormat.ENCODING_PCM_16BIT
-        val output = FloatArray(TARGET_RATE * SECONDS)
+        val output = FloatArray(rate * seconds)
         var written = 0
         var position = 0.0
         val info = MediaCodec.BufferInfo()
         var inputDone = false
         while (written < output.size) {
             if (!keepGoing()) return null
+            var queued = false
             if (!inputDone) {
-                val slot = codec.dequeueInputBuffer(TIMEOUT_US)
+                val slot = codec.dequeueInputBuffer(if (rate == TARGET_RATE) TIMEOUT_US else 0L)
                 if (slot >= 0) {
                     val size = extractor.readSampleData(codec.getInputBuffer(slot)!!, 0)
                     if (size < 0) {
@@ -268,10 +280,11 @@ object AudioDecoder {
                     } else {
                         codec.queueInputBuffer(slot, 0, size, extractor.sampleTime, 0)
                         extractor.advance()
+                        queued = true
                     }
                 }
             }
-            val out = codec.dequeueOutputBuffer(info, TIMEOUT_US)
+            val out = codec.dequeueOutputBuffer(info, if (queued && rate != TARGET_RATE) 0L else TIMEOUT_US)
             when {
                 out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     sourceRate = codec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -281,8 +294,13 @@ object AudioDecoder {
                     }
                 }
                 out >= 0 -> {
+                    if (info.size <= 0) {
+                        codec.releaseOutputBuffer(out, false)
+                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                        continue
+                    }
                     val frames = PcmFrames(codec.getOutputBuffer(out)!!.order(ByteOrder.LITTLE_ENDIAN), channels, encoding)
-                    val step = sourceRate.toDouble() / TARGET_RATE
+                    val step = sourceRate.toDouble() / rate
                     while (position < frames.count && written < output.size) {
                         output[written++] = frames.mono(position.toInt())
                         position += step
@@ -293,6 +311,6 @@ object AudioDecoder {
                 }
             }
         }
-        return if (written < TARGET_RATE * 10) null else output.copyOf(written)
+        return if (written < rate * 10) null else if (written == output.size) output else output.copyOf(written)
     }
 }

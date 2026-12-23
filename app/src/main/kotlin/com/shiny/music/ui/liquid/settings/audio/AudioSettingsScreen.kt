@@ -117,12 +117,33 @@ fun AudioSettingsScreen(
         CrossfadeTransitionMode.SmartBlend -> "Smart Blend · ${crossfadeDuration.roundToInt()}s · ${crossfadeCurve.label}"
     }
 
+    val preferLossless by rememberPreference(com.shiny.music.playback.lossless.PreferLossless, false)
+    val onlineLossless by rememberPreference(com.shiny.music.playback.lossless.OnlineLossless, false)
     AudioGlassPage(
         title = "Audio",
-        subtitle = "Precision Equaliser, Acoustic Effects & Seamless Transitions",
+        subtitle = "Shape your sound",
         navController = navController,
     ) {
-        // 1. Equaliser
+        AudioGlassCard(
+            highlighted = preferLossless,
+            padding = 16.dp,
+            onClick = { navController.navigate("settings/player") },
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Lossless audio", fontFamily = InterText, fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp, color = Color.White)
+                    Text("Playback preferences and sources", fontFamily = InterText,
+                        fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f))
+                }
+                Text(when {
+                    !preferLossless -> "Off  ›"
+                    onlineLossless -> "Online  ›"
+                    else -> "Local  ›"
+                }, fontFamily = InterText, color = AudioGlassTokens.CyanGlow)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
         AudioFeatureCard(
             title = "Equaliser",
             subtitle = eqStatus,
@@ -141,7 +162,6 @@ fun AudioSettingsScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // 2. Audio Effects
         AudioFeatureCard(
             title = "Audio Effects",
             subtitle = fxStatus,
@@ -159,7 +179,6 @@ fun AudioSettingsScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // 3. Crossfade Transition
         AudioFeatureCard(
             title = "Crossfade Transition",
             subtitle = transitionStatus,

@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player.styles
 
+import com.shiny.music.ui.liquid.player.titleMarquee
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -111,7 +112,7 @@ internal fun TurntablePlayer(song: StyleSong, showing: () -> Boolean = { true })
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.6).sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.titleMarquee(),
             )
             Text(
                 song.artist,

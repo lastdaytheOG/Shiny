@@ -70,7 +70,7 @@ class OnlinePlaylistViewModel @Inject constructor(
         fetchInitialPlaylistData()
     }
 
-    private fun fetchInitialPlaylistData() {
+    fun fetchInitialPlaylistData() {
         viewModelScope.launch(Dispatchers.IO) {
             _isLoading.value = true
             _error.value = null

@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player.styles
 
+import com.shiny.music.ui.liquid.player.titleMarquee
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -38,8 +39,8 @@ internal fun StageWords(song: StyleSong, modifier: Modifier = Modifier, size: Fl
                     lineHeight = (size * 1.06f).sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.04 * size).sp,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                    modifier = Modifier.titleMarquee(),
                 )
             }
         } else {

@@ -101,6 +101,7 @@ fun LiquidOnlinePlaylistScreen(
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
 
     val playlist by viewModel.playlist.collectAsState()
+    val playlistError by viewModel.error.collectAsState()
     val songs by viewModel.playlistSongs.collectAsState()
     val related by viewModel.relatedItems.collectAsState()
     val dbPlaylist by viewModel.dbPlaylist.collectAsState(initial = null)
@@ -108,7 +109,25 @@ fun LiquidOnlinePlaylistScreen(
 
     val current = playlist
     if (current == null) {
-        LiquidLoadingPage(onBack = { navController.navigateUp() })
+        if (playlistError == null) {
+            LiquidLoadingPage(onBack = { navController.navigateUp() })
+        } else {
+            Box(Modifier.fillMaxSize().background(Liquid.colors.background)) {
+                EmptyState(
+                    icon = Icons.Rounded.LinkOff,
+                    title = "Couldn't load playlist",
+                    message = "Check your connection and try again.",
+                    modifier = Modifier.align(Alignment.Center),
+                    actionLabel = "Retry",
+                    onAction = viewModel::fetchInitialPlaylistData,
+                )
+                GlassIconButton(
+                    icon = Icons.Rounded.ChevronLeft,
+                    onClick = { navController.navigateUp() },
+                    modifier = Modifier.align(Alignment.TopStart).padding(top = statusBarHeight() + 4.dp, start = 14.dp),
+                )
+            }
+        }
         return
     }
 

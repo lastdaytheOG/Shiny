@@ -13,6 +13,8 @@ import com.shiny.music.constants.DiscordActivityButton2UrlSourceKey
 import com.shiny.music.constants.DiscordListenAlongButtonKey
 import com.shiny.music.constants.DiscordShowWhenPausedKey
 import com.shiny.music.db.entities.Song
+import com.shiny.music.discord.DiscordArtwork
+import com.shiny.music.discord.DiscordArtAssets
 import com.shiny.music.discord.DiscordActivityType
 import com.shiny.music.discord.DiscordLog
 import com.shiny.music.discord.DiscordPresenceActivity
@@ -30,9 +32,7 @@ class DiscordRPC(
     companion object {
         /** The activity's name: friends see "Listening to SHINY". */
         const val ACTIVITY_NAME = "SHINY"
-
-        /** Art asset uploaded to SHINY's Discord application, shown as the large image. */
-        const val LOGO_ASSET_KEY = "shiny_logo"
+        private val artwork = DiscordArtwork()
     }
 
     suspend fun stopActivity() = DiscordSocialPresenceClient.clearPresence()
@@ -47,6 +47,7 @@ class DiscordRPC(
         song: Song,
         currentPlaybackTimeMillis: Long,
         isPaused: Boolean = false,
+        cachedThumbnail: String? = null,
     ) {
         val showWhenPaused = context.dataStore[DiscordShowWhenPausedKey] ?: false
         if (isPaused && !showWhenPaused) {
@@ -55,36 +56,18 @@ class DiscordRPC(
             return
         }
 
-        val album = (song.song.albumName ?: song.album?.title).toDiscordText()
-        val activity =
-            DiscordPresenceActivity(
-                applicationId = BuildConfig.DISCORD_APPLICATION_ID_LONG,
-                name = ACTIVITY_NAME,
-                type = DiscordActivityType.Listening,
-                details = song.song.title.toDiscordText() ?: ACTIVITY_NAME,
-                state = song.artists.joinToString { it.name }.toDiscordText(),
-                assets =
-                    DiscordPresenceAssets(
-                        largeImage = LOGO_ASSET_KEY,
-                        largeText = if (isPaused) "Paused" else album ?: ACTIVITY_NAME,
-                    ),
-                buttons = resolveButtons(song, currentPlaybackTimeMillis),
-                timestamps = if (isPaused) DiscordPresenceTimestamps() else playingTimestamps(song, currentPlaybackTimeMillis),
-            )
-
-        DiscordSocialPresenceClient.updatePresence(accessToken, activity)
-    }
-
-    private fun playingTimestamps(
-        song: Song,
-        positionMs: Long,
-    ): DiscordPresenceTimestamps {
-        val startMs = System.currentTimeMillis() - positionMs.coerceAtLeast(0L)
-        val durationMs = song.song.duration.toLong() * 1000L
-        return DiscordPresenceTimestamps(
-            startMs = startMs,
-            endMs = if (durationMs > 0L) startMs + durationMs else null,
+        val now = System.currentTimeMillis()
+        val buttons = resolveButtons(song, currentPlaybackTimeMillis)
+        val cover = artwork.resolve(
+            song.id,
+            song.song.isLocal || song.id.isLocalMediaId(),
+            song.song.thumbnailUrl,
+            song.album?.thumbnailUrl,
+            cachedThumbnail,
         )
+        val image = DiscordArtAssets.external(cover, accessToken)
+        val activity = discordSongActivity(song, image, currentPlaybackTimeMillis, isPaused, now, buttons)
+        DiscordSocialPresenceClient.updatePresence(accessToken, activity)
     }
 
     private fun resolveButtons(song: Song, positionMs: Long): List<DiscordPresenceButton> {
@@ -175,9 +158,6 @@ class DiscordRPC(
         }
     }
 
-    /** Discord rejects activity text shorter than 2 characters and cuts it at 128. */
-    private fun String?.toDiscordText(): String? = this?.trim()?.takeIf { it.length >= 2 }?.take(128)
-
     private fun String?.toDiscordUrl(): String? = this?.normalizeUrl()?.take(256)
 
     private fun String.toButtonLabel(): String = trim().take(32).ifBlank { ACTIVITY_NAME }
@@ -186,4 +166,34 @@ class DiscordRPC(
         song.id
             .takeUnless { song.isLocal || it.isLocalMediaId() }
             ?.let { "https://music.youtube.com/watch?v=$it" }
+}
+
+internal fun discordSongActivity(
+    song: Song,
+    cover: String,
+    positionMs: Long,
+    paused: Boolean,
+    now: Long,
+    buttons: List<DiscordPresenceButton>,
+): DiscordPresenceActivity {
+    fun String?.label() = this?.trim()?.takeIf { it.isNotEmpty() }?.take(128)?.padEnd(2)
+    val album = song.song.albumName.label() ?: song.album?.title.label()
+    val start = now - positionMs.coerceAtLeast(0L)
+    val duration = song.song.duration.toLong() * 1000L
+    return DiscordPresenceActivity(
+        applicationId = BuildConfig.DISCORD_APPLICATION_ID_LONG,
+        name = DiscordRPC.ACTIVITY_NAME,
+        type = DiscordActivityType.Listening,
+        details = song.song.title.label() ?: DiscordRPC.ACTIVITY_NAME,
+        state = song.artists.joinToString { it.name }.label(),
+        assets = DiscordPresenceAssets(
+            largeImage = cover,
+            largeText = if (paused) "Paused" else album ?: DiscordRPC.ACTIVITY_NAME,
+        ),
+        buttons = buttons,
+        timestamps = if (paused) DiscordPresenceTimestamps() else DiscordPresenceTimestamps(
+            startMs = start,
+            endMs = if (duration > 0L) start + duration else null,
+        ),
+    )
 }

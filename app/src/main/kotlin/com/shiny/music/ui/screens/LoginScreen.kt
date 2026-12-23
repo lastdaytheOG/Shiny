@@ -1,10 +1,10 @@
 package com.shiny.music.ui.screens
 
 import android.annotation.SuppressLint
-import android.content.Intent
+import androidx.datastore.preferences.core.edit
 import android.graphics.Color as AndroidColor
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
+import com.music.innertube.utils.parseCookieString
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -70,9 +70,11 @@ import com.shiny.music.ui.liquid.GlassIconButton
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidButton
 import com.shiny.music.ui.liquid.LiquidTypography
-import com.shiny.music.utils.rememberPreference
+import com.shiny.music.utils.dataStore
+import com.shiny.music.LocalSyncUtils
+import com.shiny.music.constants.YtmSyncKey
 import com.shiny.music.utils.reportException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -90,11 +92,6 @@ private const val YouTubeSignInUrl =
         "&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue" +
         "%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F"
 
-/**
- * Signing in to YouTube Music: Google's own page, full screen, under a header that says
- * where you are and a hairline of progress. When Google hands back to YouTube Music the
- * account is read, remembered among the accounts on this phone, and Shiny restarts into it.
- */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun LoginScreen(navController: NavController) {
@@ -102,13 +99,7 @@ fun LoginScreen(navController: NavController) {
     val colors = Liquid.colors
     val scope = rememberCoroutineScope()
 
-    var visitorData by rememberPreference(VisitorDataKey, "")
-    var dataSyncId by rememberPreference(DataSyncIdKey, "")
-    var innerTubeCookie by rememberPreference(InnerTubeCookieKey, "")
-    var accountName by rememberPreference(AccountNameKey, "")
-    var accountEmail by rememberPreference(AccountEmailKey, "")
-    var accountChannelHandle by rememberPreference(AccountChannelHandleKey, "")
-    var savedAccountsJson by rememberPreference(SavedAccountsKey, "[]")
+    val sync = LocalSyncUtils.current
 
     var webView by remember { mutableStateOf<WebView?>(null) }
     var webKey by remember { mutableIntStateOf(0) }
@@ -119,38 +110,25 @@ fun LoginScreen(navController: NavController) {
     var finishing by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var hasCompletedLogin by remember { mutableStateOf(false) }
-    // The account id every YouTube Music page reports, kept here until the sign-in is confirmed:
-    // saved on its own (the page loads before Google signs anyone in) it named a user with no
-    // credentials, and YouTube answered every song with 401.
-    var pageDataSyncId by remember { mutableStateOf("") }
-
-    fun finish(url: String) {
-        // YouTube Music without its sign-in cookie means Google has not signed anyone in yet
-        // (or the page failed to load): stay on the page. getCookie is null when there are no
-        // cookies at all, and assigning that to the preference crashed the app.
-        val cookie = CookieManager.getInstance().getCookie(url)
-        if (cookie == null || "SAPISID=" !in cookie) {
-            Timber.d("Login: reached YouTube Music without a signed-in cookie, staying on the page")
-            return
-        }
+    fun finish(view: WebView, url: String, visitor: String, syncId: String) {
+        if (view !== webView || hasCompletedLogin || view.url != url) return
+        val cookie = CookieManager.getInstance().getCookie(url) ?: return
+        if (parseCookieString(cookie)["SAPISID"].isNullOrBlank()) return
+        val visitorData = visitor.ifBlank { YouTube.visitorData.orEmpty() }
+        val pageDataSyncId = syncId.substringAfter("||").ifBlank { syncId.substringBefore("||") }
         hasCompletedLogin = true
         finishing = true
         failed = false
         scope.launch {
-            delay(500)
-            // Tried in memory first and saved only once YouTube accepts it, so a sign-in that
-            // fails here leaves the previous account (or none) exactly as it was.
             val previousCookie = YouTube.cookie
             val previousDataSyncId = YouTube.dataSyncId
-            YouTube.cookie = cookie
-            YouTube.dataSyncId = pageDataSyncId
-            YouTube.visitorData = visitorData
-            YouTube.accountInfo().onSuccess { info ->
-                innerTubeCookie = cookie
-                dataSyncId = pageDataSyncId
-                accountName = info.name
-                accountEmail = info.email.orEmpty()
-                accountChannelHandle = info.channelHandle.orEmpty()
+            val previousVisitor = YouTube.visitorData
+            var committed = false
+            try {
+                YouTube.cookie = cookie
+                YouTube.dataSyncId = pageDataSyncId
+                YouTube.visitorData = visitorData
+                val info = YouTube.accountInfo().getOrThrow()
                 val account = AccountData(
                     name = info.name,
                     email = info.email.orEmpty(),
@@ -160,34 +138,44 @@ fun LoginScreen(navController: NavController) {
                     dataSyncId = pageDataSyncId,
                     avatarUrl = info.thumbnailUrl.orEmpty(),
                 )
-                val accounts = runCatching { Json.decodeFromString<List<AccountData>>(savedAccountsJson) }
-                    .getOrDefault(emptyList())
-                    .filterNot { it.name == account.name } + account
-                savedAccountsJson = Json.encodeToString(accounts)
-                Timber.d("Login: signed in as ${info.name}, restarting")
-                webView?.apply {
-                    stopLoading()
-                    clearHistory()
-                    clearCache(true)
-                    clearFormData()
+                val saved = context.dataStore.edit { prefs ->
+                    val accounts = Json.decodeFromString<List<AccountData>>(prefs[SavedAccountsKey] ?: "[]")
+                    prefs[SavedAccountsKey] = Json.encodeToString(accounts.filterNot {
+                        it.cookie == cookie || when {
+                            account.channelHandle.isNotBlank() -> it.channelHandle == account.channelHandle
+                            account.email.isNotBlank() -> it.email == account.email
+                            else -> false
+                        }
+                    } + account)
+                    prefs[VisitorDataKey] = visitorData
+                    prefs[DataSyncIdKey] = pageDataSyncId
+                    prefs[AccountNameKey] = account.name
+                    prefs[AccountEmailKey] = account.email
+                    prefs[AccountChannelHandleKey] = account.channelHandle
+                    prefs[InnerTubeCookieKey] = cookie
                 }
-                val restart = context.packageManager.getLaunchIntentForPackage(context.packageName)
-                restart?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                context.startActivity(restart)
-                delay(500)
-                Runtime.getRuntime().exit(0)
-            }.onFailure { error ->
-                Timber.e(error, "Login: account check failed")
-                reportException(error)
-                YouTube.cookie = previousCookie
-                YouTube.dataSyncId = previousDataSyncId
+                committed = true
+                if (saved[YtmSyncKey] != false) sync.performFullSync()
+                navController.navigateUp()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "YouTube sign-in failed")
+                reportException(e)
                 hasCompletedLogin = false
                 finishing = false
                 failed = true
+            } finally {
+                if (!committed && YouTube.cookie == cookie) {
+                    YouTube.cookie = previousCookie
+                    YouTube.dataSyncId = previousDataSyncId
+                    YouTube.visitorData = previousVisitor
+                }
             }
         }
     }
 
+    BackHandler(enabled = finishing) {}
     BackHandler(enabled = webView?.canGoBack() == true && !finishing) { webView?.goBack() }
 
     Box(
@@ -205,7 +193,7 @@ fun LoginScreen(navController: NavController) {
                 GlassIconButton(
                     icon = Icons.Rounded.ChevronLeft,
                     iconSize = 28.dp,
-                    onClick = { navController.navigateUp() },
+                    onClick = { if (!finishing) navController.navigateUp() },
                     contentDescription = stringResource(R.string.close),
                 )
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -267,12 +255,17 @@ fun LoginScreen(navController: NavController) {
 
                                 override fun onPageFinished(view: WebView, url: String?) {
                                     CookieManager.getInstance().flush()
-                                    loadUrl("javascript:Android.onRetrieveVisitorData(window.yt.config_.VISITOR_DATA)")
-                                    loadUrl("javascript:Android.onRetrieveDataSyncId(window.yt.config_.DATASYNC_ID)")
                                     if (url == null || hasCompletedLogin) return
-                                    val pageHost = android.net.Uri.parse(url).host.orEmpty()
-                                    if (url.startsWith("https://music.youtube.com")) {
-                                        finish(url)
+                                    val uri = android.net.Uri.parse(url)
+                                    if (uri.scheme != "https") return
+                                    val pageHost = uri.host.orEmpty()
+                                    if (pageHost == "music.youtube.com") {
+                                        view.evaluateJavascript(
+                                            "[window.yt?.config_?.VISITOR_DATA || window.ytcfg?.get?.('VISITOR_DATA') || '', window.yt?.config_?.DATASYNC_ID || window.ytcfg?.get?.('DATASYNC_ID') || '']"
+                                        ) { result ->
+                                            val values = runCatching { Json.decodeFromString<List<String>>(result) }.getOrNull()
+                                            finish(view, url, values?.getOrNull(0).orEmpty(), values?.getOrNull(1).orEmpty())
+                                        }
                                     } else if (
                                         (pageHost == "youtube.com" || pageHost.endsWith(".youtube.com")) &&
                                         CookieManager.getInstance().getCookie(url)?.contains("SAPISID=") == true
@@ -296,17 +289,6 @@ fun LoginScreen(navController: NavController) {
                                 builtInZoomControls = true
                                 displayZoomControls = false
                             }
-                            addJavascriptInterface(object {
-                                @JavascriptInterface
-                                fun onRetrieveVisitorData(newVisitorData: String?) {
-                                    if (newVisitorData != null) visitorData = newVisitorData
-                                }
-
-                                @JavascriptInterface
-                                fun onRetrieveDataSyncId(newDataSyncId: String?) {
-                                    if (newDataSyncId != null) pageDataSyncId = newDataSyncId.substringBefore("||")
-                                }
-                            }, "Android")
                             webView = this
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             if (signInStarted) {
@@ -326,7 +308,6 @@ fun LoginScreen(navController: NavController) {
             }
         }
 
-        // Google has handed back: reading the account, then a restart into it.
         AnimatedVisibility(visible = finishing || failed, enter = fadeIn(), exit = fadeOut()) {
             Box(
                 Modifier

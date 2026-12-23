@@ -186,6 +186,15 @@ internal fun AlternatePlayer(style: PlayerStyle, sheet: BottomSheetState, navCon
             }
         }
 
+        if (style == PlayerStyle.PosterRing && mode == StyleMode.Stage) {
+            com.shiny.music.ui.liquid.player.AudioQualityIndicator(
+                Modifier.align(Alignment.TopCenter).padding(top = statusTop + 16.dp)
+                    .background(Color.Black.copy(alpha = 0.5f), androidx.compose.foundation.shape.CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                Color.White,
+            )
+        }
         if (!posterLike) NowPlayingUtilityRow(
             lyricsActive = mode == StyleMode.Lyrics,
             queueActive = mode == StyleMode.Queue,

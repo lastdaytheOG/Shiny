@@ -14,6 +14,9 @@ internal fun nextRepeatMode(current: Int): Int = when (current) {
     else -> Player.REPEAT_MODE_OFF
 }
 
+internal fun automaticTransitionIndex(repeatMode: Int, currentIndex: Int, nextIndex: Int): Int =
+    if (repeatMode == Player.REPEAT_MODE_ONE) currentIndex else nextIndex
+
 internal fun canAutoplay(
     enabled: Boolean,
     followingTogetherHost: Boolean,

@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player.styles
 
+import com.shiny.music.ui.liquid.player.titleMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -174,9 +175,9 @@ internal fun BedsidePlayer(song: StyleSong, expanded: Boolean) {
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                softWrap = false,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 40.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 40.dp, vertical = 6.dp).titleMarquee(),
                             )
                         }
                     }
@@ -280,7 +281,7 @@ private fun MusicTile(song: StyleSong, ink: Color, modifier: Modifier) {
                 modifier = Modifier.size(cover),
             )
             Spacer(Modifier.height(14.dp))
-            Text(song.title, color = ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Text(song.title, color = ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.titleMarquee(), textAlign = TextAlign.Center)
             Text(song.artist, color = ink.copy(alpha = 0.6f), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
             LiquidScrubber(

@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -64,8 +66,14 @@ object DiscordSocialPresenceClient {
         withContext(Dispatchers.IO) {
             val payload = buildPresencePayload(activity)
             mutex.withLock {
+                currentCoroutineContext().ensureActive()
                 wanted = payload
-                publish(accessToken.trim(), payload)
+                try {
+                    publish(accessToken.trim(), payload)
+                } catch (e: CancellationException) {
+                    wanted = null
+                    throw e
+                }
             }
         }
     }
@@ -118,15 +126,23 @@ object DiscordSocialPresenceClient {
         val wait = sentAt + MIN_UPDATE_INTERVAL_MS - System.currentTimeMillis()
         if (wait > 0L) delay(wait)
 
+        currentCoroutineContext().ensureActive()
         if (!session.sendPresence(payload)) {
             // The session ended between READY and this send: one fresh session.
             dropGateway()
             session = connectedGateway(token)
+            currentCoroutineContext().ensureActive()
             check(session.sendPresence(payload)) { "Discord Gateway did not take the presence update" }
         }
         sent = payload
         sentAt = System.currentTimeMillis()
-        DiscordLog.i("Presence update sent: $payload")
+        val image = payload.optJSONArray("activities")?.optJSONObject(0)?.optJSONObject("assets")?.optString("large_image")
+        val source = when (image) {
+            null, "" -> "none"
+            DiscordArtwork.FALLBACK -> "brand"
+            else -> "cover ${image.hashCode().toUInt().toString(16)}"
+        }
+        DiscordLog.i("Presence update sent ($source)")
     }
 
     private suspend fun connectedGateway(token: String): GatewayClient {
@@ -222,7 +238,16 @@ object DiscordSocialPresenceClient {
     /** The payload as text without its activity's timestamps, and those timestamps. */
     private fun splitTimestamps(payload: JSONObject): Pair<String, JSONObject?> {
         val copy = JSONObject(payload.toString())
-        val timestamps = copy.optJSONArray("activities")?.optJSONObject(0)?.remove("timestamps") as? JSONObject
+        val activity = copy.optJSONArray("activities")?.optJSONObject(0)
+        val timestamps = activity?.remove("timestamps") as? JSONObject
+        val urls = activity?.optJSONObject("metadata")?.optJSONArray("button_urls")
+        if (urls != null && urls.length() > 0) {
+            val link = urls.optString(0)
+            if (link.startsWith("${com.shiny.music.social.ShinyLinks.WEB_BASE}/watch?v=")) {
+                val time = if (timestamps != null) "&t=[0-9]+&at=[0-9]+" else "&at=[0-9]+"
+                urls.put(0, link.replace(Regex(time), ""))
+            }
+        }
         return copy.toString() to timestamps
     }
 
@@ -233,7 +258,7 @@ object DiscordSocialPresenceClient {
             .put("status", "online")
             .put("afk", false)
 
-    private suspend fun buildPresencePayload(activity: DiscordPresenceActivity): JSONObject {
+    internal suspend fun buildPresencePayload(activity: DiscordPresenceActivity): JSONObject {
         val json = JSONObject()
             .put("name", activity.name ?: "SHINY")
             .put("type", activity.type.nativeValue)

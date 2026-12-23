@@ -418,6 +418,7 @@ dependencies {
 
     coreLibraryDesugaring(libs.desugaring)
     testImplementation(libs.junit)
+    testImplementation(libs.quickjs.kt.jvm)
     // Compose tests that draw a screen on a device (app/src/androidTest); the manifest
     // artifact gives debug builds the empty activity those tests draw in.
     androidTestImplementation(libs.androidx.test.ext.junit)
@@ -431,6 +432,7 @@ dependencies {
     implementation(libs.work.runtime.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.ffmpeg.kit.audio)
+    implementation(libs.quickjs.kt)
 
     // Installs the bundled baseline profile on sideloaded installs; Play installs it itself.
     implementation(libs.profileinstaller)

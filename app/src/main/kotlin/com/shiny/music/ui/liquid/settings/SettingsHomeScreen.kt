@@ -63,6 +63,7 @@ fun SettingsHomeScreen(navController: NavController) {
 
     val lookAndFeel = listOf(
         Category("Appearance", "settings/appearance", painterResource(R.drawable.palette)),
+        Category("Playback", "settings/player", painterResource(R.drawable.music_note), value = "Lossless audio"),
         Category("App Behaviour", "settings/behaviour", painterResource(R.drawable.tune)),
     )
     val peopleAndRooms = listOf(
@@ -215,6 +216,7 @@ private val BehaviourTitles = setOf(
 private val BehaviourNames = mapOf("Count a listen after" to "Count songs after", "Content country" to "Default country", "Stop when Shiny is swiped away" to "Stop when SHINY is swiped away")
 
 private val VisibleRoutes = setOf(
+    "settings/player",
     "settings/social", "settings/appearance", "settings/audio", "settings/equalizer", "settings/audio/effects", "settings/audio/transition", "settings/customize", "settings/youtube", "settings/integrations", "settings/spotify_import", "settings/storage", "settings/backup_restore", "settings/discord", "settings/together",
     "settings/integrations/listen_together", "settings/supported_links", "settings/about", "settings/changelog", "settings/update",
 )

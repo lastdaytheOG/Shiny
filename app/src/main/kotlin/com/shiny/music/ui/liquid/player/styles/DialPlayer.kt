@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player.styles
 
+import com.shiny.music.ui.liquid.player.titleMarquee
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -120,7 +121,7 @@ internal fun DialPlayer(song: StyleSong) {
                 .padding(bottom = LocalStyleBottomReserve.current),
         ) {
             val width = maxWidth
-            val head = 58.dp
+            val head = if (preview) 58.dp else 76.dp
             val transport = 92.dp
             val minCard = 132.dp
             val dial = minOf(width - 28.dp, maxHeight - head - transport - minCard - 34.dp).coerceAtLeast(160.dp)
@@ -165,9 +166,14 @@ private fun DialHead(song: StyleSong, modifier: Modifier) {
             fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 1.dp),
+            softWrap = false,
+            modifier = Modifier.padding(top = 1.dp).titleMarquee(),
         )
+        if (!com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current) {
+            com.shiny.music.ui.liquid.player.AudioQualityIndicator(
+                Modifier, androidx.compose.ui.text.TextStyle(fontSize = 12.sp), StyleInkFaint
+            )
+        }
     }
 }
 
@@ -187,8 +193,8 @@ private fun DialLyricsCard(song: StyleSong, modifier: Modifier) {
                     lineHeight = 28.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                    modifier = Modifier.titleMarquee(),
                 )
                 Text(
                     song.artist,

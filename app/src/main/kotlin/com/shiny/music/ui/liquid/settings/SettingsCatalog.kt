@@ -22,6 +22,11 @@ data class SettingsEntry(
 fun settingsCatalog(): List<SettingsEntry> = listOf(
     // Playback
     SettingsEntry("Data Saver", "Playback", "settings/player", "mobile data saving offline"),
+    SettingsEntry("Prefer lossless", "Playback", "settings/player", "lossless audio flac local music audio quality hi res losseless looseless"),
+    SettingsEntry("Online FLAC", "Playback", "settings/player", "lossless streaming metered mobile data pencarimusic archive commons automatic switch"),
+    SettingsEntry("Lossless sources", "Playback", "settings/player/sources", "flac alac addon addons js module pack quickjs manifest json providers api subsonic opensubsonic navidrome jellyfin priority timeout server lan usb dac bit perfect hi res quality ceiling cooldown"),
+    SettingsEntry("Allow metered networks", "Playback", "settings/player", "lossless flac mobile data"),
+    SettingsEntry("JioSaavn 320 kbps", "Playback", "settings/player", "jiosaavn saavn 320 320kbps aac high quality stream"),
     SettingsEntry("Volume levelling", "Playback", "settings/player", "normalisation normalization loudness gain"),
     SettingsEntry("Skip silence", "Playback", "settings/player", "quiet gaps"),
     SettingsEntry("Crossfade", "Playback", "settings/player", "fade transition mix"),

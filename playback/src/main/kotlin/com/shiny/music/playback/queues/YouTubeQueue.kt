@@ -8,6 +8,7 @@ import com.shiny.music.extensions.toMediaItem
 import com.shiny.music.models.MediaMetadata
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 
 class YouTubeQueue(
     private var endpoint: WatchEndpoint,
@@ -48,6 +49,8 @@ class YouTubeQueue(
                             ?: videoId?.let { id -> items.indexOfFirst { it.mediaId == id }.takeIf { it >= 0 } }
                             ?: 0,
                     )
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     lastException = e
 
@@ -86,6 +89,8 @@ class YouTubeQueue(
                     continuation = nextResult.continuation
                     retryCount = 0
                     return@withContext ownItems(nextResult, source)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     lastException = e
                     retryCount++

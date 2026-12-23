@@ -28,11 +28,22 @@ import com.shiny.music.constants.SkipSilenceInstantKey
 import com.shiny.music.constants.SkipSilenceKey
 import com.shiny.music.constants.StopMusicOnTaskClearKey
 import com.shiny.music.utils.rememberPreference
+import com.shiny.music.playback.lossless.AutoLossless
+import com.shiny.music.playback.lossless.JioSaavnEnabledKey
+import com.shiny.music.playback.lossless.PreferLossless
+import com.shiny.music.playback.lossless.OnlineLossless
+import com.shiny.music.playback.lossless.MeteredLossless
 import kotlin.math.roundToInt
 
 @Composable
 fun PlaybackSettingsScreen(navController: NavController) {
+    var showQuality by rememberPreference(com.shiny.music.constants.ShowPlaybackQualityKey, true)
     var dataSaver by rememberPreference(DataSaverEnabledKey, false)
+    var preferLossless by rememberPreference(PreferLossless, false)
+    var autoLossless by rememberPreference(AutoLossless, true)
+    var onlineLossless by rememberPreference(OnlineLossless, false)
+    var meteredLossless by rememberPreference(MeteredLossless, false)
+    var jioSaavnEnabled by rememberPreference(JioSaavnEnabledKey, false)
 
     var normalization by rememberPreference(AudioNormalizationKey, true)
     var skipSilence by rememberPreference(SkipSilenceKey, false)
@@ -65,12 +76,78 @@ fun PlaybackSettingsScreen(navController: NavController) {
         item(key = "data_saver") {
             SettingsSection(
                 title = "Data",
-                footer = "Turns off preloading, animated covers and videos.",
             ) {
                 SettingsToggleRow(
                     title = "Data Saver",
                     checked = dataSaver,
                     onCheckedChange = { dataSaver = it },
+                    divider = false,
+                )
+            }
+        }
+
+        item(key = "player_display") {
+            SettingsSection(title = "Now playing") {
+                SettingsToggleRow(
+                    title = "Show audio quality",
+                    subtitle = "Codec and quality below the progress bar",
+                    checked = showQuality,
+                    onCheckedChange = { showQuality = it },
+                    divider = false,
+                )
+            }
+        }
+
+        item(key = "lossless") {
+            SettingsSection(
+                title = "Lossless audio",
+            ) {
+                SettingsToggleRow(
+                    title = "Prefer lossless",
+                    subtitle = "Use lossless audio when available",
+                    checked = preferLossless,
+                    onCheckedChange = { preferLossless = it },
+                    divider = preferLossless,
+                )
+                if (preferLossless) {
+                    SettingsToggleRow(
+                        title = "Online lossless",
+                        subtitle = "Search enabled sources",
+                        checked = onlineLossless,
+                        onCheckedChange = { onlineLossless = it },
+                        divider = onlineLossless,
+                    )
+                    if (onlineLossless) {
+                        ProviderSettingsRow(navController)
+                        SettingsToggleRow(
+                            title = "Switch automatically",
+                            subtitle = "Keep playing while a match is prepared",
+                            checked = autoLossless,
+                            onCheckedChange = { autoLossless = it },
+                        )
+                        SettingsToggleRow(
+                            title = "Allow metered networks",
+                            subtitle = if (dataSaver) "Data Saver pauses online FLAC" else "Includes mobile data and metered Wi-Fi",
+                            checked = meteredLossless,
+                            onCheckedChange = { meteredLossless = it },
+                            enabled = !dataSaver,
+                            divider = false,
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "jiosaavn") {
+            SettingsSection(
+                title = "High quality streaming",
+            ) {
+                SettingsToggleRow(
+                    title = "JioSaavn 320 kbps",
+                    subtitle = if (dataSaver) "Data Saver pauses 320 kbps streaming" else "Stream matching AAC 320 kbps when lossless isn’t playing",
+                    checked = jioSaavnEnabled && !dataSaver,
+                    enabled = !dataSaver,
+                    onCheckedChange = { jioSaavnEnabled = it },
                     divider = false,
                 )
             }

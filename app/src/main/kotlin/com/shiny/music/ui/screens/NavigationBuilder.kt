@@ -504,6 +504,10 @@ fun NavGraphBuilder.navigationBuilder(
         PlaybackSettingsScreen(navController)
     }
 
+    screen("settings/player/sources") {
+        com.shiny.music.ui.liquid.settings.LosslessSourcesScreen(navController)
+    }
+
     screen("settings/storage") {
         StorageSettingsScreen(navController = navController)
     }

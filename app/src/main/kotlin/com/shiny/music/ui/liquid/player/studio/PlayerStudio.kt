@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player.studio
 
+import com.shiny.music.ui.liquid.player.titleMarquee
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.AnimationSpec
@@ -778,7 +779,7 @@ private fun ShinyPreview(song: StyleSong) {
             Spacer(Modifier.weight(0.6f))
             Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(song.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(song.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.titleMarquee())
                     Text(song.artist, color = Color.White.copy(alpha = 0.64f), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 RoundGlyph(Icons.Rounded.FavoriteBorder, 40.dp)

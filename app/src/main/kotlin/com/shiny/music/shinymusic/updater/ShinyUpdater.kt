@@ -600,6 +600,13 @@ fun claimStartupUpdateCheck(context: Context): Boolean {
     return true
 }
 
+fun retryStartupUpdateCheck(context: Context) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .remove(KEY_LAST_STARTUP_CHECK_MS)
+        .apply()
+}
+
 fun saveAutoUpdateCheckSetting(context: Context, enabled: Boolean) {
     val sharedPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     sharedPrefs.edit().putBoolean(KEY_AUTO_UPDATE_CHECK, enabled).apply()

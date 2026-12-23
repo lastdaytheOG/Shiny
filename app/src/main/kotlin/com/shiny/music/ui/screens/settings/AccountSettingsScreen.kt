@@ -205,7 +205,10 @@ fun AccountSettingsScreen(
                         SettingsActionRow(
                             title = if (busy) "Syncing library…" else "Sync now",
                             subtitle = when (state.overallStatus) {
-                                is SyncStatus.Error -> stringResource(R.string.sync_failed)
+                                is SyncStatus.Error -> state.sections(SyncStatus.Error::class.java)
+                                    .takeIf { it.isNotEmpty() }?.let { "Couldn’t sync $it" } ?: stringResource(R.string.sync_failed)
+                                SyncStatus.Completed -> state.sections(SyncStatus.Notice::class.java)
+                                    .takeIf { it.isNotEmpty() }?.let { "No list returned for $it" } ?: "Library synced"
                                 SyncStatus.Syncing -> state.currentOperation
                                 else -> null
                             },

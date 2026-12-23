@@ -658,6 +658,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onError = {
+                        com.shiny.music.shinymusic.updater.retryStartupUpdateCheck(context)
                         Log.e("UpdateCheck", "Startup check failed")
 
                     }

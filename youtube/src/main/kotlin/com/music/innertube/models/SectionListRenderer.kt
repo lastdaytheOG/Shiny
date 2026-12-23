@@ -58,6 +58,9 @@ data class ItemSectionRenderer(
     @Serializable
     data class Content(
         val musicResponsiveListItemRenderer: MusicResponsiveListItemRenderer?,
+        val messageRenderer: kotlinx.serialization.json.JsonObject? = null,
+        val musicMessageRenderer: kotlinx.serialization.json.JsonObject? = null,
+        val backgroundPromoRenderer: kotlinx.serialization.json.JsonObject? = null,
         val didYouMeanRenderer: QueryCorrection? = null,
         val showingResultsForRenderer: QueryCorrection? = null,
     )

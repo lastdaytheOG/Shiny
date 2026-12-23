@@ -1,0 +1,261 @@
+package com.shiny.music.playback.lossless
+
+import java.text.Normalizer
+import kotlin.math.abs
+
+import com.shiny.music.models.MediaMetadata
+
+internal data class Recording(
+    val title: String, val artist: String, val seconds: Int,
+    val others: List<String> = emptyList(), val album: String = "", val isrc: String? = null,
+) {
+    val artists get() = listOf(artist) + others
+    fun matches(other: Recording) = score(other) != null
+
+    fun score(other: Recording): Int? {
+        val delta = abs(seconds - other.seconds)
+        if (seconds <= 0 || other.seconds <= 0 || delta > 2) return null
+        if (isrc != null && other.isrc != null) return delta.takeIf { isrc == other.isrc }
+        if (title.isBlank() || artists.none { it.isNotBlank() && it in other.artists }) return null
+        val sameAlbum = album.isNotBlank() && album == other.album
+        if (title != other.title) {
+            if (!sameAlbum || title.replace(" ", "") != other.title.replace(" ", "")) return null
+        }
+        return 10 + delta + when {
+            sameAlbum -> 0
+            album.isBlank() || other.album.isBlank() -> 3
+            else -> 6
+        }
+    }
+
+    fun matchesTitleArtist(other: Recording): Boolean =
+        title.isNotBlank() && title == other.title && artists.any { it.isNotBlank() && it in other.artists }
+
+    companion object {
+        private val punctuation = Regex("""[^\p{L}\p{M}\p{N}]+""")
+        private val credits = Regex("""(?i)\s*(?:,|;|~|•|·|\sfeat\.?\s|\sft\.?\s)\s*""")
+        private val tags = Regex("""(?i)[(\[]\s*(?:from\s+["“'‘][^)\]]+|(?:official\s+)?(?:audio|music video|video|lyrics?|lyric[s]? video|audio song|video song)|hd|4k|(?:feat|ft)\.?\s+[^)\]]+)\s*[)\]]""")
+        private val suffix = Regex("""(?i)(?:\s+(?:feat|ft)\.?\s+.+|\s*[-|–—]\s*(?:t[- ]?series|zee music company|sony music(?: india)?|saregama(?: music)?|tips (?:music|official)|yrf|official (?:audio|video|lyric video)))\s*$""")
+        private val code = Regex("[A-Z]{2}[A-Z0-9]{3}[0-9]{7}")
+        fun clean(text: String) = text.replace(tags, " ").trim().replace(suffix, "").trim()
+        private fun normalize(text: String) = Normalizer.normalize(text, Normalizer.Form.NFKC)
+            .lowercase().replace(punctuation, " ").trim()
+
+        fun of(song: MediaMetadata) = of(song.title, song.artists.joinToString(";") { it.name },
+            song.duration, song.album?.title.orEmpty(), song.isrc)
+
+        fun of(title: String, artist: String, seconds: Int, album: String = "", isrc: String? = null): Recording {
+            val artists = credits.split(artist).map(::normalize).filter(String::isNotEmpty).distinct()
+            return Recording(normalize(clean(title)), artists.firstOrNull().orEmpty(), seconds, artists.drop(1),
+                normalize(clean(album)), isrc?.trim()?.uppercase()?.replace("-", "")?.takeIf(code::matches))
+        }
+    }
+}
+
+internal data class FlacInfo(val rate: Int, val bits: Int, val samples: Long, val bytes: Long? = null, val provider: String? = null, val codec: String = "FLAC") {
+    val qualityRank: Long
+        get() = bits.toLong() * 1_000_000L + rate.toLong() + if (codec == "FLAC") 1L else 0L
+
+    companion object {
+        const val HEADER_SIZE = 42
+
+        fun alac(config: ByteArray, rate: Int, durationUs: Long, expected: Int): FlacInfo? {
+            val offset = config.size - 24
+            if (offset < 0 || rate !in 8000..384000 || durationUs <= 0 ||
+                (expected > 0 && abs(durationUs - expected * 1_000_000L) > 2_000_000L)
+            ) return null
+            val depth = config[offset + 5].toInt() and 0xFF
+            val channels = config[offset + 9].toInt() and 0xFF
+            val actualRate = java.nio.ByteBuffer.wrap(config, offset + 20, 4).int
+            if (actualRate != rate || depth !in listOf(16, 20, 24, 32) || channels !in 1..8) return null
+            return FlacInfo(rate, depth, durationUs * rate / 1_000_000, codec = "ALAC")
+        }
+
+        fun parse(header: ByteArray, duration: Int): FlacInfo? {
+            if (header.size < HEADER_SIZE || header.decodeToString(0, 4) != "fLaC" ||
+                header[4].toInt() and 127 != 0 || header[5].toInt() != 0 ||
+                header[6].toInt() != 0 || header[7].toInt() != 34
+            ) return null
+            var packed = 0L
+            for (i in 18..25) packed = (packed shl 8) or (header[i].toLong() and 255)
+            val rate = (packed ushr 44).toInt()
+            val bits = ((packed ushr 36).toInt() and 31) + 1
+            val samples = packed and 0xfffffffffL
+            if (rate !in 8000..384000 || bits !in 8..32 || samples == 0L ||
+                (duration > 0 && abs(samples - duration.toLong() * rate) > 3L * rate)
+            ) return null
+            return FlacInfo(rate, bits, samples)
+        }
+
+        fun alacFromMp4Prefix(data: ByteArray, duration: Int): FlacInfo? {
+            if (data.size < 32) return null
+            val buf = java.nio.ByteBuffer.wrap(data)
+            fun readBox(offset: Int, limit: Int): Triple<String, Int, Int>? {
+                if (offset + 8 > limit) return null
+                val rawSize = buf.getInt(offset).toLong() and 0xFFFFFFFFL
+                val type = data.decodeToString(offset + 4, offset + 8)
+                val (headerLen, boxEnd) = when (rawSize) {
+                    0L -> 8 to limit
+                    1L -> {
+                        if (offset + 16 > limit) return null
+                        val large = buf.getLong(offset + 8)
+                        if (large < 16L || offset + large > limit) return null
+                        16 to (offset + large).toInt()
+                    }
+                    else -> {
+                        if (rawSize < 8L || offset + rawSize > limit) return null
+                        8 to (offset + rawSize).toInt()
+                    }
+                }
+                return Triple(type, offset + headerLen, boxEnd)
+            }
+
+            fun childBoxes(start: Int, end: Int): Sequence<Triple<String, Int, Int>> = sequence {
+                var pos = start
+                while (pos < end) {
+                    val box = readBox(pos, end) ?: break
+                    yield(box)
+                    if (box.third <= pos) break
+                    pos = box.third
+                }
+            }
+
+            val top = childBoxes(0, data.size).toList()
+            if (top.none { it.first == "ftyp" }) return null
+            val moov = top.firstOrNull { it.first == "moov" } ?: return null
+            for (trak in childBoxes(moov.second, moov.third)) {
+                if (trak.first != "trak") continue
+                val mdia = childBoxes(trak.second, trak.third).firstOrNull { it.first == "mdia" } ?: continue
+                val mdhd = childBoxes(mdia.second, mdia.third).firstOrNull { it.first == "mdhd" } ?: continue
+                val durationUs = run {
+                    val p = mdhd.second
+                    if (p + 20 > mdhd.third) return@run null
+                    val version = data[p].toInt() and 0xFF
+                    val (timescale, ticks) = if (version == 1) {
+                        if (p + 32 > mdhd.third) return@run null
+                        (buf.getInt(p + 20).toLong() and 0xFFFFFFFFL) to buf.getLong(p + 24)
+                    } else if (version == 0) {
+                        (buf.getInt(p + 12).toLong() and 0xFFFFFFFFL) to (buf.getInt(p + 16).toLong() and 0xFFFFFFFFL)
+                    } else return@run null
+                    if (timescale <= 0 || ticks <= 0) null else ticks * 1_000_000L / timescale
+                } ?: continue
+                val minf = childBoxes(mdia.second, mdia.third).firstOrNull { it.first == "minf" } ?: continue
+                val stbl = childBoxes(minf.second, minf.third).firstOrNull { it.first == "stbl" } ?: continue
+                val stsd = childBoxes(stbl.second, stbl.third).firstOrNull { it.first == "stsd" } ?: continue
+                if (stsd.second + 8 > stsd.third) continue
+                val entryCount = buf.getInt(stsd.second + 4)
+                if (entryCount <= 0) continue
+                for (entry in childBoxes(stsd.second + 8, stsd.third)) {
+                    if (entry.first != "alac") continue
+                    val childrenStart = entry.second + 28
+                    if (childrenStart > entry.third) continue
+                    val entryRate = ((buf.getInt(entry.second + 24).toLong() and 0xFFFFFFFFL) ushr 16).toInt()
+                    val cookieBox = childBoxes(childrenStart, entry.third).firstOrNull { it.first == "alac" } ?: continue
+                    val cookieSize = cookieBox.third - cookieBox.second
+                    if (cookieSize < 24 || cookieSize > 128) continue
+                    val cookie = data.copyOfRange(cookieBox.second, cookieBox.third)
+                    val cookieRate = java.nio.ByteBuffer.wrap(cookie, cookie.size - 4, 4).int
+                    val rate = if (cookieRate > 65_535) cookieRate else entryRate
+                    alac(cookie, rate, durationUs, duration)?.let { return it }
+                }
+            }
+            return null
+        }
+
+        fun needsMoreMp4Prefix(data: ByteArray): Boolean {
+            if (data.size < 16 || data.decodeToString(4, 8) != "ftyp") return false
+            val buf = java.nio.ByteBuffer.wrap(data)
+            var pos = 0
+            while (pos + 8 <= data.size) {
+                val raw = buf.getInt(pos).toLong() and 0xFFFFFFFFL
+                val type = data.decodeToString(pos + 4, pos + 8)
+                val size = when (raw) {
+                    1L -> if (pos + 16 <= data.size) buf.getLong(pos + 8) else return true
+                    0L -> return true
+                    else -> raw
+                }
+                if (type == "moov") return pos + size > data.size
+                if (size < 8 || pos + size > data.size) return type == "mdat" || false
+                pos += size.toInt()
+            }
+            return true
+        }
+
+        fun aacFromMp4Prefix(data: ByteArray, duration: Int): FlacInfo? {
+            if (data.size < 32) return null
+            val buf = java.nio.ByteBuffer.wrap(data)
+            fun readBox(offset: Int, limit: Int): Triple<String, Int, Int>? {
+                if (offset + 8 > limit) return null
+                val rawSize = buf.getInt(offset).toLong() and 0xFFFFFFFFL
+                val type = data.decodeToString(offset + 4, offset + 8)
+                val (headerLen, boxEnd) = when (rawSize) {
+                    0L -> 8 to limit
+                    1L -> {
+                        if (offset + 16 > limit) return null
+                        val large = buf.getLong(offset + 8)
+                        if (large < 16L || offset + large > limit) return null
+                        16 to (offset + large).toInt()
+                    }
+                    else -> {
+                        if (rawSize < 8L || offset + rawSize > limit) return null
+                        8 to (offset + rawSize).toInt()
+                    }
+                }
+                return Triple(type, offset + headerLen, boxEnd)
+            }
+
+            fun childBoxes(start: Int, end: Int): Sequence<Triple<String, Int, Int>> = sequence {
+                var pos = start
+                while (pos < end) {
+                    val box = readBox(pos, end) ?: break
+                    yield(box)
+                    if (box.third <= pos) break
+                    pos = box.third
+                }
+            }
+
+            val top = childBoxes(0, data.size).toList()
+            if (top.none { it.first == "ftyp" }) return null
+            val moov = top.firstOrNull { it.first == "moov" } ?: return null
+            for (trak in childBoxes(moov.second, moov.third)) {
+                if (trak.first != "trak") continue
+                val mdia = childBoxes(trak.second, trak.third).firstOrNull { it.first == "mdia" } ?: continue
+                val mdhd = childBoxes(mdia.second, mdia.third).firstOrNull { it.first == "mdhd" } ?: continue
+                val durationUs = run {
+                    val p = mdhd.second
+                    if (p + 20 > mdhd.third) return@run null
+                    val version = data[p].toInt() and 0xFF
+                    val (timescale, ticks) = if (version == 1) {
+                        if (p + 32 > mdhd.third) return@run null
+                        (buf.getInt(p + 20).toLong() and 0xFFFFFFFFL) to buf.getLong(p + 24)
+                    } else if (version == 0) {
+                        (buf.getInt(p + 12).toLong() and 0xFFFFFFFFL) to (buf.getInt(p + 16).toLong() and 0xFFFFFFFFL)
+                    } else return@run null
+                    if (timescale <= 0 || ticks <= 0) null else ticks * 1_000_000L / timescale
+                } ?: continue
+                if (duration > 0 && abs(durationUs - duration * 1_000_000L) > 2_000_000L) continue
+                val minf = childBoxes(mdia.second, mdia.third).firstOrNull { it.first == "minf" } ?: continue
+                val stbl = childBoxes(minf.second, minf.third).firstOrNull { it.first == "stbl" } ?: continue
+                val stsd = childBoxes(stbl.second, stbl.third).firstOrNull { it.first == "stsd" } ?: continue
+                if (stsd.second + 8 > stsd.third) continue
+                if (buf.getInt(stsd.second + 4) <= 0) continue
+                for (entry in childBoxes(stsd.second + 8, stsd.third)) {
+                    if (entry.first != "mp4a") continue
+                    if (entry.second + 28 > entry.third) continue
+                    val entryRate = ((buf.getInt(entry.second + 24).toLong() and 0xFFFFFFFFL) ushr 16).toInt()
+                    if (entryRate !in 8_000..96_000) continue
+                    return FlacInfo(entryRate, 0, durationUs * entryRate / 1_000_000, codec = "AAC")
+                }
+            }
+            return null
+        }
+
+        fun parseAny(header: ByteArray, duration: Int, acceptAlac: Boolean = true): FlacInfo? =
+            parse(header, duration) ?: if (acceptAlac) alacFromMp4Prefix(header, duration) else null
+    }
+}
+
+internal fun catalogueHost(host: String) = Regex("""stream\d*\.pencarimovie\.com""").matches(host)
+
+internal fun trustedStreamHost(host: String) =
+    catalogueHost(host) || Regex("""pms\d*-[a-f0-9]+\.herokuapp\.com""").matches(host)

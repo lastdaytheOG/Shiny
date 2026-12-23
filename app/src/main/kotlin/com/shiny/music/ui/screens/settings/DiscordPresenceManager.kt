@@ -45,6 +45,7 @@ object DiscordPresenceManager {
     private var rpc: DiscordRPC? = null
     private var appContext: Context? = null
     private var songProvider: (() -> Song?)? = null
+    private var thumbnailProvider: (() -> String?)? = null
     private var positionProvider: (() -> Long)? = null
     private var isPausedProvider: (() -> Boolean)? = null
 
@@ -56,15 +57,22 @@ object DiscordPresenceManager {
 
     fun isRunning(): Boolean = started.get()
 
+    fun cancelPending() {
+        generation.incrementAndGet()
+        updateJob?.cancel()
+    }
+
     /** Starts presence (or points it at new providers) and publishes the current state. Main thread. */
     fun start(
         context: Context,
         songProvider: () -> Song?,
+        thumbnailProvider: () -> String?,
         positionProvider: () -> Long,
         isPausedProvider: () -> Boolean,
     ) {
         appContext = context.applicationContext
         this.songProvider = songProvider
+        this.thumbnailProvider = thumbnailProvider
         this.positionProvider = positionProvider
         this.isPausedProvider = isPausedProvider
         if (!started.getAndSet(true)) {
@@ -82,8 +90,12 @@ object DiscordPresenceManager {
     /** Clears the activity and closes the Gateway session. */
     fun stop() {
         if (!started.getAndSet(false)) return
-        generation.incrementAndGet()
-        updateJob?.cancel()
+        cancelPending()
+        songProvider = null
+        thumbnailProvider = null
+        positionProvider = null
+        isPausedProvider = null
+        appContext = null
         updateJob = null
         scope?.cancel()
         scope = null
@@ -103,6 +115,7 @@ object DiscordPresenceManager {
         val activeScope = scope ?: return false
         val context = appContext ?: return false
         val readSong = songProvider ?: return false
+        val readThumbnail = thumbnailProvider ?: return false
         val readPosition = positionProvider ?: return false
         val readPaused = isPausedProvider ?: return false
 
@@ -111,10 +124,10 @@ object DiscordPresenceManager {
         updateJob = activeScope.launch {
             val wait = retryAt - System.currentTimeMillis()
             if (wait > 0L) delay(wait)
-            val (song, positionMs, isPaused) = withContext(Dispatchers.Main.immediate) {
-                Triple(readSong(), readPosition(), readPaused())
+            val (track, positionMs, isPaused) = withContext(Dispatchers.Main.immediate) {
+                Triple(readSong() to readThumbnail(), readPosition(), readPaused())
             }
-            if (update(context, song, positionMs, isPaused, id)) {
+            if (update(context, track.first, track.second, positionMs, isPaused, id)) {
                 withContext(Dispatchers.Main) { if (generation.get() == id) requestUpdate() }
             }
         }
@@ -125,6 +138,7 @@ object DiscordPresenceManager {
     private suspend fun update(
         context: Context,
         song: Song?,
+        cachedThumbnail: String?,
         positionMs: Long,
         isPaused: Boolean,
         id: Long,
@@ -141,7 +155,7 @@ object DiscordPresenceManager {
 
             val presence = rpc?.takeIf { it.accessToken == token } ?: DiscordRPC(context, token).also { rpc = it }
             try {
-                if (song == null) presence.stopActivity() else presence.updateSong(song, positionMs, isPaused)
+                if (song == null) presence.stopActivity() else presence.updateSong(song, positionMs, isPaused, cachedThumbnail)
                 failures = 0
                 retryAt = 0L
                 false

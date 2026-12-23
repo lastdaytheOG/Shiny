@@ -21,7 +21,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -123,7 +122,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -1255,7 +1253,6 @@ private fun StageTitleRow(
 ) {
     val soft = LocalShinyAppearance.current.softPlayer
     var moreOpen by remember { mutableStateOf(false) }
-    val measurer = rememberTextMeasurer()
     Column(modifier.fillMaxWidth()) {
         Crossfade(
             targetState = title to artist,
@@ -1264,44 +1261,14 @@ private fun StageTitleRow(
             label = "stageTitle",
         ) { (shownTitle, shownArtist) ->
             Column {
-                if (soft) {
-                    Text(
-                        text = shownTitle,
-                        style = SoftTitleStyle,
-                        color = SoftInk.title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else {
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val widthPx = constraints.maxWidth
-                        val baseStyle = PlayerType.stageTitle
-                        val titleStyle = remember(shownTitle, widthPx, baseStyle) {
-                            if (widthPx <= 0) {
-                                baseStyle
-                            } else {
-                                val fitOneLine = listOf(21f, 20f, 19f, 18f).firstNotNullOfOrNull { size ->
-                                    val candidate = baseStyle.copy(fontSize = size.sp, lineHeight = (size + 4f).sp)
-                                    val result = measurer.measure(
-                                        text = shownTitle,
-                                        style = candidate,
-                                        maxLines = 1,
-                                        constraints = Constraints(maxWidth = widthPx),
-                                    )
-                                    if (!result.hasVisualOverflow) candidate else null
-                                }
-                                fitOneLine ?: baseStyle.copy(fontSize = 19.sp, lineHeight = 23.sp)
-                            }
-                        }
-                        Text(
-                            text = shownTitle,
-                            style = titleStyle,
-                            color = NowPlayingInk.primary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                Text(
+                    text = shownTitle,
+                    modifier = Modifier.titleMarquee(),
+                    style = if (soft) SoftTitleStyle else PlayerType.stageTitle,
+                    color = if (soft) SoftInk.title else NowPlayingInk.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
                 Spacer(Modifier.height(2.dp))
                 val interaction = remember { MutableInteractionSource() }
                 Text(
@@ -1403,7 +1370,7 @@ private fun CompactHeader(
                     label = "softCompactTitle",
                 ) { (shownTitle, shownArtist) ->
                     Column {
-                        Text(shownTitle, style = LiquidTypography.headline, color = SoftInk.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(shownTitle, style = LiquidTypography.headline, color = SoftInk.title, maxLines = 1, softWrap = false, modifier = Modifier.titleMarquee())
                         Text(shownArtist, style = LiquidTypography.subheadline, color = SoftInk.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -1458,7 +1425,7 @@ private fun CompactHeader(
             label = "compactTitle",
         ) { (shownTitle, shownArtist) ->
             Column {
-                Text(shownTitle, style = LiquidTypography.headline, color = NowPlayingInk.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(shownTitle, style = LiquidTypography.headline, color = NowPlayingInk.primary, maxLines = 1, softWrap = false, modifier = Modifier.titleMarquee())
                 Text(shownArtist, style = LiquidTypography.subheadline, color = NowPlayingInk.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

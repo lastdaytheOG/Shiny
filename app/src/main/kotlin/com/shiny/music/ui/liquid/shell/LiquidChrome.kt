@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.shell
 
+import com.shiny.music.ui.liquid.player.titleMarquee
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.AnimatedVisibility
@@ -61,6 +62,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
 import com.shiny.music.ui.liquid.screens.LocalSearchFlight
@@ -702,10 +704,12 @@ fun MiniPlayerAccessory(
             ) {
                 Text(
                     text = metadata?.title.orEmpty(),
+                    modifier = Modifier.fillMaxWidth().titleMarquee(),
                     style = LiquidTypography.subheadline.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.label,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
                 )
                 Text(
                     text = metadata?.artists?.joinToString { it.name }.orEmpty(),
@@ -713,7 +717,13 @@ fun MiniPlayerAccessory(
                     color = colors.secondaryLabel,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.graphicsLayer { alpha = (1f - compact() * 1.4f).coerceIn(0f, 1f) },
+                    modifier = Modifier.layout { measurable, constraints ->
+                        val artist = measurable.measure(constraints)
+                        val height = (artist.height * (1f - compact()).coerceIn(0f, 1f)).roundToInt()
+                        layout(artist.width, height) {
+                            if (height > 0) artist.placeRelative(0, 0)
+                        }
+                    }.graphicsLayer { alpha = (1f - compact() * 1.4f).coerceIn(0f, 1f) },
                 )
             }
             ChromeGlyphButton(
@@ -724,7 +734,13 @@ fun MiniPlayerAccessory(
                 size = 30.dp,
             )
             Box(
-                Modifier.graphicsLayer {
+                Modifier.layout { measurable, constraints ->
+                    val next = measurable.measure(constraints)
+                    val width = (next.width * (1f - compact()).coerceIn(0f, 1f)).roundToInt()
+                    layout(width, next.height) {
+                        if (width > 0) next.placeRelative(0, 0)
+                    }
+                }.graphicsLayer {
                     val c = compact()
                     alpha = (1f - c * 1.6f).coerceIn(0f, 1f)
                 }

@@ -47,6 +47,7 @@ suspend fun Result<PlaylistPage>.completed(requireComplete: Boolean = false): Re
 @JvmName("completedPlaylist")
 suspend fun Result<LibraryPage>.completed(requireComplete: Boolean = false): Result<LibraryPage> = runCatching {
     val page = getOrThrow()
+    if (page.noticeOnly) return@runCatching page
     val items = page.items.toMutableList()
     var continuation = page.continuation
     val seenContinuations = mutableSetOf<String>()

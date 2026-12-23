@@ -20,11 +20,15 @@ class NetworkConnectivityObserver(context: Context) {
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            _networkStatus.trySend(true)
+            _networkStatus.trySend(isCurrentlyConnected())
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            _networkStatus.trySend(isCurrentlyConnected())
         }
 
         override fun onLost(network: Network) {
-            _networkStatus.trySend(false)
+            _networkStatus.trySend(isCurrentlyConnected(excluding = network))
         }
     }
 
@@ -49,21 +53,27 @@ class NetworkConnectivityObserver(context: Context) {
     fun unregister() {
         connectivityManager.unregisterNetworkCallback(networkCallback)
     }
-    
-    
-    fun isCurrentlyConnected(): Boolean {
-        return try {
-            val activeNetwork = connectivityManager.activeNetwork
-            val networkCapabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
-            
-            
-            val hasInternet = networkCapabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-            
-            
-            val isValidated =
-                networkCapabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
-            hasInternet && isValidated
+    private fun hasValidatedInternet(network: Network?): Boolean {
+        if (network == null) return false
+        val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+    
+    
+    @Suppress("DEPRECATION")
+    fun isCurrentlyConnected(excluding: Network? = null): Boolean {
+        return try {
+            val active = connectivityManager.activeNetwork
+            if (active != null && active != excluding && hasValidatedInternet(active)) {
+                return true
+            }
+            if (excluding != null) {
+                connectivityManager.allNetworks.any { it != excluding && hasValidatedInternet(it) }
+            } else {
+                false
+            }
         } catch (e: Exception) {
             false
         }

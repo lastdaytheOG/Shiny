@@ -120,6 +120,7 @@ val SkipSilenceInstantKey = booleanPreferencesKey("skipSilenceInstant")
 val AudioNormalizationKey = booleanPreferencesKey("audioNormalization")
 val AutoLoadMoreKey = booleanPreferencesKey("autoLoadMore")
 /** The player's right-hand time: the time left ("-1:23") when true, the song's length when false. */
+val ShowPlaybackQualityKey = booleanPreferencesKey("showPlaybackQuality")
 val PlayerShowRemainingTimeKey = booleanPreferencesKey("playerShowRemainingTime")
 val DisableLoadMoreWhenRepeatAllKey = booleanPreferencesKey("disableLoadMoreWhenRepeatAll")
 val AutoDownloadOnLikeKey = booleanPreferencesKey("autoDownloadOnLike")

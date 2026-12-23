@@ -1,0 +1,41 @@
+package com.shiny.music.playback.lossless
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class VerifiedRecordingsTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val song = Recording.of("Cry For Me", "The Weeknd", 224)
+
+    @Test fun remembersOnlyExactRecordingAcrossRestartsAndExpiresIt() {
+        var now = System.currentTimeMillis()
+        val cache = VerifiedRecordings(folder.root) { now }
+        cache.write(song, "id_2")
+        val reopened = VerifiedRecordings(folder.root) { now }
+        assertEquals("id_2", reopened.read(song))
+        assertNull(reopened.read(song.copy(artist = "other")))
+        assertNull(reopened.read(song.copy(seconds = 223)))
+        now += 86_401_000
+        assertNull(reopened.read(song))
+        reopened.write(song, "id_3")
+        reopened.write(song, null)
+        assertNull(reopened.read(song))
+    }
+
+    @Test fun titleOnlyResultsStillRequireArtistDurationAndFormat() {
+        val rows = Json.parseToJsonElement("""[
+            {"id":"wrong","title":"Cry For Me","artist":"TWICE","duration":224,"format":"flac"},
+            {"id":"lossy","title":"Cry For Me","artist":"The Weeknd","duration":224,"format":"mp3"},
+            {"id":"edited","title":"Cry For Me","artist":"The Weeknd","duration":200,"format":"flac"},
+            {"id":"variant","title":"Cry For Me (live)","artist":"The Weeknd","duration":224,"format":"flac"},
+            {"id":"backup","title":"Cry For Me","artist":"The Weeknd","duration":225,"format":"flac"},
+            {"id":"best","title":"Cry For Me","artist":"The Weeknd","duration":224000,"format":"FLAC"},
+            {"id":"best","title":"Cry For Me","artist":"The Weeknd","duration":224,"format":"FLAC"}
+        ]""").jsonArray
+        assertEquals(listOf("best", "backup"), PencariSource().matchingIds(rows, song))
+    }
+}

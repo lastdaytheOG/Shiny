@@ -70,6 +70,7 @@ sealed class SyncStatus {
     data object Idle : SyncStatus()
     data object Syncing : SyncStatus()
     data class Error(val message: String) : SyncStatus()
+    data object Notice : SyncStatus()
     data object Completed : SyncStatus()
 }
 
@@ -83,7 +84,12 @@ data class SyncState(
     val artists: SyncStatus = SyncStatus.Idle,
     val playlists: SyncStatus = SyncStatus.Idle,
     val currentOperation: String = ""
-)
+) {
+    fun sections(status: Class<out SyncStatus>) = listOf(
+        "Liked songs" to likedSongs, "Library songs" to librarySongs, "Uploaded songs" to uploadedSongs,
+        "Liked albums" to likedAlbums, "Uploaded albums" to uploadedAlbums, "Artists" to artists, "Playlists" to playlists
+    ).filter { status.isInstance(it.second) }.joinToString { it.first }
+}
 
 @Singleton
 class SyncUtils @Inject constructor(
@@ -109,7 +115,7 @@ class SyncUtils @Inject constructor(
     companion object {
         private const val MAX_RETRIES = 3
         private const val INITIAL_RETRY_DELAY_MS = 1000L
-        private const val DB_OPERATION_DELAY_MS = 50L
+        private const val DB_OPERATION_DELAY_MS = 5L
     }
 
     init {
@@ -377,7 +383,7 @@ class SyncUtils @Inject constructor(
             val state = syncState.value
             val stages = listOf(state.likedSongs, state.librarySongs, state.uploadedSongs, state.likedAlbums,
                 state.uploadedAlbums, state.artists, state.playlists)
-            if (stages.any { it != SyncStatus.Completed }) {
+            if (stages.any { it != SyncStatus.Completed && it != SyncStatus.Notice }) {
                 val failure = stages.filterIsInstance<SyncStatus.Error>().firstOrNull()
                 updateState { copy(overallStatus = failure ?: SyncStatus.Error("Incomplete library sync"), currentOperation = "") }
                 return@withContext
@@ -387,7 +393,7 @@ class SyncUtils @Inject constructor(
             }
 
             updateState { copy(overallStatus = SyncStatus.Completed, currentOperation = "") }
-            Timber.d("Full sync completed successfully")
+            Timber.d("Full sync completed. Sections with no list returned: %s", state.sections(SyncStatus.Notice::class.java))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -501,7 +507,11 @@ class SyncUtils @Inject constructor(
         withRetry {
             YouTube.library("FEmusic_liked_videos").completed(requireComplete = true)
         }.onSuccess { result ->
-            result.onSuccess { page ->
+            result.onSuccess section@{ page ->
+                if (page.noticeOnly) {
+                    updateState { copy(librarySongs = SyncStatus.Notice) }
+                    return@section
+                }
                 try {
                     val remoteSongs = page.items.filterIsInstance<SongItem>().reversed()
                     val remoteIds = remoteSongs.map { it.id }.toSet()
@@ -549,41 +559,30 @@ class SyncUtils @Inject constructor(
     }
 
     private suspend fun executeSyncUploadedSongs() = withContext(Dispatchers.IO) {
-        Timber.d("[UPLOAD_DEBUG] executeSyncUploadedSongs() started")
         if (!isLoggedIn()) {
             Timber.w("[UPLOAD_DEBUG] Skipping syncUploadedSongs - user not logged in")
             return@withContext
         }
-        Timber.d("[UPLOAD_DEBUG] User is logged in, proceeding with sync")
 
         updateState { copy(uploadedSongs = SyncStatus.Syncing, currentOperation = "Syncing uploaded songs") }
 
         withRetry {
-            Timber.d("[UPLOAD_DEBUG] Calling YouTube.library(FEmusic_library_privately_owned_tracks, tabIndex=1)")
             
             YouTube.library("FEmusic_library_privately_owned_tracks", tabIndex = 1).completed(requireComplete = true)
         }.onSuccess { result ->
-            Timber.d("[UPLOAD_DEBUG] withRetry succeeded, result isSuccess=${result.isSuccess}")
-            result.onSuccess { page ->
+            result.onSuccess section@{ page ->
+                if (page.noticeOnly) {
+                    updateState { copy(uploadedSongs = SyncStatus.Notice) }
+                    return@section
+                }
                 try {
-                    Timber.d("[UPLOAD_DEBUG] Page received, total items: ${page.items.size}")
-                    page.items.forEachIndexed { index, item ->
-                        Timber.d("[UPLOAD_DEBUG] Page item $index: type=${item::class.simpleName}, id=${(item as? SongItem)?.id ?: "N/A"}")
-                    }
                     val remoteSongs = page.items.filterIsInstance<SongItem>().reversed()
-                    Timber.d("[UPLOAD_DEBUG] Filtered to ${remoteSongs.size} SongItems")
-                    remoteSongs.forEachIndexed { index, song ->
-                        Timber.d("[UPLOAD_DEBUG] Remote song $index: id=${song.id}, title=${song.title}, artists=${song.artists.map { it.name }}")
-                    }
                     val remoteIds = remoteSongs.map { it.id }.toSet()
                     val localSongs = database.uploadedSongsByNameAsc().first()
-                    Timber.d("[UPLOAD_DEBUG] Local uploaded songs count: ${localSongs.size}")
 
                     val songsToRemove = localSongs.filterNot { it.id in remoteIds }
-                    Timber.d("[UPLOAD_DEBUG] Songs to remove from uploaded: ${songsToRemove.size}")
                     songsToRemove.forEach { song ->
                         try {
-                            Timber.d("[UPLOAD_DEBUG] Removing uploaded flag from: ${song.id}")
                             database.update(song.song.toggleUploaded())
                             delay(DB_OPERATION_DELAY_MS)
                         } catch (e: Exception) {
@@ -594,16 +593,12 @@ class SyncUtils @Inject constructor(
                     remoteSongs.forEach { song ->
                         try {
                             val dbSong = database.song(song.id).firstOrNull()
-                            Timber.d("[UPLOAD_DEBUG] Processing remote song ${song.id}: exists in db=${dbSong != null}, isUploaded=${dbSong?.song?.isUploaded}")
                             database.transaction {
                                 if (dbSong == null) {
-                                    Timber.d("[UPLOAD_DEBUG] Inserting new song: ${song.id}")
                                     insert(song.toMediaMetadata()) { it.toggleUploaded() }
                                 } else if (!dbSong.song.isUploaded) {
-                                    Timber.d("[UPLOAD_DEBUG] Updating existing song to uploaded: ${song.id}")
                                     update(dbSong.song.toggleUploaded())
                                 } else {
-                                    Timber.d("[UPLOAD_DEBUG] Song already marked as uploaded: ${song.id}")
                                 }
                             }
                             delay(DB_OPERATION_DELAY_MS)
@@ -613,7 +608,6 @@ class SyncUtils @Inject constructor(
                     }
 
                     updateState { copy(uploadedSongs = SyncStatus.Completed) }
-                    Timber.d("[UPLOAD_DEBUG] Synced ${remoteSongs.size} uploaded songs successfully")
                 } catch (e: Exception) {
                     Timber.e(e, "[UPLOAD_DEBUG] Error processing uploaded songs")
                     updateState { copy(uploadedSongs = SyncStatus.Error(e.message ?: "Unknown error")) }
@@ -639,7 +633,11 @@ class SyncUtils @Inject constructor(
         withRetry {
             YouTube.library("FEmusic_liked_albums").completed(requireComplete = true)
         }.onSuccess { result ->
-            result.onSuccess { page ->
+            result.onSuccess section@{ page ->
+                if (page.noticeOnly) {
+                    updateState { copy(likedAlbums = SyncStatus.Notice) }
+                    return@section
+                }
                 try {
                     val remoteAlbums = page.items.filterIsInstance<AlbumItem>().reversed()
                     val remoteIds = remoteAlbums.map { it.id }.toSet()
@@ -698,9 +696,13 @@ class SyncUtils @Inject constructor(
         updateState { copy(uploadedAlbums = SyncStatus.Syncing, currentOperation = "Syncing uploaded albums") }
 
         withRetry {
-            YouTube.library("FEmusic_library_privately_owned_releases").completed(requireComplete = true)
+            YouTube.library("FEmusic_library_privately_owned_releases", tabIndex = 1).completed(requireComplete = true)
         }.onSuccess { result ->
-            result.onSuccess { page ->
+            result.onSuccess section@{ page ->
+                if (page.noticeOnly) {
+                    updateState { copy(uploadedAlbums = SyncStatus.Notice) }
+                    return@section
+                }
                 try {
                     val remoteAlbums = page.items.filterIsInstance<AlbumItem>().reversed()
                     val remoteIds = remoteAlbums.map { it.id }.toSet()
@@ -761,7 +763,11 @@ class SyncUtils @Inject constructor(
         withRetry {
             YouTube.library("FEmusic_library_corpus_artists").completed(requireComplete = true)
         }.onSuccess { result ->
-            result.onSuccess { page ->
+            result.onSuccess section@{ page ->
+                if (page.noticeOnly) {
+                    updateState { copy(artists = SyncStatus.Notice) }
+                    return@section
+                }
                 try {
                     val remoteArtists = page.items.filterIsInstance<ArtistItem>()
                     val remoteIds = remoteArtists.map { it.id }.toSet()
@@ -848,7 +854,11 @@ class SyncUtils @Inject constructor(
         withRetry {
             YouTube.library("FEmusic_liked_playlists").completed(requireComplete = true)
         }.onSuccess { result ->
-            result.onSuccess { page ->
+            result.onSuccess section@{ page ->
+                if (page.noticeOnly) {
+                    updateState { copy(playlists = SyncStatus.Notice) }
+                    return@section
+                }
                 try {
                     val remotePlaylists = page.items.filterIsInstance<PlaylistItem>()
                         .filterNot { it.id == "LM" || it.id == "SE" }
