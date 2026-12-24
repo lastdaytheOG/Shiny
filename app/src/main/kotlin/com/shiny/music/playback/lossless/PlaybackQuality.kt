@@ -1,34 +1,36 @@
 package com.shiny.music.playback.lossless
 
+import androidx.annotation.StringRes
+import com.shiny.music.R
 import kotlin.math.roundToInt
 
-enum class FlacStatus(val explanation: String) {
-    Disabled("Prefer lossless is off."),
-    LocalOnly("No matching local lossless file was found. Online FLAC is off."),
-    DataSaver("Data Saver paused online FLAC."),
-    Metered("Online FLAC is disabled on metered networks."),
-    Offline("No network connection for online FLAC."),
-    Download("Playing your existing download to avoid network use."),
-    Video("Music videos use their original soundtrack."),
-    Metadata("Missing title, artist or duration. Shiny couldn't verify the recording."),
-    Searching("Playback started immediately. Checking for a matching FLAC in the background."),
-    Retrying("The provider was slow or unavailable. Trying again in the background."),
-    Switching("Preparing FLAC while the current stream keeps playing."),
-    SwitchFailed("The two streams drifted apart. Shiny kept the current audio playing."),
-    SwitchBuffering("FLAC didn’t buffer far enough ahead to switch without a gap."),
-    SwitchSource("Shiny found a match but couldn’t read the FLAC stream at this position."),
-    SwitchDecoder("The device couldn’t start a second audio decoder or audio output."),
-    SwitchSetup("Shiny couldn’t transfer playback to the second player."),
-    Ready("A matching FLAC is ready. Switching is paused during transitions and near the end of a song."),
-    NoSources("All online sources are disabled. Enable a source in Playback settings."),
-    AboveCeiling("A matching stream exceeds your quality ceiling. Change the ceiling in Lossless sources to use it."),
-    NoMatch("No matching FLAC was found for this recording."),
-    Busy("The FLAC provider is busy. Shiny paused new lookups temporarily."),
-    Timeout("The FLAC provider took too long to respond."),
-    Unavailable("The FLAC provider could not supply a playable stream."),
-    Invalid("The FLAC header, duration or byte range did not match."),
-    Interrupted("The FLAC stream was interrupted. Playback resumed on the standard source."),
-    Expired("The prepared FLAC has expired. Retry to check for a fresh copy."),
+enum class FlacStatus(@StringRes val explanation: Int) {
+    Disabled(R.string.flac_status_disabled),
+    LocalOnly(R.string.flac_status_local_only),
+    DataSaver(R.string.flac_status_data_saver),
+    Metered(R.string.flac_status_metered),
+    Offline(R.string.flac_status_offline),
+    Download(R.string.flac_status_download),
+    Video(R.string.flac_status_video),
+    Metadata(R.string.flac_status_metadata),
+    Searching(R.string.flac_status_searching),
+    Retrying(R.string.flac_status_retrying),
+    Switching(R.string.flac_status_switching),
+    SwitchFailed(R.string.flac_status_switch_failed),
+    SwitchBuffering(R.string.flac_status_switch_buffering),
+    SwitchSource(R.string.flac_status_switch_source),
+    SwitchDecoder(R.string.flac_status_switch_decoder),
+    SwitchSetup(R.string.flac_status_switch_setup),
+    Ready(R.string.flac_status_ready),
+    NoSources(R.string.flac_status_no_sources),
+    AboveCeiling(R.string.flac_status_above_ceiling),
+    NoMatch(R.string.flac_status_no_match),
+    Busy(R.string.flac_status_busy),
+    Timeout(R.string.flac_status_timeout),
+    Unavailable(R.string.flac_status_unavailable),
+    Invalid(R.string.flac_status_invalid),
+    Interrupted(R.string.flac_status_interrupted),
+    Expired(R.string.flac_status_expired),
 }
 
 data class PlaybackQuality(
@@ -50,12 +52,14 @@ data class PlaybackQuality(
     val lossless get() = verified && (codec == "FLAC" || codec == "ALAC")
     val rateLabel get() = sampleRate?.let { if (it % 1000 == 0) "${it / 1000} kHz" else "${it / 1000.0} kHz" }
     val bitrateLabel get() = bitrate?.let { (if (estimated) "≈" else "") + "${(it / 1000.0).roundToInt()} kbps" }
-    val label get() = when {
+    val label get() = label("Hi-Res Lossless", "Lossless", "Checking…")
+
+    fun label(hiRes: String, plain: String, checking: String) = when {
         lossless -> {
-            val kind = if ((bits ?: 0) >= 24 && (sampleRate ?: 0) > 48000) "Hi-Res Lossless" else "Lossless"
+            val kind = if ((bits ?: 0) >= 24 && (sampleRate ?: 0) > 48000) hiRes else plain
             if (bits != null && rateLabel != null) "$kind · $bits/${rateLabel?.removeSuffix(" kHz")}" else kind
         }
-        status == FlacStatus.Searching || status == FlacStatus.Retrying || status == FlacStatus.Switching -> "$codec · Checking…"
+        status == FlacStatus.Searching || status == FlacStatus.Retrying || status == FlacStatus.Switching -> "$codec · $checking"
         else -> listOfNotNull(codec, bitrateLabel ?: rateLabel).joinToString(" · ")
     }
 }

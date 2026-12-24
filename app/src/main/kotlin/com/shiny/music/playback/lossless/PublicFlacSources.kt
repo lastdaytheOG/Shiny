@@ -15,7 +15,7 @@ private fun String.searchTerms() = replace(Regex("[^\\p{L}\\p{M}\\p{N}]+"), " ")
 internal fun archiveHost(host: String) =
     host == "archive.org" || Regex("""(?:ia|dn)\d+(?:\.[a-z0-9-]+)?\.archive\.org""").matches(host)
 
-internal class ArchiveSource : FlacProvider {
+internal class ArchiveSource(private val proxy: SourceProxySpec? = null) : FlacProvider {
     override val name = "Internet Archive"
     override suspend fun lookup(song: MediaMetadata, allowed: () -> Boolean): PreparedFlac? {
         val target = Recording.of(song)
@@ -23,13 +23,13 @@ internal class ArchiveSource : FlacProvider {
         val url = "https://archive.org/advancedsearch.php".toHttpUrl().newBuilder()
             .addQueryParameter("q", query).addQueryParameter("fl[]", "identifier")
             .addQueryParameter("rows", "2").addQueryParameter("output", "json").build()
-        val docs = FlacHttp.json(url).jsonObject["response"]?.jsonObject?.get("docs")?.jsonArray
+        val docs = FlacHttp.json(url, proxy = proxy).jsonObject["response"]?.jsonObject?.get("docs")?.jsonArray
             ?: throw IOException("Archive search unavailable")
         for (doc in docs) {
             val id = doc.jsonObject.string("identifier")
             if (!id.matches(Regex("[a-zA-Z0-9_][a-zA-Z0-9._-]{0,150}"))) continue
             if (!allowed()) return null
-            val item = FlacHttp.json("https://archive.org/metadata/$id".toHttpUrl()).jsonObject
+            val item = FlacHttp.json("https://archive.org/metadata/$id".toHttpUrl(), proxy = proxy).jsonObject
             val metadata = item["metadata"]?.jsonObject ?: continue
             if (metadata.string("access-restricted-item") == "true") continue
             val creator = metadata["creator"].let { if (it is JsonArray) it.joinToString(";") { v -> v.toString().trim('"') } else it }
@@ -47,14 +47,14 @@ internal class ArchiveSource : FlacProvider {
                 if (!allowed()) return null
                 val media = "https://archive.org/download/$id/".toHttpUrl().newBuilder()
                     .addPathSegments(path).build()
-                return FlacHttp.prepare(media, song.duration, name) { archiveHost(it) }
+                return FlacHttp.prepare(media, song.duration, name, proxy = proxy) { archiveHost(it) }
             }
         }
         return null
     }
 }
 
-internal class CommonsSource : FlacProvider {
+internal class CommonsSource(private val proxy: SourceProxySpec? = null) : FlacProvider {
     override val name = "Wikimedia Commons"
 
     override suspend fun lookup(song: MediaMetadata, allowed: () -> Boolean): PreparedFlac? {
@@ -66,7 +66,7 @@ internal class CommonsSource : FlacProvider {
             .addQueryParameter("gsrnamespace", "6").addQueryParameter("gsrlimit", "3")
             .addQueryParameter("prop", "imageinfo").addQueryParameter("iiprop", "url|mime|metadata")
             .addQueryParameter("gsrsearch", search).build()
-        val data = FlacHttp.json(url).jsonObject
+        val data = FlacHttp.json(url, proxy = proxy).jsonObject
         if ("error" in data) throw IOException("Commons search unavailable")
         if ("query" !in data && "batchcomplete" !in data) throw IOException("Missing search results")
         val pages = data["query"]?.jsonObject?.get("pages")?.jsonArray ?: return null
@@ -80,7 +80,7 @@ internal class CommonsSource : FlacProvider {
             if (!target.matches(recording)) continue
             val media = info.string("url").toHttpUrlOrNull() ?: continue
             if (!allowed()) return null
-            return FlacHttp.prepare(media, song.duration, name) { it == "upload.wikimedia.org" }
+            return FlacHttp.prepare(media, song.duration, name, proxy = proxy) { it == "upload.wikimedia.org" }
         }
         return null
     }

@@ -20,7 +20,7 @@ internal data class PreparedFlac(
     val url: String,
     val bytes: ByteArray,
     val length: Long,
-    val provider: String = "PencariMusic",
+    val provider: String = "Online FLAC",
     val headers: Map<String, String> = emptyMap(),
     val tag: String? = null,
     val allowDownload: Boolean = true,
@@ -34,6 +34,7 @@ internal data class PreparedFlac(
 }
 
 internal class InvalidFlac : IOException()
+internal class NoStream : IOException("No stream for this track")
 internal class QualityAboveCeiling(val info: FlacInfo) : IOException("Exceeds selected quality ceiling")
 
 internal object FlacDns : okhttp3.Dns {
@@ -68,6 +69,7 @@ internal object FlacHttp {
     private fun buildWithProxy(base: OkHttpClient, spec: SourceProxySpec): OkHttpClient {
         val proxy = spec.resolveProxy()
         val auth = spec.proxyAuthHeader()
+        spec.registerSocksLogin()
         return base.newBuilder()
             .proxy(proxy)
             .apply {
@@ -82,7 +84,7 @@ internal object FlacHttp {
     }
 
     private fun clientFor(proxy: SourceProxySpec?): OkHttpClient {
-        if (proxy == null || proxy.mode == SourceProxyMode.Direct) return http
+        if (proxy == null) return http
         val key = proxy.cacheKey()
         return synchronized(clientCache) {
             clientCache.getOrPut(key) { buildWithProxy(http, proxy) }
@@ -90,7 +92,7 @@ internal object FlacHttp {
     }
 
     fun playbackClientFor(proxy: SourceProxySpec?): OkHttpClient {
-        if (proxy == null || proxy.mode == SourceProxyMode.Direct) return playbackClient
+        if (proxy == null) return playbackClient
         val key = proxy.cacheKey()
         return synchronized(playbackCache) {
             playbackCache.getOrPut(key) { buildWithProxy(playbackClient, proxy) }
@@ -184,7 +186,7 @@ internal object FlacHttp {
                     val raw = obj.string("url")
                         .ifBlank { obj.string("streamUrl") }
                         .ifBlank { obj.string("stream_url") }
-                    val resolved = raw.takeIf(String::isNotBlank)?.let(current::resolve) ?: throw IOException("Stream unavailable")
+                    val resolved = raw.takeIf(String::isNotBlank)?.let(current::resolve) ?: throw NoStream()
                     jsonUrlResolved = true
                     return@fetch Triple(resolved, null, null)
                 }

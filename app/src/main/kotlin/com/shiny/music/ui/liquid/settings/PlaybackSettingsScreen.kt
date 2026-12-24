@@ -4,6 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.navigation.NavController
+import androidx.compose.ui.res.stringResource
+import com.shiny.music.R
 import com.shiny.music.constants.AudioNormalizationKey
 import com.shiny.music.constants.AudioOffload
 import com.shiny.music.constants.AutoSkipNextOnErrorKey
@@ -87,10 +89,10 @@ fun PlaybackSettingsScreen(navController: NavController) {
         }
 
         item(key = "player_display") {
-            SettingsSection(title = "Now playing") {
+            SettingsSection(title = stringResource(R.string.lossless_now_playing)) {
                 SettingsToggleRow(
-                    title = "Show audio quality",
-                    subtitle = "Codec and quality below the progress bar",
+                    title = stringResource(R.string.lossless_show_audio_quality),
+                    subtitle = stringResource(R.string.lossless_codec_and_quality_below_the_progress),
                     checked = showQuality,
                     onCheckedChange = { showQuality = it },
                     divider = false,
@@ -100,19 +102,19 @@ fun PlaybackSettingsScreen(navController: NavController) {
 
         item(key = "lossless") {
             SettingsSection(
-                title = "Lossless audio",
+                title = stringResource(R.string.lossless_lossless_audio),
             ) {
                 SettingsToggleRow(
-                    title = "Prefer lossless",
-                    subtitle = "Use lossless audio when available",
+                    title = stringResource(R.string.lossless_prefer_lossless),
+                    subtitle = stringResource(R.string.lossless_use_lossless_audio_when_available),
                     checked = preferLossless,
                     onCheckedChange = { preferLossless = it },
                     divider = preferLossless,
                 )
                 if (preferLossless) {
                     SettingsToggleRow(
-                        title = "Online lossless",
-                        subtitle = "Search enabled sources",
+                        title = stringResource(R.string.lossless_online_lossless),
+                        subtitle = stringResource(R.string.lossless_search_enabled_sources),
                         checked = onlineLossless,
                         onCheckedChange = { onlineLossless = it },
                         divider = onlineLossless,
@@ -120,14 +122,14 @@ fun PlaybackSettingsScreen(navController: NavController) {
                     if (onlineLossless) {
                         ProviderSettingsRow(navController)
                         SettingsToggleRow(
-                            title = "Switch automatically",
-                            subtitle = "Keep playing while a match is prepared",
+                            title = stringResource(R.string.lossless_switch_automatically),
+                            subtitle = stringResource(R.string.lossless_keep_playing_while_a_match_is),
                             checked = autoLossless,
                             onCheckedChange = { autoLossless = it },
                         )
                         SettingsToggleRow(
-                            title = "Allow metered networks",
-                            subtitle = if (dataSaver) "Data Saver pauses online FLAC" else "Includes mobile data and metered Wi-Fi",
+                            title = stringResource(R.string.lossless_allow_metered_networks),
+                            subtitle = if (dataSaver) stringResource(R.string.lossless_data_saver_pauses_online_flac) else stringResource(R.string.lossless_includes_mobile_data_and_metered_wi),
                             checked = meteredLossless,
                             onCheckedChange = { meteredLossless = it },
                             enabled = !dataSaver,
@@ -140,11 +142,11 @@ fun PlaybackSettingsScreen(navController: NavController) {
 
         item(key = "jiosaavn") {
             SettingsSection(
-                title = "High quality streaming",
+                title = stringResource(R.string.lossless_high_quality_streaming),
             ) {
                 SettingsToggleRow(
-                    title = "JioSaavn 320 kbps",
-                    subtitle = if (dataSaver) "Data Saver pauses 320 kbps streaming" else "Stream matching AAC 320 kbps when lossless isn’t playing",
+                    title = stringResource(R.string.lossless_jiosaavn_320_kbps),
+                    subtitle = if (dataSaver) stringResource(R.string.lossless_data_saver_pauses_320_kbps_streaming) else stringResource(R.string.lossless_stream_matching_aac_320_kbps_when),
                     checked = jioSaavnEnabled && !dataSaver,
                     enabled = !dataSaver,
                     onCheckedChange = { jioSaavnEnabled = it },

@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.security.KeyStore
@@ -25,7 +28,6 @@ internal enum class SourceType(val label: String, val tier: Int) {
     Subsonic("Subsonic / OpenSubsonic / Navidrome", 1),
     Jellyfin("Jellyfin", 1),
     Api("Custom FLAC API", 2),
-    Catalogue("PencariMusic", 2),
     Archive("Internet Archive", 3),
     Commons("Wikimedia Commons", 3),
 }
@@ -62,7 +64,7 @@ internal data class ProviderSettings(
     val jsModuleAuthor: String = "",
     val jsModuleSha256: String = "",
 ) {
-    val builtin get() = type in listOf(SourceType.Catalogue, SourceType.Archive, SourceType.Commons)
+    val builtin get() = type in listOf(SourceType.Archive, SourceType.Commons)
     val effectiveTier get() = if (priorityPinned) 0 else type.tier
 
     fun proxySpec(): SourceProxySpec {
@@ -107,12 +109,11 @@ internal data class ProviderSettings(
     ): FlacProvider {
         require(valid())
         val source = when (type) {
-            SourceType.OpenAlbums, SourceType.Netlabels -> AlbumSource(checkNotNull(directoryAlbum))
+            SourceType.OpenAlbums, SourceType.Netlabels -> AlbumSource(checkNotNull(directoryAlbum), proxySpec())
             SourceType.JsModule -> JsModuleSource(this, modulesDir, File(cache, "verified-js/$id"), outputSupportsLossless)
             SourceType.Addon -> AddonSource(this, File(cache, "verified-addons/$id"), outputSupportsLossless)
-            SourceType.Catalogue -> PencariSource(File(cache, "verified-recordings"))
-            SourceType.Archive -> ArchiveSource()
-            SourceType.Commons -> CommonsSource()
+            SourceType.Archive -> ArchiveSource(proxySpec())
+            SourceType.Commons -> CommonsSource(proxySpec())
             else -> ServerSource(this, File(cache, "verified-servers/$id"))
         }
         return object : FlacProvider by source {
@@ -121,7 +122,7 @@ internal data class ProviderSettings(
             override val priority = this@ProviderSettings.priority
             override val explicitRank = this@ProviderSettings.sortOrder
             override val lookupTimeoutMs = when (type) {
-                SourceType.Catalogue, SourceType.JsModule, SourceType.Addon, SourceType.OpenAlbums, SourceType.Netlabels ->
+                SourceType.JsModule, SourceType.Addon, SourceType.OpenAlbums, SourceType.Netlabels ->
                     maxOf(seconds, 18) * 1000L
                 else -> seconds * 1000L
             }
@@ -184,10 +185,18 @@ internal fun List<ProviderSettings>.moveWithinGroup(id: String, delta: Int): Lis
     moveUnified(id, delta)
 
 internal val defaultSources = listOf(
-    ProviderSettings(SourceType.Catalogue, id = "catalogue", seconds = 18, priority = 9),
     ProviderSettings(SourceType.Archive, id = "archive"),
     ProviderSettings(SourceType.Commons, id = "commons"),
 )
+
+private val sourceJson = Json { ignoreUnknownKeys = true }
+
+internal fun decodeSources(text: String): List<ProviderSettings> {
+    val known = SourceType.entries.map { it.name }.toSet()
+    return sourceJson.parseToJsonElement(text).jsonArray
+        .filter { (it as? JsonObject)?.string("type") in known }
+        .map { sourceJson.decodeFromJsonElement(it) }
+}
 
 internal object ProviderStore {
     val revision = MutableStateFlow(0)
@@ -203,22 +212,20 @@ internal object ProviderStore {
         }.generateKey()
     }
 
-    private val json = Json { ignoreUnknownKeys = true }
-
     @Synchronized fun read(context: Context): List<ProviderSettings> {
         val data = file(context)
         if (!data.baseFile.exists()) return defaultSources
         val bytes = data.readFully()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
-        return json.decodeFromString(cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString())
+        return decodeSources(cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString())
     }
 
     @Synchronized fun save(context: Context, sources: List<ProviderSettings>) {
         require(sources.all { it.valid() })
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val bytes = cipher.iv + cipher.doFinal(json.encodeToString(sources).toByteArray())
+        val bytes = cipher.iv + cipher.doFinal(sourceJson.encodeToString(sources).toByteArray())
         val file = file(context)
         val stream = file.startWrite()
         try {

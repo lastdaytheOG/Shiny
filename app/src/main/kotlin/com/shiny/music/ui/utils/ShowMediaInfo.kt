@@ -319,7 +319,7 @@ private fun songFacts(
         add(stringResource(R.string.bitrate), playingAudio.bitrateLabel ?: file?.bitrate?.let { "${it / 1000} kbps" } ?: "Unavailable")
         add(stringResource(R.string.song_detail_channels), playingAudio.channels?.let(::channelLabel))
         add(stringResource(R.string.song_detail_size), (playingAudio.size ?: file?.sizeBytes)?.let { Formatter.formatShortFileSize(context, it) })
-        add("Lossless audio", playingAudio.status?.explanation)
+        add(stringResource(R.string.lossless_lossless_audio), playingAudio.status?.let { stringResource(it.explanation) })
     } else {
         val mime = file?.mimeType ?: format?.mimeType?.takeIf { it.isNotBlank() && it != "audio/*" }
         add(stringResource(R.string.song_detail_format), mime?.let(::containerName))

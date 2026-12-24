@@ -1,5 +1,7 @@
 package com.shiny.music.playback.lossless
 
+import androidx.annotation.StringRes
+import com.shiny.music.R
 import com.shiny.music.models.MediaMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -11,16 +13,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.InterruptedIOException
 
-internal enum class LosslessSelectionMode(val label: String) {
-    StrictPriority("Priority"),
-    BestQuality("Best quality"),
-    Fastest("Fastest"),
+internal enum class LosslessSelectionMode(@StringRes val label: Int) {
+    StrictPriority(R.string.lossless_mode_priority),
+    BestQuality(R.string.lossless_mode_best),
+    Fastest(R.string.lossless_mode_fastest),
 }
 
-internal enum class LosslessQualityCeiling(val label: String, val maxBits: Int, val maxRate: Int) {
-    Auto("Auto", Int.MAX_VALUE, Int.MAX_VALUE),
-    HiRes("Hi-Res", Int.MAX_VALUE, Int.MAX_VALUE),
-    Cd("CD", 16, 48_000),
+internal enum class LosslessQualityCeiling(@StringRes val label: Int, val maxBits: Int, val maxRate: Int) {
+    Auto(R.string.lossless_ceiling_auto, Int.MAX_VALUE, Int.MAX_VALUE),
+    HiRes(R.string.lossless_ceiling_hires, Int.MAX_VALUE, Int.MAX_VALUE),
+    Cd(R.string.lossless_ceiling_cd, 16, 48_000),
 }
 
 internal data class QualityCeiling(val maxBits: Int = Int.MAX_VALUE, val maxRate: Int = Int.MAX_VALUE) {
@@ -67,13 +69,14 @@ internal data class SearchResult(
 )
 
 internal class FlacSearch(
-    providers: List<FlacProvider> = listOf(PencariSource(), ArchiveSource(), CommonsSource()),
+    providers: List<FlacProvider> = listOf(ArchiveSource(), CommonsSource()),
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
     private val staggerMs: Long = 350,
     private val backoffMs: Long = 250,
     private val missRoot: java.io.File? = null,
     private val priorityHeadStartMs: Long = 1_200,
     private val qualityGraceMs: Long = 900,
+    private val priorityGraceMs: Long = 3_000,
     @Volatile var selectionMode: LosslessSelectionMode = LosslessSelectionMode.StrictPriority,
 ) {
     private class Health(val source: FlacProvider) {
@@ -261,7 +264,11 @@ internal class FlacSearch(
                         errorNote = "Above quality ceiling (${e.info.bits}/${e.info.rate / 1000.0} kHz)"
                         SearchResult(FlacStatus.AboveCeiling)
                     } catch (_: InvalidFlac) {
+                        skipHealthPenalty = true
                         SearchResult(FlacStatus.Invalid)
+                    } catch (_: NoStream) {
+                        skipHealthPenalty = true
+                        SearchResult(FlacStatus.Unavailable)
                     } catch (_: InterruptedIOException) {
                         SearchResult(FlacStatus.Timeout)
                     } catch (e: Exception) {
@@ -318,19 +325,23 @@ internal class FlacSearch(
                     return@coroutineScope best.copy(skippedSources = skippedLabels)
                 }
             } else {
-                repeat(sources.size) {
-                    val (provider, result) = events.receive()
-                    completed[provider] = result
-                    if (mode == LosslessSelectionMode.Fastest && result.audio != null) {
-                        return@coroutineScope result.copy(skippedSources = skippedLabels)
+                var graceDeadline = Long.MAX_VALUE
+                while (completed.size < sources.size) {
+                    val event = if (graceDeadline == Long.MAX_VALUE) events.receive()
+                        else withTimeoutOrNull((graceDeadline - now()).coerceAtLeast(0L)) { events.receive() }
+                    event?.let { (provider, result) -> completed[provider] = result }
+                    if (mode == LosslessSelectionMode.Fastest && event?.second?.audio != null) {
+                        return@coroutineScope event.second.copy(skippedSources = skippedLabels)
                     }
-                    val winner = sources.firstOrNull { completed[it]?.audio != null }
-                    if (winner != null && sources.takeWhile { it !== winner }.all { prior ->
-                            prior in completed || (prior.tier != 0 && prior.explicitRank == null && winner.explicitRank == null &&
-                                prior.tier == winner.tier && prior.priority == winner.priority)
-                        }) {
+                    val winner = sources.firstOrNull { completed[it]?.audio != null } ?: continue
+                    val waiting = sources.takeWhile { it !== winner }.filter { prior ->
+                        prior !in completed && (prior.tier == 0 || prior.explicitRank != null || winner.explicitRank != null ||
+                            prior.tier != winner.tier || prior.priority != winner.priority)
+                    }
+                    if (waiting.isEmpty() || event == null) {
                         return@coroutineScope completed.getValue(winner).copy(skippedSources = skippedLabels)
                     }
+                    if (graceDeadline == Long.MAX_VALUE && waiting.none { it.tier == 0 }) graceDeadline = now() + priorityGraceMs
                 }
             }
             val first = sources.firstOrNull { completed[it]?.status != FlacStatus.NoMatch }

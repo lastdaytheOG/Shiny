@@ -398,54 +398,64 @@ internal class AddonSource(
         val allowAlac = acceptAlac()
         val cached = verified.read(target)
         val backup = synchronized(recent) { recent.remove(target) }?.takeIf { it.expires > System.nanoTime() }
-        val candidates = (backup?.candidates.orEmpty() + listOfNotNull(cached?.let { AddonCandidate(it) }))
-            .distinctBy { it.id.ifBlank { it.directUrl.orEmpty() } }
-            .ifEmpty { findCandidates(title, artist, target, allowAlac, allowed) }
-        if (candidates.isEmpty()) return null
-        if (!allowed()) return null
-        synchronized(recent) {
-            recent[target] = Recent(candidates.drop(1) + candidates.first(), System.nanoTime() + 120_000_000_000L)
-        }
         val effectiveCeiling = config.qualityCeilingOverride()?.let { override ->
             QualityCeiling(minOf(ceiling.maxBits, override.maxBits), minOf(ceiling.maxRate, override.maxRate))
         } ?: ceiling
-        val proxy = config.proxySpec()
-        var lastError: Exception? = null
-        for ((idx, candidate) in candidates.take(2).withIndex()) {
-            if (!allowed()) return null
+        var savedFailure: Exception? = null
+        val saved = backup?.candidates?.firstOrNull() ?: cached?.let { AddonCandidate(it) }
+        if (saved != null) {
             try {
-                val prepared = FlacHttp.prepareAddonStream(
-                    url = streamUrl(candidate),
-                    duration = song.duration,
-                    provider = name,
-                    origin = root,
-                    headers = headers,
-                    allowDownload = config.addonAllowDownloads,
-                    allowInsecureLocal = config.allowInsecureLocal,
-                    acceptAlac = allowAlac,
-                    maxBits = effectiveCeiling.maxBits,
-                    maxRate = effectiveCeiling.maxRate,
-                    proxy = proxy,
-                )
-                if (candidate.id.isNotBlank()) verified.write(target, candidate.id)
-                synchronized(recent) { recent.remove(target) }
-                return prepared
+                return open(saved, song.duration, effectiveCeiling, allowAlac).also { remember(target, saved) }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: QualityAboveCeiling) {
-                lastError = e
-                if (idx == 0 && candidates.size > 1) continue
+            } catch (e: Exception) {
+                savedFailure = e
+                if (e !is QualityAboveCeiling && saved.id == cached) verified.write(target, null)
+            }
+            if (!allowed()) return null
+        }
+        val candidates = findCandidates(title, artist, target, allowAlac, allowed)
+        if (candidates.isEmpty()) {
+            (savedFailure as? QualityAboveCeiling)?.let { throw it }
+            return null
+        }
+        synchronized(recent) {
+            recent[target] = Recent(candidates.drop(1) + candidates.first(), System.nanoTime() + 120_000_000_000L)
+        }
+        var lastError: Exception? = null
+        for (candidate in candidates.take(2)) {
+            if (!allowed()) return null
+            try {
+                return open(candidate, song.duration, effectiveCeiling, allowAlac).also { remember(target, candidate) }
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (e is InvalidFlac) synchronized(recent) { recent.remove(target) }
-                if (cached != null) verified.write(target, null)
                 lastError = e
-                if (idx == candidates.lastIndex) throw e
             }
         }
-        lastError?.let { throw it }
-        return null
+        throw checkNotNull(lastError)
     }
+
+    private fun remember(target: Recording, candidate: AddonCandidate) {
+        if (candidate.id.isNotBlank()) verified.write(target, candidate.id)
+        synchronized(recent) { recent.remove(target) }
+    }
+
+    private suspend fun open(candidate: AddonCandidate, duration: Int, ceiling: QualityCeiling, allowAlac: Boolean) =
+        FlacHttp.prepareAddonStream(
+            url = streamUrl(candidate),
+            duration = duration,
+            provider = name,
+            origin = root,
+            headers = headers,
+            allowDownload = config.addonAllowDownloads,
+            allowInsecureLocal = config.allowInsecureLocal,
+            acceptAlac = allowAlac,
+            maxBits = ceiling.maxBits,
+            maxRate = ceiling.maxRate,
+            proxy = config.proxySpec(),
+        )
 
     private suspend fun findCandidates(
         title: String,
@@ -523,7 +533,7 @@ internal suspend fun probeLosslessSource(
     }
 
     return try {
-        config.directoryAlbum?.let { return checkAlbum(it) }
+        config.directoryAlbum?.let { return checkAlbum(it, config.proxySpec()) }
         when (config.type) {
             SourceType.Addon -> {
                 val proxy = config.proxySpec()
@@ -660,13 +670,6 @@ internal suspend fun probeLosslessSource(
                     180,
                 )
                 val detail = when (config.type) {
-                    SourceType.Catalogue -> {
-                        val url = "https://stream.pencarimovie.com/66ff097863dedb7ccd8401d5ffe616f3/music/search".toHttpUrl()
-                            .newBuilder().addQueryParameter("q", "test").build()
-                        val res = FlacHttp.json(url) { catalogueHost(it.host) }
-                        val count = (res as? JsonObject)?.get("tracks")?.let { it as? JsonArray }?.size ?: 0
-                        "$count track(s) · ${elapsed(t0)} ms"
-                    }
                     SourceType.Archive -> {
                         val url = "https://archive.org/advancedsearch.php".toHttpUrl().newBuilder()
                             .addQueryParameter("q", """mediatype:audio AND format:"Flac"""")
@@ -674,7 +677,7 @@ internal suspend fun probeLosslessSource(
                             .addQueryParameter("rows", "1")
                             .addQueryParameter("output", "json")
                             .build()
-                        FlacHttp.json(url)
+                        FlacHttp.json(url, proxy = config.proxySpec())
                         "Reachable · ${elapsed(t0)} ms"
                     }
                     SourceType.Commons -> {
@@ -686,7 +689,7 @@ internal suspend fun probeLosslessSource(
                             .addQueryParameter("srlimit", "1")
                             .addQueryParameter("srsearch", "flac")
                             .build()
-                        FlacHttp.json(url)
+                        FlacHttp.json(url, proxy = config.proxySpec())
                         "Reachable · ${elapsed(t0)} ms"
                     }
                     else -> {

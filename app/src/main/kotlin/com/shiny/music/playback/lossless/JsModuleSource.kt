@@ -5,11 +5,16 @@ import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
 import com.shiny.music.models.MediaMetadata
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -28,7 +33,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
-import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -415,10 +424,24 @@ internal object JsModuleSandbox {
     private const val MAX_MEMORY_BYTES = 24L * 1024L * 1024L
     private const val MAX_STACK_BYTES = 512L * 1024L
     private const val MAX_REQUESTS_PER_CALL = 12
-    private val sandboxMutex = Mutex()
-    private val jsDispatcher = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "shiny-quickjs").apply { isDaemon = true }
-    }.asCoroutineDispatcher()
+    private const val MAX_LANES = 3
+    private val slots = Semaphore(MAX_LANES)
+    private val idleLanes = ConcurrentLinkedQueue<Lane>()
+    private val hungScripts = ConcurrentHashMap.newKeySet<String>()
+    private val runs = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private class Lane {
+        @Volatile private var thread: Thread? = null
+        private val executor = ThreadPoolExecutor(1, 1, 60, TimeUnit.SECONDS, LinkedBlockingQueue()) { task ->
+            Thread(task, "shiny-quickjs").apply { isDaemon = true }.also { thread = it }
+        }.apply { allowCoreThreadTimeOut(true) }
+        val dispatcher = executor.asCoroutineDispatcher()
+
+        fun abandon() {
+            thread?.priority = Thread.MIN_PRIORITY
+            executor.shutdownNow()
+        }
+    }
 
     suspend fun invokeSearch(
         script: String,
@@ -486,6 +509,35 @@ internal object JsModuleSandbox {
         timeoutMs = timeoutMs,
     )
 
+    // QuickJS has no interrupt, so a looping script keeps its thread: leave it behind and never run it again.
+    private suspend fun runDetached(scriptId: String, timeoutMs: Long, block: suspend (CoroutineDispatcher) -> Boolean): Boolean {
+        slots.acquire()
+        if (scriptId in hungScripts) {
+            slots.release()
+            throw IOException("Module stopped responding. Refresh or remove it.")
+        }
+        val lane = idleLanes.poll() ?: Lane()
+        val task = runs.async { block(lane.dispatcher) }
+        runs.launch {
+            if (withTimeoutOrNull(timeoutMs + 1_000L) { task.join() } == null) {
+                task.cancel()
+                if (withTimeoutOrNull(1_000L) { task.join() } == null) {
+                    hungScripts += scriptId
+                    lane.abandon()
+                    slots.release()
+                    return@launch
+                }
+            }
+            idleLanes += lane
+            slots.release()
+        }
+        try {
+            return withTimeoutOrNull(timeoutMs) { task.await() } ?: false
+        } finally {
+            task.cancel()
+        }
+    }
+
     private suspend fun runSandboxed(
         script: String,
         callJs: String,
@@ -497,88 +549,87 @@ internal object JsModuleSandbox {
         val resultRef = AtomicReference<String?>(null)
         val errorRef = AtomicReference<String?>(null)
         val clampedMs = timeoutMs.coerceIn(2_000L, 20_000L)
-        val completed = withTimeoutOrNull(clampedMs) {
-            sandboxMutex.withLock {
-                withContext(jsDispatcher) {
-                    val qjs = QuickJs.create(jsDispatcher)
-                    try {
-                        qjs.memoryLimit = MAX_MEMORY_BYTES
-                        qjs.maxStackSize = MAX_STACK_BYTES
-                        qjs.function("__shiny_done") { args ->
-                            resultRef.compareAndSet(null, args.getOrNull(0)?.toString())
-                            ""
+        val scriptId = sha256Hex(script)
+        val completed = runDetached(scriptId, clampedMs) { jsDispatcher ->
+            withContext(jsDispatcher) {
+                val qjs = QuickJs.create(jsDispatcher)
+                try {
+                    qjs.memoryLimit = MAX_MEMORY_BYTES
+                    qjs.maxStackSize = MAX_STACK_BYTES
+                    qjs.function("__shiny_done") { args ->
+                        resultRef.compareAndSet(null, args.getOrNull(0)?.toString())
+                        ""
+                    }
+                    qjs.function("__shiny_fail") { args ->
+                        errorRef.compareAndSet(null, args.getOrNull(0)?.toString() ?: "Module error")
+                        ""
+                    }
+                    qjs.asyncFunction("__shiny_sleep") { args ->
+                        val ms = (args.getOrNull(0) as? Number)?.toLong()?.coerceIn(0L, 3_000L) ?: 0L
+                        delay(ms)
+                        ""
+                    }
+                    qjs.asyncFunction("__shiny_fetch") { args ->
+                        if (requests.incrementAndGet() > MAX_REQUESTS_PER_CALL) {
+                            throw IOException("Module exceeded request limit")
                         }
-                        qjs.function("__shiny_fail") { args ->
-                            errorRef.compareAndSet(null, args.getOrNull(0)?.toString() ?: "Module error")
-                            ""
-                        }
-                        qjs.asyncFunction("__shiny_sleep") { args ->
-                            val ms = (args.getOrNull(0) as? Number)?.toLong()?.coerceIn(0L, 3_000L) ?: 0L
-                            delay(ms)
-                            ""
-                        }
-                        qjs.asyncFunction("__shiny_fetch") { args ->
-                            if (requests.incrementAndGet() > MAX_REQUESTS_PER_CALL) {
-                                throw IOException("Module exceeded request limit")
-                            }
-                            val rawUrl = args.getOrNull(0)?.toString() ?: throw IOException("Missing URL")
-                            val method = args.getOrNull(1)?.toString() ?: "GET"
-                            val headersJson = args.getOrNull(2)?.toString().orEmpty()
-                            val body = args.getOrNull(3)?.toString()?.takeIf { it.isNotEmpty() }
-                            val reqTimeout = (args.getOrNull(4) as? Number)?.toLong()?.coerceIn(1_000L, 16_000L) ?: 12_000L
-                            val parsedUrl = rawUrl.toHttpUrlOrNull() ?: throw IOException("Invalid URL")
-                            val parsedHeaders = runCatching {
-                                (Json.parseToJsonElement(headersJson) as? JsonObject)?.mapValues {
-                                    (it.value as? JsonPrimitive)?.contentOrNull.orEmpty()
-                                }.orEmpty()
-                            }.getOrDefault(emptyMap())
-                            val resp = FlacHttp.rawHttp(
-                                url = parsedUrl,
-                                method = method,
-                                headers = parsedHeaders,
-                                bodyText = body,
-                                timeoutMs = reqTimeout,
-                                maxBytes = 2L * 1024L * 1024L,
-                                allowInsecureLocal = allowInsecureLocal,
-                                proxy = proxy,
-                            )
-                            Json.encodeToString(
-                                JsonObject.serializer(),
-                                buildJsonObject {
-                                    put("ok", resp.ok)
-                                    put("status", resp.status)
-                                    put("statusText", resp.statusText)
-                                    put("url", resp.url)
-                                    put("headers", buildJsonObject { resp.headers.forEach { (k, v) -> put(k, v) } })
-                                    put("body", resp.body)
-                                },
-                            )
-                        }
-                        val wrapped = buildString {
-                            append(SHINY_SANDBOX_BOOTSTRAP)
-                            append("\n")
-                            append(script)
-                            append("\n;\n(async function(){\n")
-                            append("try {\n")
-                            append("var __out = await (async function(){\n")
-                            append(callJs)
-                            append("\n})();\n")
-                            append("__shiny_done(__out == null ? 'null' : String(__out));\n")
-                            append("} catch (__err) {\n")
-                            append("__shiny_fail(__err && __err.message ? String(__err.message) : String(__err));\n")
-                            append("}\n")
-                            append("})();")
-                        }
-                        qjs.evaluate<Any?>(wrapped)
-                        true
-                    } finally {
-                        withContext(NonCancellable + jsDispatcher) {
-                            runCatching { qjs.close() }
-                        }
+                        val rawUrl = args.getOrNull(0)?.toString() ?: throw IOException("Missing URL")
+                        val method = args.getOrNull(1)?.toString() ?: "GET"
+                        val headersJson = args.getOrNull(2)?.toString().orEmpty()
+                        val body = args.getOrNull(3)?.toString()?.takeIf { it.isNotEmpty() }
+                        val reqTimeout = (args.getOrNull(4) as? Number)?.toLong()?.coerceIn(1_000L, 16_000L) ?: 12_000L
+                        val parsedUrl = rawUrl.toHttpUrlOrNull() ?: throw IOException("Invalid URL")
+                        val parsedHeaders = runCatching {
+                            (Json.parseToJsonElement(headersJson) as? JsonObject)?.mapValues {
+                                (it.value as? JsonPrimitive)?.contentOrNull.orEmpty()
+                            }.orEmpty()
+                        }.getOrDefault(emptyMap())
+                        val resp = FlacHttp.rawHttp(
+                            url = parsedUrl,
+                            method = method,
+                            headers = parsedHeaders,
+                            bodyText = body,
+                            timeoutMs = reqTimeout,
+                            maxBytes = 2L * 1024L * 1024L,
+                            allowInsecureLocal = allowInsecureLocal,
+                            proxy = proxy,
+                        )
+                        Json.encodeToString(
+                            JsonObject.serializer(),
+                            buildJsonObject {
+                                put("ok", resp.ok)
+                                put("status", resp.status)
+                                put("statusText", resp.statusText)
+                                put("url", resp.url)
+                                put("headers", buildJsonObject { resp.headers.forEach { (k, v) -> put(k, v) } })
+                                put("body", resp.body)
+                            },
+                        )
+                    }
+                    val wrapped = buildString {
+                        append(SHINY_SANDBOX_BOOTSTRAP)
+                        append("\n")
+                        append(script)
+                        append("\n;\n(async function(){\n")
+                        append("try {\n")
+                        append("var __out = await (async function(){\n")
+                        append(callJs)
+                        append("\n})();\n")
+                        append("__shiny_done(__out == null ? 'null' : String(__out));\n")
+                        append("} catch (__err) {\n")
+                        append("__shiny_fail(__err && __err.message ? String(__err.message) : String(__err));\n")
+                        append("}\n")
+                        append("})();")
+                    }
+                    qjs.evaluate<Any?>(wrapped)
+                    true
+                } finally {
+                    withContext(NonCancellable + jsDispatcher) {
+                        runCatching { qjs.close() }
                     }
                 }
             }
-        } ?: throw IOException("Module timed out")
+        }
         if (!completed) throw IOException("Module timed out")
         errorRef.get()?.let { throw IOException(it) }
         val rawResult = resultRef.get() ?: throw IOException("Module returned no result")
@@ -693,85 +744,88 @@ internal class JsModuleSource(
         val effectiveCeiling = config.qualityCeilingOverride()?.let { override ->
             QualityCeiling(minOf(ceiling.maxBits, override.maxBits), minOf(ceiling.maxRate, override.maxRate))
         } ?: ceiling
-        val proxy = config.proxySpec()
-        val cachedId = verified.read(target)
-        val candidates = if (cachedId != null) {
-            listOf(cachedId)
-        } else {
-            val title = Recording.clean(song.title)
-            val artist = song.artists.firstOrNull { it.name.isNotBlank() }?.name.orEmpty()
-            val query = "$title $artist".trim().ifBlank { title }
-            val result = JsModuleSandbox.invokeSearch(
-                script = script,
-                query = query,
-                limit = 20,
-                settings = config.addonSettings,
-                allowInsecureLocal = config.allowInsecureLocal,
-                proxy = proxy,
-                timeoutMs = maxOf(config.seconds * 1000L, 16_000L),
-            )
-            val rows = result.extractModuleRows()
-            rows.asSequence().take(30).mapNotNull { el ->
-                val row = el as? JsonObject ?: return@mapNotNull null
-                val fmt = row.moduleFormatHint()
-                if (!fmt.moduleIsPossibleLossless(allowAlac)) return@mapNotNull null
-                val id = row.string("id").trim()
-                if (id.isBlank()) return@mapNotNull null
-                val seconds = row.moduleDurationSeconds()
-                val score = if (seconds != null) {
-                    target.score(row.moduleRecording(seconds)) ?: return@mapNotNull null
-                } else {
-                    if (!target.matchesTitleArtist(row.moduleRecording(0))) return@mapNotNull null
-                    50
-                }
-                id to score
-            }.sortedBy { it.second }.map { it.first }.distinct().take(2).toList()
-        }
-        if (candidates.isEmpty() || !allowed()) return null
-        var lastError: Exception? = null
-        for ((idx, id) in candidates.withIndex()) {
-            if (!allowed()) return null
+        verified.read(target)?.let { saved ->
             try {
-                val streamResult = JsModuleSandbox.invokeStream(
-                    script = script,
-                    trackId = id,
-                    quality = desiredQuality(effectiveCeiling),
-                    settings = config.addonSettings,
-                    allowInsecureLocal = config.allowInsecureLocal,
-                    proxy = proxy,
-                    timeoutMs = maxOf(config.seconds * 1000L, 16_000L),
-                )
-                val rawUrl = streamResult.extractModuleStreamUrl() ?: continue
-                val streamUrl = rawUrl.toHttpUrlOrNull() ?: continue
-                val prepared = FlacHttp.prepareAddonStream(
-                    url = streamUrl,
-                    duration = song.duration,
-                    provider = name,
-                    origin = streamUrl,
-                    headers = emptyMap(),
-                    allowDownload = config.addonAllowDownloads,
-                    allowInsecureLocal = config.allowInsecureLocal,
-                    acceptAlac = allowAlac,
-                    maxBits = effectiveCeiling.maxBits,
-                    maxRate = effectiveCeiling.maxRate,
-                    proxy = proxy,
-                )
-                verified.write(target, id)
-                return prepared
+                return open(script, saved, song.duration, effectiveCeiling, allowAlac)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: QualityAboveCeiling) {
-                lastError = e
-                if (idx == 0 && candidates.size > 1) continue
+            } catch (_: QualityAboveCeiling) {
+            } catch (_: Exception) {
+                verified.write(target, null)
+            }
+            if (!allowed()) return null
+        }
+        val candidates = search(script, song, target, allowAlac)
+        var lastError: Exception? = null
+        for (id in candidates) {
+            if (!allowed()) return null
+            try {
+                return open(script, id, song.duration, effectiveCeiling, allowAlac).also { verified.write(target, id) }
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (cachedId != null) verified.write(target, null)
                 lastError = e
-                if (idx == candidates.lastIndex) throw e
             }
         }
         lastError?.let { throw it }
         return null
+    }
+
+    private suspend fun search(script: String, song: MediaMetadata, target: Recording, allowAlac: Boolean): List<String> {
+        val title = Recording.clean(song.title)
+        val artist = song.artists.firstOrNull { it.name.isNotBlank() }?.name.orEmpty()
+        val result = JsModuleSandbox.invokeSearch(
+            script = script,
+            query = "$title $artist".trim().ifBlank { title },
+            limit = 20,
+            settings = config.addonSettings,
+            allowInsecureLocal = config.allowInsecureLocal,
+            proxy = config.proxySpec(),
+            timeoutMs = maxOf(config.seconds * 1000L, 16_000L),
+        )
+        return result.extractModuleRows().asSequence().take(30).mapNotNull { el ->
+            val row = el as? JsonObject ?: return@mapNotNull null
+            if (!row.moduleFormatHint().moduleIsPossibleLossless(allowAlac)) return@mapNotNull null
+            val id = row.string("id").trim()
+            if (id.isBlank()) return@mapNotNull null
+            val seconds = row.moduleDurationSeconds()
+            val score = if (seconds != null) {
+                target.score(row.moduleRecording(seconds)) ?: return@mapNotNull null
+            } else {
+                if (!target.matchesTitleArtist(row.moduleRecording(0))) return@mapNotNull null
+                50
+            }
+            id to score
+        }.sortedBy { it.second }.map { it.first }.distinct().take(2).toList()
+    }
+
+    private suspend fun open(
+        script: String, id: String, duration: Int, ceiling: QualityCeiling, allowAlac: Boolean,
+    ): PreparedFlac {
+        val proxy = config.proxySpec()
+        val result = JsModuleSandbox.invokeStream(
+            script = script,
+            trackId = id,
+            quality = desiredQuality(ceiling),
+            settings = config.addonSettings,
+            allowInsecureLocal = config.allowInsecureLocal,
+            proxy = proxy,
+            timeoutMs = maxOf(config.seconds * 1000L, 16_000L),
+        )
+        val url = result.extractModuleStreamUrl()?.toHttpUrlOrNull() ?: throw NoStream()
+        return FlacHttp.prepareAddonStream(
+            url = url,
+            duration = duration,
+            provider = name,
+            origin = url,
+            headers = emptyMap(),
+            allowDownload = config.addonAllowDownloads,
+            allowInsecureLocal = config.allowInsecureLocal,
+            acceptAlac = allowAlac,
+            maxBits = ceiling.maxBits,
+            maxRate = ceiling.maxRate,
+            proxy = proxy,
+        )
     }
 }
 

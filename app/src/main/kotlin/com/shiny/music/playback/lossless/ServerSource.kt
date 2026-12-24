@@ -85,7 +85,7 @@ internal class ServerSource(private val config: ProviderSettings, directory: Fil
             else -> result["tracks"]?.jsonArray
         } ?: throw IOException("Missing tracks")
         return rows.take(40).mapNotNull { item ->
-            val row = item.jsonObject
+            val row = item as? JsonObject ?: return@mapNotNull null
             val id = when (config.type) {
                 SourceType.Subsonic -> row.string("id")
                 SourceType.Jellyfin -> row.string("Id")
@@ -95,8 +95,8 @@ internal class ServerSource(private val config: ProviderSettings, directory: Fil
             if (format.isNotEmpty() && !format.endsWith("flac", true)) return@mapNotNull null
             val seconds = row.string("duration").toDoubleOrNull()?.toInt()
                 ?: row.string("RunTimeTicks").toLongOrNull()?.div(10_000_000L)?.toInt()
-                ?: throw IOException("Missing duration")
-            if (id.isBlank()) throw IOException("Missing media ID")
+                ?: return@mapNotNull null
+            if (id.isBlank()) return@mapNotNull null
             val score = target.score(row.recording(seconds)) ?: return@mapNotNull null
             id to score
         }.sortedBy { it.second }.map { it.first }.distinct()

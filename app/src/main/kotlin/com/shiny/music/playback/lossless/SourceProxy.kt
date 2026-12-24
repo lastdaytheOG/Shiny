@@ -3,8 +3,11 @@ package com.shiny.music.playback.lossless
 import com.music.innertube.YouTube
 import kotlinx.serialization.Serializable
 import okhttp3.Credentials
+import java.net.Authenticator
 import java.net.InetSocketAddress
+import java.net.PasswordAuthentication
 import java.net.Proxy
+import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 enum class SourceProxyMode(val label: String) {
@@ -22,7 +25,7 @@ internal data class SourceProxySpec(
     val password: String = "",
 ) {
     fun resolveProxy(): Proxy? = when (mode) {
-        SourceProxyMode.App -> YouTube.proxy ?: Proxy.NO_PROXY
+        SourceProxyMode.App -> YouTube.proxy
         SourceProxyMode.Direct -> Proxy.NO_PROXY
         SourceProxyMode.Custom -> {
             if (host.isBlank() || port !in 1..65535) Proxy.NO_PROXY
@@ -40,6 +43,12 @@ internal data class SourceProxySpec(
         }
     }
 
+    fun registerSocksLogin() {
+        if (mode == SourceProxyMode.Custom && type == Proxy.Type.SOCKS && (user.isNotEmpty() || password.isNotEmpty())) {
+            SocksLogin.register(host, port, user, password)
+        }
+    }
+
     fun cacheKey(): String = when (mode) {
         SourceProxyMode.App -> {
             val p = YouTube.proxy
@@ -50,6 +59,25 @@ internal data class SourceProxySpec(
     }
 
     override fun toString() = "SourceProxySpec($mode, $type, $host:$port)"
+}
+
+internal object SocksLogin : Authenticator() {
+    private val sources = ConcurrentHashMap<String, PasswordAuthentication>()
+    @Volatile private var app: PasswordAuthentication? = null
+
+    fun register(host: String, port: Int, user: String, password: String) {
+        sources["${host.lowercase()}:$port"] = PasswordAuthentication(user, password.toCharArray())
+        setDefault(this)
+    }
+
+    fun setApp(user: String, password: String) {
+        app = PasswordAuthentication(user, password.toCharArray())
+        setDefault(this)
+    }
+
+    fun find(host: String?, port: Int): PasswordAuthentication? = sources["${host?.lowercase()}:$port"] ?: app
+
+    override fun getPasswordAuthentication(): PasswordAuthentication? = find(requestingHost, requestingPort)
 }
 
 internal fun parseProxyEndpoint(raw: String): Pair<Proxy.Type?, Pair<String, Int>>? {

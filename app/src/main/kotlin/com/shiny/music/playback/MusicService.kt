@@ -69,6 +69,8 @@ import com.shiny.music.playback.lossless.LosslessDownloads
 import com.shiny.music.playback.lossless.FlacInfo
 import com.shiny.music.playback.lossless.FlacSearch
 import com.shiny.music.playback.lossless.AutoLossless
+import com.shiny.music.playback.lossless.HighResAudioRenderer
+import com.shiny.music.playback.lossless.HighResAudioSink
 import com.shiny.music.playback.lossless.JioSaavnEnabledKey
 import com.shiny.music.playback.lossless.JioSaavnResolver
 import com.shiny.music.playback.lossless.canRetry
@@ -221,6 +223,7 @@ import com.shiny.music.widget.ShinyWidgetManager
 import com.shiny.music.widget.MusicWidgetReceiver
 import dagger.hilt.android.AndroidEntryPoint
 import com.shiny.music.utils.isLocalMediaId
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -593,17 +596,27 @@ class MusicService :
     internal fun signalPath(rate: Int?, bluetoothCodec: String? = null): com.shiny.music.playback.lossless.SignalPath {
         val fx = com.shiny.music.eq.fx.SoundFxEngine
         val effects = buildList {
-            if (fx.eqActive.value) add("EQ")
-            if (fx.enabled.value && !fx.original.value && fxNeedsProcessing(fx.settings.value)) add("Audio effects")
-            if (runCatching { loudnessEnhancer?.enabled }.getOrNull() == true) add("Volume levelling")
-            if (player.skipSilenceEnabled) add("Skip silence")
-            if (player.playbackParameters != PlaybackParameters.DEFAULT) add("Speed / pitch")
-        }.joinToString(" · ").ifEmpty { "Bypassed" }
+            if (fx.eqActive.value) add(getString(R.string.path_eq))
+            if (fx.enabled.value && !fx.original.value && fxNeedsProcessing(fx.settings.value)) add(getString(R.string.path_effects))
+            if (runCatching { loudnessEnhancer?.enabled }.getOrNull() == true) add(getString(R.string.path_levelling))
+            if (player.skipSilenceEnabled) add(getString(R.string.path_skip_silence))
+            if (player.playbackParameters != PlaybackParameters.DEFAULT) add(getString(R.string.path_speed))
+            if (player.volume < 0.999f) add(getString(R.string.path_volume, (player.volume * 100).roundToInt()))
+        }
         val route = audioRoutes[player] ?: AudioRoute()
-        val prelim = route.describe(rate, effects, bluetoothCodec, false)
-        return if (prelim.isUsb && usbBitPerfect.isActiveOn(prelim.deviceId, rate)) {
-            route.describe(rate, effects, bluetoothCodec, true)
-        } else prelim
+        val path = route.describe(this, rate, effects, bluetoothCodec)
+        return if (path.isUsb && usbBitPerfect.isActiveOn(path.deviceId, route.format())) {
+            route.describe(this, rate, effects, bluetoothCodec, true)
+        } else path
+    }
+
+    private fun refreshBitPerfect() {
+        usbBitPerfect.apply(cachedBitPerfectUsb, audioRoutes[player]?.format())
+    }
+
+    private fun processesAudio(): Boolean {
+        val fx = com.shiny.music.eq.fx.SoundFxEngine
+        return fx.eqActive.value || fx.enabled.value && fxNeedsProcessing(fx.settings.value)
     }
 
     internal fun canSaveFlac(id: String): Boolean =
@@ -650,7 +663,7 @@ class MusicService :
                         val metered = runCatching {
                             ::connectivityManager.isInitialized && connectivityManager.isActiveNetworkMetered
                         }.getOrDefault(false)
-                        if (metered && !lossless.metered) QualityCeiling.Cd else QualityCeiling.Uncapped
+                        if (metered) QualityCeiling.Cd else QualityCeiling.Uncapped
                     }
                 }
             }) {
@@ -689,7 +702,6 @@ class MusicService :
         } else {
             upgrades.put(id, LosslessPlayback(info, online))
             scope.launch {
-                if (player.currentMediaItem?.mediaId == id && info.codec != "AAC") runCatching { loudnessEnhancer?.enabled = false }
                 if (info.codec != "AAC") withContext(Dispatchers.IO) { recoverSong(id, isOfflinePlayback = true) }
             }
         }
@@ -698,7 +710,7 @@ class MusicService :
     override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
         val quality = activeQuality(tracks)
         playbackQuality.value = quality
-        if (cachedBitPerfectUsb) usbBitPerfect.apply(true, quality?.sampleRate)
+        if (cachedBitPerfectUsb) refreshBitPerfect()
     }
 
     private fun activeQuality(tracks: androidx.media3.common.Tracks): PlaybackQuality? {
@@ -739,7 +751,9 @@ class MusicService :
                 lossless.rememberDuration(tag, durationMs)
                 val track = lossless.complete(tag)
                 val state = lossless.status(track)
-                if (state == FlacStatus.Searching && lossless.statuses.value[id] == null) {
+                if ((state == FlacStatus.Searching && lossless.statuses.value[id] == null) ||
+                    (state == FlacStatus.Expired && player.isPlaying)
+                ) {
                     resolveScope.launch { lossless.warm(track) }
                 }
                 if (isAacUpgrade && state !in setOf(
@@ -832,6 +846,7 @@ class MusicService :
             if (!valid()) return@launch
             if (!aacOnly) lossless.report(id, FlacStatus.Switching)
             var candidate: ExoPlayer? = null
+            var stagedLoudness: LoudnessEnhancer? = null
             val promoted = java.util.concurrent.atomic.AtomicBoolean()
             val selected = java.util.concurrent.atomic.AtomicReference<FlacInfo?>()
             var cancelled = false
@@ -844,6 +859,14 @@ class MusicService :
                 candidate = next
                 next.volume = 0f
                 next.setOffloadEnabled(false)
+                stagedLoudness = runCatching {
+                    loudnessEnhancer?.takeIf { it.enabled }?.let { current ->
+                        LoudnessEnhancer(next.audioSessionId).apply {
+                            setTargetGain(current.targetGain.roundToInt())
+                            enabled = true
+                        }
+                    }
+                }.getOrNull()
                 val items = List(old.mediaItemCount) { old.getMediaItemAt(it) }
                 val order = currentPlayOrder()
                 next.setMediaItems(items, index, old.currentPosition)
@@ -866,6 +889,8 @@ class MusicService :
                 (mediaSession as MediaSession).player = next
                 promoted.set(true)
                 closeAudioEffectSession()
+                loudnessEnhancer = stagedLoudness
+                stagedLoudness = null
                 old.removeListener(this@MusicService)
                 old.removeListener(sleepTimer)
                 listenRecorders.remove(old)?.let { recorder ->
@@ -889,6 +914,7 @@ class MusicService :
             } catch (e: Exception) {
                 Timber.tag(TAG).w(e, "Could not transfer audio to ${if (aacOnly) "JioSaavn AAC" else "FLAC"}")
             } finally {
+                runCatching { stagedLoudness?.release() }
                 val switched = player === candidate
                 if (!switched && isRunning && player === old && !isCrossfading.value) old.volume = blendTargetVolume()
                 val discard = if (switched) old else candidate
@@ -929,6 +955,7 @@ class MusicService :
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
             super.onAudioDevicesAdded(addedDevices)
+            if (cachedBitPerfectUsb) refreshBitPerfect()
             val hasBluetooth = addedDevices?.any { CallAudioPolicy.isMusicHeadphones(it.type) } == true
 
             if (hasBluetooth && !isPhoneCallActive()) {
@@ -945,6 +972,7 @@ class MusicService :
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
             super.onAudioDevicesRemoved(removedDevices)
+            if (cachedBitPerfectUsb) refreshBitPerfect()
 
             val chosen = _preferredDeviceId.value ?: return
             if (removedDevices?.any { it.id == chosen } == true) setPreferredAudioDevice(null)
@@ -1175,11 +1203,14 @@ class MusicService :
                 val ceilingChanged = cachedQualityCeiling != ceilingAndUsb.first
                 cachedSelectionMode = mode
                 cachedQualityCeiling = ceilingAndUsb.first
+                val usbChanged = cachedBitPerfectUsb != ceilingAndUsb.second
                 cachedBitPerfectUsb = ceilingAndUsb.second
                 lossless.setSelectionMode(mode, ceilingChanged)
                 val q = activeQuality(player.currentTracks)
                 playbackQuality.value = q
-                usbBitPerfect.apply(cachedBitPerfectUsb, q?.sampleRate)
+                if (player.isPlaying && upcomingFlacIds.any { lossless.statuses.value[it] == FlacStatus.Expired }) preloadUpcomingItems()
+                refreshBitPerfect()
+                if (usbChanged && isAudioEffectSessionOpened) setupLoudnessEnhancer()
                 maybeUpgrade()
             }
         }
@@ -1472,6 +1503,22 @@ class MusicService :
         ) { format, normalizeAudio ->
             format to normalizeAudio
         }.collectLatest(scope) { (format, normalizeAudio) -> setupLoudnessEnhancer()}
+
+        combine(
+            com.shiny.music.eq.fx.SoundFxEngine.settings,
+            com.shiny.music.eq.fx.SoundFxEngine.enabled,
+            com.shiny.music.eq.fx.SoundFxEngine.eqActive,
+            instantSilenceSkipEnabled,
+            dataStore.data.map { it.getOrNull(SkipSilenceKey) ?: false }.distinctUntilChanged(),
+        ) { _, _, _, _, skip -> processesAudio() || skip }
+            .combine(_playerFlow) { processed, current -> processed to current }
+            .distinctUntilChanged()
+            .collectLatest(scope) { (_, current) ->
+                delay(150)
+                if (current != null && current === player && !isCrossfading.value && handoff?.isActive != true &&
+                    audioRoutes[current]?.outdated == true
+                ) current.seekTo(current.currentPosition)
+            }
 
         combine(
             dataStore.data.map { it.getOrNull(AudioOffload) ?: false },
@@ -2978,7 +3025,7 @@ class MusicService :
                     dataStore.data.map { it.getOrNull(AudioNormalizationKey) ?: true }.first()
                 }
 
-                if (normalizeAudio && currentMediaId != null && upgrades.get(currentMediaId) == null) {
+                if (normalizeAudio && currentMediaId != null && !(cachedBitPerfectUsb && usbBitPerfect.engaged)) {
                     val format = withContext(Dispatchers.IO) {
                         database.format(currentMediaId).first()
                     }
@@ -2989,7 +3036,7 @@ class MusicService :
                     val loudness = format?.loudnessDb ?: format?.perceptualLoudnessDb
 
                     withContext(Dispatchers.Main) {
-                        if (loudness != null && upgrades.get(currentMediaId) == null) {
+                        if (loudness != null && player.currentMediaItem?.mediaId == currentMediaId) {
                             val loudnessDb = loudness.toFloat()
                             val targetGain = (-loudnessDb * 100).toInt()
                             val clampedGain = targetGain.coerceIn(MIN_GAIN_MB, MAX_GAIN_MB)
@@ -3173,6 +3220,7 @@ class MusicService :
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         listenTracker.setPlaying(isPlaying)
         if (isPlaying) {
+            if (playbackQuality.value?.status == FlacStatus.Expired) playbackQuality.value = activeQuality(player.currentTracks)
             preloadUpcomingItems()
 
             continueWhenRunningOut()
@@ -4163,29 +4211,53 @@ class MusicService :
         route: AudioRoute,
     ) =
         object : DefaultRenderersFactory(this) {
+            private fun sink() = DefaultAudioSink.Builder(this@MusicService).setAudioTrackProvider { config, attributes, session ->
+                if (cachedBitPerfectUsb && ::player.isInitialized && audioRoutes[player] === route) {
+                    usbBitPerfect.apply(true, runCatching {
+                        android.media.AudioFormat.Builder().setEncoding(config.encoding)
+                            .setSampleRate(config.sampleRate).setChannelMask(config.channelConfig).build()
+                    }.getOrNull())
+                    scope.launch { if (isAudioEffectSessionOpened) setupLoudnessEnhancer() }
+                }
+                DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, attributes, session).also(route::attach)
+            }
+
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
-            ) = DefaultAudioSink
-                .Builder(this@MusicService)
-                .setAudioTrackProvider { config, attributes, session ->
-                    DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, attributes, session)
-                        .also(route::attach)
-                }
-                .setEnableFloatOutput(enableFloatOutput)
-                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessorChain(
-                    FxAudioProcessorChain(
-                        arrayOf(
-                            eqProcessor,
-                            silenceProcessor,
+            ): HighResAudioSink {
+                val standard = sink()
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessorChain(
+                        FxAudioProcessorChain(
+                            arrayOf(
+                                eqProcessor,
+                                silenceProcessor,
+                            ),
+                            SilenceSkippingAudioProcessor(2_000_000, 20_000, 256),
+                            SonicAudioProcessor(),
+                            com.shiny.music.eq.fx.SoundFxAudioProcessor(),
                         ),
-                        SilenceSkippingAudioProcessor(2_000_000, 20_000, 256),
-                        SonicAudioProcessor(),
-                        com.shiny.music.eq.fx.SoundFxAudioProcessor(),
-                    ),
-                ).build()
+                    ).build()
+                val precise = sink().setEnableFloatOutput(true).setEnableAudioTrackPlaybackParams(true).build()
+                return HighResAudioSink(standard, precise, ::processesAudio).also(route::attach)
+            }
+
+            override fun buildAudioRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                audioSink: androidx.media3.exoplayer.audio.AudioSink,
+                eventHandler: android.os.Handler,
+                eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener,
+                out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>,
+            ) {
+                out += HighResAudioRenderer(context, codecAdapterFactory, mediaCodecSelector, enableDecoderFallback,
+                    eventHandler, eventListener, audioSink as HighResAudioSink)
+            }
         }
 
     private fun fxNeedsProcessing(fx: com.shiny.music.eq.fx.SoundFxSettings): Boolean =
@@ -5436,7 +5508,7 @@ class MusicService :
             .onSuccess { Timber.tag("fix403").d("preconnect ms=${android.os.SystemClock.uptimeMillis() - startedAt}") }
     }
 
-    private var upcomingFlacIds = emptySet<String>()
+    @Volatile private var upcomingFlacIds = emptySet<String>()
     private var flacQueueJob: Job? = null
 
     private fun clearFlacPreload() {
@@ -5481,7 +5553,7 @@ class MusicService :
             if (visited <= preloadLimit) upcomingMediaIds.add(item.mediaId)
         }
         val ids = flacQueue.map { it.id }.toSet()
-        if (ids != upcomingFlacIds) {
+        if (ids != upcomingFlacIds || ids.any { lossless.statuses.value[it] == FlacStatus.Expired }) {
             flacQueueJob?.cancel()
             upcomingFlacIds = ids
             lossless.retain(player.currentMediaItem?.mediaId, ids)
@@ -5489,7 +5561,8 @@ class MusicService :
                 delay(650)
                 for (next in flacQueue) {
                     if (!isActive || !lossless.canStream() || !preloadNetworkAllowed()) break
-                    if (!next.id.isLocalMediaId() && lossless.eligible(next) && lossless.local(next).isEmpty() &&
+                    if (!next.id.isLocalMediaId() && lossless.eligible(next) &&
+                        lossless.local(next).none { losslessDownloads.isLossless(it, next.duration) } &&
                         !isDownloaded(next.id) && isActive
                     ) lossless.warm(next, queued = true)
                 }

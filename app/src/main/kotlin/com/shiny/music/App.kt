@@ -46,8 +46,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import timber.log.Timber
-import java.net.Authenticator
-import java.net.PasswordAuthentication
 import java.net.Proxy
 import java.util.Locale
 import javax.inject.Inject
@@ -171,10 +169,7 @@ class App : Application(), SingletonImageLoader.Factory {
                 if (type == Proxy.Type.HTTP) {
                     YouTube.proxyAuth = Credentials.basic(username, password)
                 } else {
-                    Authenticator.setDefault(object : Authenticator() {
-                        override fun getPasswordAuthentication(): PasswordAuthentication =
-                            PasswordAuthentication(username, password.toCharArray())
-                    })
+                    com.shiny.music.playback.lossless.SocksLogin.setApp(username, password)
                 }
             }
             try {

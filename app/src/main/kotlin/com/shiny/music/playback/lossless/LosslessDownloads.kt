@@ -2,6 +2,7 @@ package com.shiny.music.playback.lossless
 
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -11,21 +12,47 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.Request
 import java.io.OutputStream
 
+internal enum class SaveState { Saving, Saved, Failed }
+
 internal class LosslessDownloads(private val context: Context) {
     private val index by lazy { context.getSharedPreferences("saved-flac", Context.MODE_PRIVATE) }
-    val states = MutableStateFlow<Map<String, String>>(emptyMap())
+    val states = MutableStateFlow<Map<String, SaveState>>(emptyMap())
 
-    fun local(id: String): String? = index.getString(id, null)
+    fun local(id: String): String? {
+        val uri = index.getString(id, null) ?: return null
+        try {
+            context.contentResolver.openAssetFileDescriptor(Uri.parse(uri), "r")?.close()
+        } catch (_: java.io.FileNotFoundException) {
+            forget(id)
+            return null
+        } catch (_: Exception) {
+        }
+        return uri
+    }
+
+    @Synchronized private fun forget(id: String) {
+        index.edit().remove(id).remove("duration/$id").apply()
+        states.value -= id
+    }
+
+    fun isLossless(uri: String, seconds: Int): Boolean = runCatching {
+        val parsed = Uri.parse(uri)
+        val header = ByteArray(FlacInfo.HEADER_SIZE)
+        context.contentResolver.openInputStream(parsed).use { java.io.DataInputStream(checkNotNull(it)).readFully(header) }
+        FlacInfo.parse(header, seconds) != null ||
+            header.decodeToString(4, 8) == "ftyp" && localAlac(context, parsed, seconds) != null
+    }.getOrDefault(false)
+
     fun duration(id: String): Int? = index.getInt("duration/$id", 0).takeIf { it > 0 }
 
     @Synchronized fun start(id: String): Boolean {
-        if (states.value[id] == "Saving…") return false
-        states.value = states.value + (id to "Saving…")
+        if (states.value[id] == SaveState.Saving) return false
+        states.value = states.value + (id to SaveState.Saving)
         return true
     }
 
     @Synchronized fun finish(id: String, success: Boolean) {
-        states.value = states.value + (id to if (success) "Saved in Downloads" else "Download failed")
+        states.value = states.value + (id to if (success) SaveState.Saved else SaveState.Failed)
     }
 
     suspend fun save(id: String, name: String, duration: Int, audio: PreparedFlac, allowed: () -> Boolean) {

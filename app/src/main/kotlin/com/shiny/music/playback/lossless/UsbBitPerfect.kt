@@ -3,11 +3,13 @@ package com.shiny.music.playback.lossless
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioMixerAttributes
 import android.os.Build
+import com.shiny.music.R
 
-internal class UsbBitPerfect(context: Context) {
+internal class UsbBitPerfect(private val context: Context) {
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val mediaAttrs = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -15,11 +17,12 @@ internal class UsbBitPerfect(context: Context) {
         .build()
 
     @Volatile private var activeDeviceId: Int? = null
-    @Volatile private var activeSampleRate: Int? = null
+    @Volatile private var activeFormat: AudioFormat? = null
+    val engaged: Boolean get() = activeFormat != null
     @Volatile private var lastStatus: String = initialStatus()
 
     private fun initialStatus(): String =
-        if (Build.VERSION.SDK_INT < 34) "Requires Android 14+" else "No USB DAC attached"
+        context.getString(if (Build.VERSION.SDK_INT < 34) R.string.usb_needs_android_14 else R.string.usb_no_dac)
 
     private fun findUsbOutput(): AudioDeviceInfo? {
         val manager = audioManager ?: return null
@@ -34,85 +37,79 @@ internal class UsbBitPerfect(context: Context) {
 
     @Synchronized
     fun status(enabled: Boolean): String {
-        if (Build.VERSION.SDK_INT < 34) return "Requires Android 14+"
-        val manager = audioManager ?: return "Unavailable"
-        val usb = findUsbOutput() ?: return "No USB DAC attached"
+        if (Build.VERSION.SDK_INT < 34) return context.getString(R.string.usb_needs_android_14)
+        val manager = audioManager ?: return context.getString(R.string.lossless_unavailable)
+        val usb = findUsbOutput() ?: return context.getString(R.string.usb_no_dac)
         return runCatching {
             val supported = manager.getSupportedMixerAttributes(usb)
                 .any { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
             when {
-                !supported -> "Not supported by this DAC"
-                enabled && activeDeviceId == usb.id -> "Bit-perfect mixer requested · $activeSampleRate Hz"
+                !supported -> context.getString(R.string.usb_not_supported)
+                enabled && activeDeviceId == usb.id -> context.getString(R.string.usb_requested, describe(activeFormat))
                 enabled -> lastStatus
-                else -> "Supported (off)"
+                else -> context.getString(R.string.usb_supported_off)
             }
-        }.getOrDefault("Unavailable")
+        }.getOrDefault(context.getString(R.string.lossless_unavailable))
     }
 
     @Synchronized
-    fun isActiveOn(deviceId: Int?, rate: Int?): Boolean {
-        if (Build.VERSION.SDK_INT < 34 || deviceId == null || rate == null ||
-            activeDeviceId != deviceId || activeSampleRate != rate) return false
+    fun isActiveOn(deviceId: Int?, track: AudioFormat?): Boolean {
+        if (Build.VERSION.SDK_INT < 34 || deviceId == null || track == null ||
+            activeDeviceId != deviceId || activeFormat?.matches(track) != true) return false
         val manager = audioManager ?: return false
         val usb = findUsbOutput()?.takeIf { it.id == deviceId } ?: return false
         return runCatching {
             val mixer = manager.getPreferredMixerAttributes(mediaAttrs, usb)
             mixer?.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
-                mixer.format.sampleRate == rate
+                mixer.format.matches(track)
         }.getOrDefault(false)
     }
 
     @Synchronized
-    fun apply(enabled: Boolean, sampleRate: Int? = null) {
+    fun apply(enabled: Boolean, track: AudioFormat? = null) {
         if (Build.VERSION.SDK_INT < 34) {
-            lastStatus = "Requires Android 14+"
+            lastStatus = context.getString(R.string.usb_needs_android_14)
             return
         }
         val manager = audioManager ?: return
         val usb = findUsbOutput()
         if (!enabled || usb == null) {
             clear()
-            lastStatus = if (usb == null) "No USB DAC attached" else "Supported (off)"
+            lastStatus = context.getString(if (usb == null) R.string.usb_no_dac else R.string.usb_supported_off)
             return
         }
-        val applied = runCatching {
+        runCatching {
             val candidates = manager.getSupportedMixerAttributes(usb)
                 .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
-            if (candidates.isEmpty()) {
-                clear()
-                lastStatus = "Not supported by this DAC"
-                return@runCatching false
+            val chosen = track?.let { wanted -> candidates.firstOrNull { it.format.matches(wanted) } }
+            when {
+                chosen == null -> {
+                    clear()
+                    lastStatus = when {
+                        candidates.isEmpty() -> context.getString(R.string.usb_not_supported)
+                        track == null -> context.getString(R.string.usb_waiting)
+                        else -> context.getString(R.string.usb_no_match, describe(track))
+                    }
+                }
+                isActiveOn(usb.id, track) -> Unit
+                else -> {
+                    clear()
+                    if (manager.setPreferredMixerAttributes(mediaAttrs, usb, chosen)) {
+                        activeDeviceId = usb.id
+                        activeFormat = chosen.format
+                    } else {
+                        lastStatus = context.getString(R.string.usb_declined)
+                    }
+                }
             }
-            val chosen = candidates.firstOrNull { it.format.sampleRate == sampleRate } ?: run {
-                clear()
-                lastStatus = if (sampleRate == null) "Waiting for audio" else "No exact mixer rate for $sampleRate Hz"
-                return@runCatching false
-            }
-            if (isActiveOn(usb.id, sampleRate)) {
-                return@runCatching true
-            }
-            if (activeDeviceId != null) {
-                clear()
-            }
-            val ok = manager.setPreferredMixerAttributes(mediaAttrs, usb, chosen)
-            if (ok) {
-                activeDeviceId = usb.id
-                activeSampleRate = chosen.format.sampleRate
-                lastStatus = "Bit-perfect active · ${chosen.format.sampleRate / 1000.0} kHz"
-            } else {
-                activeDeviceId = null
-                activeSampleRate = null
-                lastStatus = "DAC declined bit-perfect mode"
-            }
-            ok
         }.onFailure {
             clear()
-            lastStatus = "Mixer unavailable"
-        }.getOrDefault(false)
-        if (!applied && activeDeviceId == null && lastStatus.startsWith("Bit-perfect")) {
-            lastStatus = "Unavailable"
+            lastStatus = context.getString(R.string.lossless_unavailable)
         }
     }
+
+    private fun describe(format: AudioFormat?): String =
+        format?.let { "${bitsOf(it.encoding)} · ${it.sampleRate / 1000.0} kHz" }.orEmpty()
 
     @Synchronized
     fun clear() {
@@ -120,11 +117,22 @@ internal class UsbBitPerfect(context: Context) {
         val manager = audioManager ?: return
         val previousId = activeDeviceId ?: return
         activeDeviceId = null
-        activeSampleRate = null
+        activeFormat = null
         runCatching {
             val device = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                 .firstOrNull { it.id == previousId } ?: return@runCatching
             manager.clearPreferredMixerAttributes(mediaAttrs, device)
         }
     }
+}
+
+private fun AudioFormat.matches(other: AudioFormat) =
+    sampleRate == other.sampleRate && encoding == other.encoding && channelMask == other.channelMask
+
+internal fun bitsOf(encoding: Int): String = when (encoding) {
+    AudioFormat.ENCODING_PCM_16BIT -> "16-bit"
+    AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24-bit"
+    AudioFormat.ENCODING_PCM_32BIT -> "32-bit"
+    AudioFormat.ENCODING_PCM_FLOAT -> "32-bit float"
+    else -> "PCM"
 }

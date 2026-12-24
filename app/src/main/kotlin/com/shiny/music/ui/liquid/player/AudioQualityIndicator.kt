@@ -14,6 +14,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import com.shiny.music.R
 import com.shiny.music.utils.rememberPreference
 import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.playback.lossless.FlacStatus
@@ -22,6 +24,7 @@ import com.shiny.music.playback.lossless.canReuseMatch
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.shiny.music.playback.lossless.PlaybackQuality
+import com.shiny.music.playback.lossless.SaveState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,9 +38,9 @@ internal fun AudioQualityIndicator(modifier: Modifier, style: TextStyle, tint: C
     val quality = live?.takeIf { it.id == current?.id } ?: return
     var expanded by remember(quality.id) { mutableStateOf(false) }
     val ink = if (quality.lossless) Color(0xFF79EBC4) else tint
-    Box(modifier.clickable(onClickLabel = "Signal Path") { expanded = true }, contentAlignment = Alignment.Center) {
+    Box(modifier.clickable(onClickLabel = stringResource(R.string.lossless_signal_path)) { expanded = true }, contentAlignment = Alignment.Center) {
         Text(
-            text = quality.label,
+            text = quality.label(stringResource(R.string.lossless_hires_label), stringResource(R.string.lossless_label), stringResource(R.string.lossless_checking)),
             color = ink,
             style = style,
             maxLines = 1,
@@ -82,8 +85,8 @@ internal fun QualityDetails(
         val activeCodec = snap.links.firstOrNull { !it.codec.isNullOrBlank() }?.codec
         when {
             !activeCodec.isNullOrBlank() -> activeCodec
-            !snap.canReadBluetooth -> "Nearby devices needed for codec"
-            else -> "Codec restricted by Android"
+            !snap.canReadBluetooth -> service.getString(R.string.lossless_nearby_devices_needed_for_codec)
+            else -> service.getString(R.string.lossless_codec_restricted_by_android)
         }
     }
     val path by produceState(service.signalPath(quality.sampleRate, btCodec), quality, btCodec) {
@@ -96,52 +99,56 @@ internal fun QualityDetails(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Signal Path", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.lossless_signal_path), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         HorizontalDivider()
-        QualityValue("Source", quality.provider)
+        QualityValue(stringResource(R.string.lossless_source), quality.provider)
         if (quality.lossless) {
-            QualityValue("Verified", if (quality.online) "Header, range, duration" else "Header, duration")
+            QualityValue(stringResource(R.string.lossless_verified), if (quality.online) stringResource(R.string.lossless_header_range_duration) else stringResource(R.string.lossless_header_duration))
         }
-        QualityValue("Codec", if (quality.lossless) "${quality.codec} · Lossless" else quality.codec)
-        QualityValue(if (quality.estimated) "Average bitrate" else "Bitrate", quality.bitrateLabel ?: "Unavailable")
-        quality.rateLabel?.let { QualityValue("Sample rate", it) }
-        quality.bits?.takeIf { it > 0 }?.let { QualityValue("Bit depth", "$it-bit") }
-        quality.channels?.let { QualityValue("Channels", when (it) { 1 -> "Mono"; 2 -> "Stereo"; else -> "$it" }) }
+        QualityValue(stringResource(R.string.lossless_codec), if (quality.lossless) stringResource(R.string.lossless_lossless_2, quality.codec) else quality.codec)
+        QualityValue(if (quality.estimated) stringResource(R.string.lossless_average_bitrate) else stringResource(R.string.lossless_bitrate), quality.bitrateLabel ?: stringResource(R.string.lossless_unavailable))
+        quality.rateLabel?.let { QualityValue(stringResource(R.string.lossless_sample_rate), it) }
+        quality.bits?.takeIf { it > 0 }?.let { QualityValue(stringResource(R.string.lossless_bit_depth), stringResource(R.string.lossless_bit, it)) }
+        quality.channels?.let { QualityValue(stringResource(R.string.lossless_channels), when (it) { 1 -> stringResource(R.string.lossless_mono); 2 -> stringResource(R.string.lossless_stereo); else -> "$it" }) }
         quality.size?.takeIf { it > 0 }?.let { bytes ->
-            QualityValue("File size", android.text.format.Formatter.formatFileSize(service, bytes))
+            QualityValue(stringResource(R.string.lossless_file_size), android.text.format.Formatter.formatFileSize(service, bytes))
         }
         HorizontalDivider()
-        QualityValue("Shiny DSP", path.effects)
-        QualityValue("Output", path.output)
-        QualityValue("AudioTrack", path.rate)
+        QualityValue(stringResource(R.string.lossless_shiny_dsp), path.effects)
+        QualityValue(stringResource(R.string.lossless_output), path.output)
+        QualityValue(stringResource(R.string.lossless_audiotrack), path.rate)
         if (quality.skippedSources.isNotEmpty()) {
-            QualityValue("Skipped", quality.skippedSources.joinToString("\n"))
+            QualityValue(stringResource(R.string.lossless_skipped), quality.skippedSources.joinToString("\n"))
         }
-        Text("The badge describes the source. Android may process or resample audio unless USB bit-perfect mode is active.",
+        Text(stringResource(R.string.lossless_the_badge_describes_the_source_android),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (saved != null) Text(saved, style = MaterialTheme.typography.bodyMedium)
-        if (service.canSaveFlac(quality.id) && saved != "Saving…" && saved != "Saved in Downloads") {
+        if (saved != null) Text(stringResource(when (saved) {
+            SaveState.Saving -> R.string.lossless_saving
+            SaveState.Saved -> R.string.lossless_saved
+            SaveState.Failed -> R.string.lossless_save_failed
+        }), style = MaterialTheme.typography.bodyMedium)
+        if (service.canSaveFlac(quality.id) && saved != SaveState.Saving && saved != SaveState.Saved) {
             OutlinedButton(onClick = { service.saveFlac(quality.id) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Download Lossless")
+                Text(stringResource(R.string.lossless_download_lossless))
             }
         }
         quality.status?.let { status ->
             HorizontalDivider()
-            quality.lookupProvider?.let { QualityValue("FLAC source", it) }
-            val message = if (!playing && status == FlacStatus.Ready) "Resume playback to switch to FLAC."
-                else status.explanation
+            quality.lookupProvider?.let { QualityValue(stringResource(R.string.lossless_flac_source), it) }
+            val message = if (!playing && status == FlacStatus.Ready) stringResource(R.string.lossless_resume_playback_to_switch_to_flac)
+                else stringResource(status.explanation)
             Text(message, style = MaterialTheme.typography.bodyMedium)
             if (status.canReuseMatch) {
-                Text("Play FLAC now keeps your position but may pause briefly to buffer.",
+                Text(stringResource(R.string.lossless_play_flac_now_keeps_your_position),
                     style = MaterialTheme.typography.bodyMedium)
-                Button(onClick = playNow, modifier = Modifier.fillMaxWidth()) { Text("Play FLAC now") }
+                Button(onClick = playNow, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.lossless_play_flac_now)) }
                 if (status.canRetry) {
-                    OutlinedButton(onClick = retry, modifier = Modifier.fillMaxWidth()) { Text("Retry sync") }
+                    OutlinedButton(onClick = retry, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.lossless_retry_sync)) }
                 }
             } else if (status.canRetry) {
-                Button(onClick = retry, modifier = Modifier.fillMaxWidth()) { Text("Retry FLAC") }
+                Button(onClick = retry, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.lossless_retry_flac)) }
             } else if (status == FlacStatus.Ready && playing) {
-                Button(onClick = switch, modifier = Modifier.fillMaxWidth()) { Text("Switch to FLAC") }
+                Button(onClick = switch, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.lossless_switch_to_flac)) }
             }
         }
     }

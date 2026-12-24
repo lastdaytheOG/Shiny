@@ -38,7 +38,6 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Router
@@ -66,6 +65,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -92,6 +92,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.navigation.NavController
+import androidx.compose.ui.res.stringResource
+import com.shiny.music.R
 import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.playback.lossless.AddonManifest
 import com.shiny.music.playback.lossless.AddonSettingSpec
@@ -132,6 +134,7 @@ import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.utils.rememberEnumPreference
 import com.shiny.music.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -168,8 +171,12 @@ fun LosslessSourcesScreen(navController: NavController) {
     var proxyPickerTarget by remember { mutableStateOf<ProviderSettings?>(null) }
     var pendingDelete by remember { mutableStateOf<ProviderSettings?>(null) }
 
-    val usbStatus = remember(bitPerfectUsb, service) {
-        service?.usbBitPerfectStatus() ?: if (android.os.Build.VERSION.SDK_INT < 34) "Requires Android 14+" else "Connect a USB DAC"
+    val usbStatus by produceState(service?.usbBitPerfectStatus().orEmpty(), bitPerfectUsb, service) {
+        while (true) {
+            value = service?.usbBitPerfectStatus()
+                ?: context.getString(if (android.os.Build.VERSION.SDK_INT < 34) R.string.usb_needs_android_14 else R.string.usb_no_dac)
+            delay(1_500)
+        }
     }
 
     LaunchedEffect(revision) {
@@ -178,7 +185,7 @@ fun LosslessSourcesScreen(navController: NavController) {
                 sources = it
                 loadError = null
             }
-            .onFailure { loadError = "Couldn’t unlock saved sources." }
+            .onFailure { loadError = context.getString(R.string.lossless_couldnt_unlock_saved_sources) }
     }
 
     fun persist(updated: List<ProviderSettings>, onDone: (() -> Unit)? = null) {
@@ -191,7 +198,7 @@ fun LosslessSourcesScreen(navController: NavController) {
                     loadError = null
                     onDone?.invoke()
                 }
-                .onFailure { loadError = "Couldn’t save sources. Check the details and try again." }
+                .onFailure { loadError = context.getString(R.string.lossless_couldnt_save_sources_check_the_details) }
             saving = false
         }
     }
@@ -269,7 +276,7 @@ fun LosslessSourcesScreen(navController: NavController) {
         }
     }
 
-    SettingsPage(title = "Sources", navController = navController) {
+    SettingsPage(title = stringResource(R.string.lossless_sources), navController = navController) {
         if (loadError != null) {
             item(key = "error") {
                 SettingsSection {
@@ -281,7 +288,7 @@ fun LosslessSourcesScreen(navController: NavController) {
         item(key = "priority_sources") {
             Column(Modifier.fillMaxWidth()) {
                 Text(
-                    text = "SOURCES, TRIED IN THIS ORDER",
+                    text = stringResource(R.string.lossless_sources_tried_in_this_order),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 0.7.sp,
@@ -339,7 +346,7 @@ fun LosslessSourcesScreen(navController: NavController) {
                     }
                 }
                 Text(
-                    text = "Drag ≡ to reorder immediately. Tap quality or proxy on any row to change it inline, or tap a source to test stream verification.",
+                    text = stringResource(R.string.lossless_drag_to_reorder_immediately_tap_quality),
                     style = LiquidTypography.footnote,
                     color = colors.secondaryLabel,
                     modifier = Modifier.padding(start = SettingsCardMargin + 6.dp, end = SettingsGutter, top = 8.dp),
@@ -349,11 +356,11 @@ fun LosslessSourcesScreen(navController: NavController) {
 
         item(key = "add_source") {
             SettingsSection(
-                title = "Add source",
+                title = stringResource(R.string.lossless_add_source),
             ) {
                 SettingsRow(
-                    title = "Add source",
-                    subtitle = "Manifest or module URL",
+                    title = stringResource(R.string.lossless_add_source),
+                    subtitle = stringResource(R.string.lossless_manifest_or_module_url),
                     glyph = {
                         Icon(
                             imageVector = Icons.Rounded.AddLink,
@@ -367,7 +374,7 @@ fun LosslessSourcesScreen(navController: NavController) {
                 )
                 SettingsRow(
                     title = SourceType.Subsonic.label,
-                    subtitle = "Self-hosted library with token auth",
+                    subtitle = stringResource(R.string.lossless_self_hosted_library_with_token_auth),
                     glyph = {
                         Icon(
                             imageVector = Icons.Rounded.Dns,
@@ -381,7 +388,7 @@ fun LosslessSourcesScreen(navController: NavController) {
                 )
                 SettingsRow(
                     title = SourceType.Jellyfin.label,
-                    subtitle = "Direct static audio streaming",
+                    subtitle = stringResource(R.string.lossless_direct_static_audio_streaming),
                     glyph = {
                         Icon(
                             imageVector = Icons.Rounded.CloudQueue,
@@ -395,7 +402,7 @@ fun LosslessSourcesScreen(navController: NavController) {
                 )
                 SettingsRow(
                     title = SourceType.Api.label,
-                    subtitle = "Custom JSON search endpoint returning FLAC URLs",
+                    subtitle = stringResource(R.string.lossless_custom_json_search_endpoint_returning_flac),
                     glyph = {
                         Icon(
                             imageVector = Icons.Rounded.Tune,
@@ -413,33 +420,33 @@ fun LosslessSourcesScreen(navController: NavController) {
 
         item(key = "policy") {
             SettingsSection(
-                title = "Selection & output",
-                footer = "Auto limits quality on mobile data.",
+                title = stringResource(R.string.lossless_selection_output),
+                footer = stringResource(R.string.lossless_auto_limits_quality_on_mobile_data),
             ) {
                 SettingsSegmentedRow(
-                    title = "Selection mode",
+                    title = stringResource(R.string.lossless_selection_mode),
                     options = LosslessSelectionMode.entries,
                     selected = selectionMode,
-                    label = { it.label },
+                    label = { context.getString(it.label) },
                     onSelect = { selectionMode = it },
                 )
                 SettingsSegmentedRow(
-                    title = "Quality ceiling",
+                    title = stringResource(R.string.lossless_quality_ceiling),
                     options = LosslessQualityCeiling.entries,
                     selected = qualityCeiling,
-                    label = { it.label },
+                    label = { context.getString(it.label) },
                     onSelect = { qualityCeiling = it },
                 )
                 SettingsToggleRow(
-                    title = "Bit-perfect USB output",
+                    title = stringResource(R.string.lossless_bit_perfect_usb_output),
                     subtitle = usbStatus,
                     checked = bitPerfectUsb,
                     enabled = android.os.Build.VERSION.SDK_INT >= 34,
                     onCheckedChange = { bitPerfectUsb = it },
                 )
                 SettingsRow(
-                    title = "Reset cooldown & miss cache",
-                    subtitle = cacheResetNote ?: "Clear temporary provider pauses and 24-hour misses",
+                    title = stringResource(R.string.lossless_reset_cooldown_miss_cache),
+                    subtitle = cacheResetNote ?: stringResource(R.string.lossless_clear_temporary_provider_pauses_and_24),
                     glyph = {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
@@ -452,7 +459,7 @@ fun LosslessSourcesScreen(navController: NavController) {
                     enabled = service != null,
                     onClick = {
                         service?.resetLosslessHealth(null)
-                        cacheResetNote = "Cooldowns and miss cache cleared"
+                        cacheResetNote = context.getString(R.string.lossless_cooldowns_and_miss_cache_cleared)
                     },
                 )
             }
@@ -680,8 +687,8 @@ fun LosslessSourcesScreen(navController: NavController) {
             containerColor = settingsCard(),
             titleContentColor = colors.label,
             textContentColor = colors.secondaryLabel,
-            title = { Text("Remove ${toDelete.name}?") },
-            text = { Text("This source and its saved settings will be removed from this device.") },
+            title = { Text(stringResource(R.string.lossless_remove, toDelete.name)) },
+            text = { Text(stringResource(R.string.lossless_this_source_and_its_saved_settings)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -694,12 +701,12 @@ fun LosslessSourcesScreen(navController: NavController) {
                     },
                     enabled = !saving,
                 ) {
-                    Text("Remove", color = colors.destructive)
+                    Text(stringResource(R.string.lossless_remove_2), color = colors.destructive)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) {
-                    Text("Cancel", color = colors.label)
+                    Text(stringResource(R.string.lossless_cancel), color = colors.label)
                 }
             },
         )
@@ -711,34 +718,43 @@ private fun ProviderSettings.qualitySettingSpec(): AddonSettingSpec? =
         it.type == "select" && it.options.isNotEmpty() && it.key.contains("quality", ignoreCase = true)
     }
 
+@Composable
 private fun ProviderSettings.qualityLabel(): String {
     val spec = qualitySettingSpec()
     if (spec != null) {
         val value = addonSettings[spec.key] ?: spec.default
-        return spec.options.firstOrNull { it.value == value }?.label ?: value.ifBlank { "Auto" }
+        return spec.options.firstOrNull { it.value == value }?.label ?: value.ifBlank { stringResource(R.string.lossless_auto) }
     }
     return when (qualityOverride?.uppercase()) {
-        "HIRES" -> "Hi-Res"
-        "CD" -> "CD · 16/48"
-        else -> "Lossless"
+        "HIRES" -> stringResource(R.string.lossless_hi_res)
+        "CD" -> stringResource(R.string.lossless_cd_16_48)
+        else -> stringResource(R.string.lossless_lossless)
     }
 }
 
+@Composable
 private fun ProviderSettings.proxyLabel(): String = when (proxyMode) {
-    SourceProxyMode.App -> if (appProxyActive()) "Using the app proxy" else "Direct (no app proxy)"
-    SourceProxyMode.Direct -> "Direct connection"
+    SourceProxyMode.App -> if (appProxyActive()) stringResource(R.string.lossless_using_the_app_proxy) else stringResource(R.string.lossless_direct_no_app_proxy)
+    SourceProxyMode.Direct -> stringResource(R.string.lossless_direct_connection)
     SourceProxyMode.Custom -> {
         val host = parseProxyEndpoint(customProxyUrl)?.second?.first
-        if (!host.isNullOrBlank()) "Proxy · $host" else "Custom proxy"
+        if (!host.isNullOrBlank()) stringResource(R.string.lossless_proxy, host) else stringResource(R.string.lossless_custom_proxy)
     }
 }
+
+private val SourceHealthState.label: Int
+    get() = when (this) {
+        SourceHealthState.Idle -> R.string.lossless_state_idle
+        SourceHealthState.Healthy -> R.string.lossless_state_healthy
+        SourceHealthState.Cooldown -> R.string.lossless_state_cooldown
+        SourceHealthState.Skipped -> R.string.lossless_state_skipped
+    }
 
 private fun SourceType.iconVector(): ImageVector = when (this) {
     SourceType.Addon, SourceType.JsModule, SourceType.OpenAlbums, SourceType.Netlabels -> Icons.Rounded.Extension
     SourceType.Subsonic -> Icons.Rounded.Dns
     SourceType.Jellyfin -> Icons.Rounded.CloudQueue
     SourceType.Api -> Icons.Rounded.Tune
-    SourceType.Catalogue -> Icons.Rounded.LibraryMusic
     SourceType.Archive -> Icons.Rounded.Public
     SourceType.Commons -> Icons.Rounded.Public
 }
@@ -770,7 +786,7 @@ private fun LosslessSourceRow(
     val detailLine = buildList {
         when (source.type) {
             SourceType.JsModule -> {
-                add(if (source.addonVersion.isNotBlank()) "JS v${source.addonVersion}" else "JS Module")
+                add(if (source.addonVersion.isNotBlank()) stringResource(R.string.lossless_js_v, source.addonVersion) else stringResource(R.string.lossless_js_module))
                 if (source.jsModuleAuthor.isNotBlank()) add(source.jsModuleAuthor)
                 if (source.addonFormats.isNotEmpty()) addAll(source.addonFormats) else add("FLAC")
                 addAll(source.addonCapabilities)
@@ -781,31 +797,31 @@ private fun LosslessSourceRow(
                 addAll(source.addonCapabilities)
             }
             SourceType.OpenAlbums, SourceType.Netlabels -> {
-                add("Internet Archive")
+                add(stringResource(R.string.lossless_internet_archive))
                 add("FLAC")
-                add("Lossless")
+                add(stringResource(R.string.lossless_lossless))
             }
-            SourceType.Catalogue, SourceType.Archive, SourceType.Commons -> {
-                add("Built-in")
+            SourceType.Archive, SourceType.Commons -> {
+                add(stringResource(R.string.lossless_built_in))
                 add("FLAC")
-                add("${source.seconds}s")
+                add(stringResource(R.string.lossless_s, source.seconds))
             }
             SourceType.Api -> {
-                add("Custom API")
+                add(stringResource(R.string.lossless_custom_api))
                 add("FLAC")
-                add("${source.seconds}s")
+                add(stringResource(R.string.lossless_s, source.seconds))
             }
             else -> {
-                add("Server")
+                add(stringResource(R.string.lossless_server))
                 add("FLAC")
-                add("${source.seconds}s")
+                add(stringResource(R.string.lossless_s, source.seconds))
             }
         }
-        if (source.allowInsecureLocal && source.endpoint.startsWith("http://", true)) add("LAN")
+        if (source.allowInsecureLocal && source.endpoint.startsWith("http://", true)) add(stringResource(R.string.lossless_lan))
         when (health?.state) {
-            SourceHealthState.Healthy -> health.lastLatencyMs?.let { add("${it} ms") }
-            SourceHealthState.Cooldown -> add("Cooldown ${(health.resumeAtMs / 1000L).coerceAtLeast(1L)}s")
-            SourceHealthState.Skipped -> add("Wired/USB only")
+            SourceHealthState.Healthy -> health.lastLatencyMs?.let { add(stringResource(R.string.lossless_ms, it)) }
+            SourceHealthState.Cooldown -> add(stringResource(R.string.lossless_cooldown_s, (health.resumeAtMs / 1000L).coerceAtLeast(1L)))
+            SourceHealthState.Skipped -> add(stringResource(R.string.lossless_wired_usb_only))
             else -> Unit
         }
     }.distinct().joinToString(" · ")
@@ -899,7 +915,7 @@ private fun LosslessSourceRow(
                         Spacer(Modifier.width(6.dp))
                         Icon(
                             imageVector = Icons.Rounded.Star,
-                            contentDescription = "Priority",
+                            contentDescription = stringResource(R.string.lossless_priority),
                             tint = colors.accent,
                             modifier = Modifier.size(13.dp),
                         )
@@ -936,7 +952,7 @@ private fun LosslessSourceRow(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DragHandle,
-                        contentDescription = "Reorder ${source.name}",
+                        contentDescription = stringResource(R.string.lossless_reorder, source.name),
                         tint = colors.tertiaryLabel.copy(alpha = if (dragging) 0.95f else 0.7f),
                         modifier = Modifier.size(20.dp),
                     )
@@ -1005,7 +1021,7 @@ private fun LosslessSourceRow(
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = if (downloadsAllowed) "Downloads allowed" else "Streaming only",
+                            text = if (downloadsAllowed) stringResource(R.string.lossless_downloads_allowed) else stringResource(R.string.lossless_streaming_only),
                             fontSize = 12.5.sp,
                             color = colors.secondaryLabel,
                             maxLines = 1,
@@ -1084,16 +1100,16 @@ private fun QualityPickerSheetContent(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = "${source.name} quality",
+            text = stringResource(R.string.lossless_quality, source.name),
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             color = colors.label,
         )
         Text(
             text = if (spec != null) {
-                "Sent directly to this addon when searching and resolving streams."
+                stringResource(R.string.lossless_sent_directly_to_this_addon_when)
             } else {
-                "Overrides the global quality ceiling for this source."
+                stringResource(R.string.lossless_overrides_the_global_quality_ceiling_for)
             },
             style = LiquidTypography.footnote,
             color = colors.secondaryLabel,
@@ -1125,9 +1141,9 @@ private fun QualityPickerSheetContent(
                 }
             } else {
                 val options = listOf(
-                    Triple(null, "Follow global ceiling", "Use Auto, Hi-Res, or CD from Selection & output"),
-                    Triple("HIRES", "Hi-Res", "Allow 24-bit and high sample rate streams"),
-                    Triple("CD", "CD · 16-bit / 48 kHz", "Cap streams from this source at CD resolution"),
+                    Triple(null, stringResource(R.string.lossless_follow_global_ceiling), stringResource(R.string.lossless_use_auto_hi_res_or_cd)),
+                    Triple("HIRES", stringResource(R.string.lossless_hi_res), stringResource(R.string.lossless_allow_24_bit_and_high_sample)),
+                    Triple("CD", stringResource(R.string.lossless_cd_16_bit_48_khz), stringResource(R.string.lossless_cap_streams_from_this_source_at)),
                 )
                 options.forEachIndexed { idx, (code, label, desc) ->
                     val selected = source.qualityOverride?.uppercase() == code
@@ -1188,7 +1204,7 @@ private fun ProxyPickerSheetContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = "${source.name} proxy",
+            text = stringResource(R.string.lossless_proxy_2, source.name),
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             color = colors.label,
@@ -1200,9 +1216,9 @@ private fun ProxyPickerSheetContent(
                 .background(colors.quaternaryFill),
         ) {
             val modes = listOf(
-                Triple(SourceProxyMode.App, "App proxy", if (appProxyActive()) "Follow Shiny’s global proxy" else "Direct while app proxy is off"),
-                Triple(SourceProxyMode.Direct, "Direct connection", "Bypass Shiny’s app proxy for this source"),
-                Triple(SourceProxyMode.Custom, "Custom proxy", "Use a dedicated HTTP or SOCKS proxy"),
+                Triple(SourceProxyMode.App, stringResource(R.string.lossless_app_proxy), if (appProxyActive()) stringResource(R.string.lossless_follow_shinys_global_proxy) else stringResource(R.string.lossless_direct_while_app_proxy_is_off)),
+                Triple(SourceProxyMode.Direct, stringResource(R.string.lossless_direct_connection), stringResource(R.string.lossless_bypass_shinys_app_proxy_for_this)),
+                Triple(SourceProxyMode.Custom, stringResource(R.string.lossless_custom_proxy), stringResource(R.string.lossless_use_a_dedicated_http_or_socks)),
             )
             modes.forEachIndexed { idx, (opt, title, sub) ->
                 SettingsRow(
@@ -1226,7 +1242,7 @@ private fun ProxyPickerSheetContent(
                 value = url,
                 onValueChange = { url = it },
                 singleLine = true,
-                label = { Text("Proxy host:port") },
+                label = { Text(stringResource(R.string.lossless_proxy_host_port)) },
                 placeholder = { Text("127.0.0.1:7890 or socks5://host:1080") },
                 colors = fieldColors,
                 modifier = Modifier.fillMaxWidth(),
@@ -1238,7 +1254,7 @@ private fun ProxyPickerSheetContent(
                     .background(colors.quaternaryFill),
             ) {
                 SettingsSegmentedRow(
-                    title = "Protocol",
+                    title = stringResource(R.string.lossless_protocol),
                     options = listOf("HTTP", "SOCKS"),
                     selected = type,
                     label = { it },
@@ -1250,7 +1266,7 @@ private fun ProxyPickerSheetContent(
                 value = user,
                 onValueChange = { user = it },
                 singleLine = true,
-                label = { Text("Username (optional)") },
+                label = { Text(stringResource(R.string.lossless_username_optional)) },
                 colors = fieldColors,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1259,7 +1275,7 @@ private fun ProxyPickerSheetContent(
                 onValueChange = { pass = it },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
-                label = { Text("Password (optional)") },
+                label = { Text(stringResource(R.string.lossless_password_optional)) },
                 colors = fieldColors,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1273,7 +1289,7 @@ private fun ProxyPickerSheetContent(
                 enabled = !saving,
                 modifier = Modifier.weight(1f).height(48.dp),
             ) {
-                Text("Cancel", color = colors.label)
+                Text(stringResource(R.string.lossless_cancel), color = colors.label)
             }
             Button(
                 onClick = { onSave(mode, url, type, user, pass) },
@@ -1284,7 +1300,7 @@ private fun ProxyPickerSheetContent(
                 ),
                 modifier = Modifier.weight(1f).height(48.dp),
             ) {
-                Text("Save")
+                Text(stringResource(R.string.lossless_save))
             }
         }
     }
@@ -1370,9 +1386,9 @@ private fun AddAddonSheetContent(
         val normalized = normalizeExtensionUrl(urlInput, allowLocalHttp)
         if (normalized == null) {
             error = if (allowLocalHttp) {
-                "Enter a valid HTTPS URL, or HTTP for a local LAN/localhost address."
+                context.getString(R.string.lossless_enter_a_valid_https_url_or)
             } else {
-                "Enter a valid HTTPS manifest.json or .js module URL."
+                context.getString(R.string.lossless_enter_a_valid_https_manifest_json)
             }
             preview = null
             probe = null
@@ -1396,7 +1412,7 @@ private fun AddAddonSheetContent(
                 error = null
             }.onFailure {
                 preview = null
-                error = it.message?.removePrefix("Catalogue ")?.take(140) ?: "Couldn’t fetch addon or module."
+                error = it.message?.removePrefix("Catalogue ")?.take(140) ?: context.getString(R.string.lossless_couldnt_fetch_addon_or_module)
             }
             fetching = false
         }
@@ -1491,7 +1507,7 @@ private fun AddAddonSheetContent(
             result.onSuccess { updated ->
                 onInstallJsModules(updated)
             }.onFailure {
-                error = it.message?.take(140) ?: "Couldn’t download module script."
+                error = it.message?.take(140) ?: context.getString(R.string.lossless_couldnt_download_module_script)
             }
             installing = false
         }
@@ -1517,9 +1533,9 @@ private fun AddAddonSheetContent(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Add addon or module", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.label)
+        Text(stringResource(R.string.lossless_add_addon_or_module), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.label)
         Text(
-            text = "Supports manifest sources and JavaScript modules.",
+            text = stringResource(R.string.lossless_supports_manifest_sources_and_javascript_modules),
             style = LiquidTypography.footnote,
             color = colors.secondaryLabel,
         )
@@ -1531,7 +1547,7 @@ private fun AddAddonSheetContent(
                 probe = null
                 error = null
             },
-            label = { Text("Manifest or .js URL") },
+            label = { Text(stringResource(R.string.lossless_manifest_or_js_url)) },
             placeholder = { Text("https://example.com/manifest.json") },
             singleLine = true,
             maxLines = 1,
@@ -1547,7 +1563,7 @@ private fun AddAddonSheetContent(
                 preview = null
                 probe = null
             },
-            label = { Text("Bearer token (optional)") },
+            label = { Text(stringResource(R.string.lossless_bearer_token_optional)) },
             singleLine = true,
             maxLines = 1,
             visualTransformation = PasswordVisualTransformation(),
@@ -1561,14 +1577,14 @@ private fun AddAddonSheetContent(
                 .background(colors.quaternaryFill),
         ) {
             SettingsToggleRow(
-                title = "Make priority for lossless",
-                subtitle = "Try this addon/module first ahead of other sources",
+                title = stringResource(R.string.lossless_make_priority_for_lossless),
+                subtitle = stringResource(R.string.lossless_try_this_addon_module_first_ahead),
                 checked = makePriority,
                 onCheckedChange = { makePriority = it },
             )
             SettingsToggleRow(
-                title = "Allow local HTTP (LAN)",
-                subtitle = "Loopback, 192.168.x.x, 10.x.x.x, Tailscale, .local only",
+                title = stringResource(R.string.lossless_allow_local_http_lan),
+                subtitle = stringResource(R.string.lossless_loopback_192_168_x_x_10),
                 checked = allowLocalHttp,
                 onCheckedChange = {
                     allowLocalHttp = it
@@ -1633,8 +1649,8 @@ private fun AddAddonSheetContent(
                             add(manifest.resources.joinToString(" · "))
                             if (manifest.formats.isNotEmpty()) add(manifest.formats.joinToString("/"))
                             addAll(manifest.capabilities)
-                            add(if (manifest.allowDownloads) "Downloads allowed" else "Streaming only")
-                            if (manifest.checkValidLossless) add("Wired/USB output check")
+                            add(if (manifest.allowDownloads) stringResource(R.string.lossless_downloads_allowed) else stringResource(R.string.lossless_streaming_only))
+                            if (manifest.checkValidLossless) add(stringResource(R.string.lossless_wired_usb_output_check))
                         }.distinct().joinToString(" · "),
                         fontSize = 12.sp,
                         color = colors.tertiaryLabel,
@@ -1644,7 +1660,7 @@ private fun AddAddonSheetContent(
                         enabled = !testing && !saving,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(if (testing) "Testing search & stream 206…" else "Test addon", color = colors.label)
+                        Text(if (testing) stringResource(R.string.lossless_testing_search_stream_206) else stringResource(R.string.lossless_test_addon), color = colors.label)
                     }
                 }
             }
@@ -1682,15 +1698,15 @@ private fun AddAddonSheetContent(
                         }
                     }
                     Text(
-                        text = "Runs in an isolated QuickJS sandbox (24 MB RAM cap, no files/cookies). Enabled modules receive searched song titles & artists.",
+                        text = stringResource(R.string.lossless_runs_in_an_isolated_quickjs_sandbox),
                         fontSize = 12.sp,
                         color = colors.secondaryLabel,
                     )
                     if (loaded.modules.size > 1) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${selectedIds.size} of ${loaded.modules.size} selected", fontSize = 12.sp, color = colors.tertiaryLabel)
+                            Text(stringResource(R.string.lossless_of_selected, selectedIds.size, loaded.modules.size), fontSize = 12.sp, color = colors.tertiaryLabel)
                             Text(
-                                text = if (selectedIds.size == loaded.modules.size) "Clear" else "Select all",
+                                text = if (selectedIds.size == loaded.modules.size) stringResource(R.string.lossless_clear) else stringResource(R.string.lossless_select_all),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = colors.accent,
@@ -1753,7 +1769,7 @@ private fun AddAddonSheetContent(
                 enabled = !fetching && !saving && !testing && !installing,
                 modifier = Modifier.weight(1f).height(48.dp),
             ) {
-                Text(if (preview == null) (if (fetching) "Checking…" else "Fetch") else "Cancel", color = colors.label)
+                Text(if (preview == null) (if (fetching) stringResource(R.string.lossless_checking) else stringResource(R.string.lossless_fetch)) else stringResource(R.string.lossless_cancel), color = colors.label)
             }
             when (val loaded = preview) {
                 is ExtensionPreview.HttpAddon -> {
@@ -1766,7 +1782,7 @@ private fun AddAddonSheetContent(
                         ),
                         modifier = Modifier.weight(1f).height(48.dp),
                     ) {
-                        Text("Add addon")
+                        Text(stringResource(R.string.lossless_add_addon))
                     }
                 }
                 is ExtensionPreview.JsPack -> {
@@ -1779,7 +1795,7 @@ private fun AddAddonSheetContent(
                         ),
                         modifier = Modifier.weight(1f).height(48.dp),
                     ) {
-                        Text(if (installing) "Installing…" else "Install (${selectedIds.size})")
+                        Text(if (installing) stringResource(R.string.lossless_installing) else stringResource(R.string.lossless_install, selectedIds.size))
                     }
                 }
                 null -> Unit
@@ -1849,8 +1865,8 @@ private fun SourceEditorSheetContent(
                     addonSettingsSchema = manifest.settings,
                     addonSettings = defaults + draft.addonSettings.filterKeys { it in validKeys },
                 )
-                refreshNote = if (manifest.version.isNotBlank()) "Manifest refreshed · v${manifest.version}" else "Manifest refreshed"
-            }.onFailure { error = it.message?.removePrefix("Catalogue ")?.take(140) ?: "Couldn’t refresh manifest." }
+                refreshNote = if (manifest.version.isNotBlank()) context.getString(R.string.lossless_manifest_refreshed_v, manifest.version) else context.getString(R.string.lossless_manifest_refreshed)
+            }.onFailure { error = it.message?.removePrefix("Catalogue ")?.take(140) ?: context.getString(R.string.lossless_couldnt_refresh_manifest) }
             refreshing = false
         }
     }
@@ -1895,8 +1911,8 @@ private fun SourceEditorSheetContent(
                 val updatedDraft = draft.copy(jsModuleUrl = scriptUrl, jsModuleSha256 = sha)
                 draft = updatedDraft
                 if (isExisting) onPersistRefreshedModule(updatedDraft)
-                refreshNote = "Module updated and verified"
-            }.onFailure { error = it.message?.take(140) ?: "Couldn’t update module." }
+                refreshNote = context.getString(R.string.lossless_module_updated_and_verified)
+            }.onFailure { error = it.message?.take(140) ?: context.getString(R.string.lossless_couldnt_update_module) }
             refreshing = false
         }
     }
@@ -1936,7 +1952,7 @@ private fun SourceEditorSheetContent(
             ) {
                 Text(
                     text = buildString {
-                        append(health.state.name)
+                        append(stringResource(health.state.label))
                         health.lastLatencyMs?.let { append(" · $it ms") }
                         health.detail?.let { append(" · $it") }
                     },
@@ -1946,7 +1962,7 @@ private fun SourceEditorSheetContent(
                 )
                 if (health.state == SourceHealthState.Cooldown) {
                     TextButton(onClick = onResetHealth) {
-                        Text("Reset", color = colors.accent)
+                        Text(stringResource(R.string.lossless_reset), color = colors.accent)
                     }
                 }
             }
@@ -1959,19 +1975,19 @@ private fun SourceEditorSheetContent(
                 .background(colors.quaternaryFill),
         ) {
             SettingsToggleRow(
-                title = "Enabled",
+                title = stringResource(R.string.lossless_enabled),
                 checked = draft.enabled,
                 onCheckedChange = { draft = draft.copy(enabled = it) },
             )
             SettingsToggleRow(
-                title = "Priority for lossless",
-                subtitle = "Run ahead of unpinned sources",
+                title = stringResource(R.string.lossless_priority_for_lossless),
+                subtitle = stringResource(R.string.lossless_run_ahead_of_unpinned_sources),
                 checked = draft.priorityPinned,
                 onCheckedChange = { draft = draft.copy(priorityPinned = it) },
                 divider = true,
             )
             SettingsChoiceRow(
-                title = "Proxy",
+                title = stringResource(R.string.lossless_proxy_3),
                 options = SourceProxyMode.entries,
                 selected = draft.proxyMode,
                 label = { it.label },
@@ -1994,7 +2010,7 @@ private fun SourceEditorSheetContent(
                         ) {
                             Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Move up", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(R.string.lossless_move_up), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = { onMove(1) },
@@ -2004,7 +2020,7 @@ private fun SourceEditorSheetContent(
                         ) {
                             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Move down", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(R.string.lossless_move_down), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -2015,7 +2031,7 @@ private fun SourceEditorSheetContent(
                 value = draft.customProxyUrl,
                 onValueChange = { draft = draft.copy(customProxyUrl = it) },
                 singleLine = true,
-                label = { Text("Proxy host:port") },
+                label = { Text(stringResource(R.string.lossless_proxy_host_port)) },
                 placeholder = { Text("127.0.0.1:7890 or socks5://host:1080") },
                 colors = fieldColors,
                 modifier = Modifier.fillMaxWidth(),
@@ -2027,7 +2043,7 @@ private fun SourceEditorSheetContent(
                 value = draft.name,
                 onValueChange = { draft = draft.copy(name = it.take(48)) },
                 singleLine = true,
-                label = { Text("Display name") },
+                label = { Text(stringResource(R.string.lossless_display_name)) },
                 colors = fieldColors,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -2070,9 +2086,9 @@ private fun SourceEditorSheetContent(
                 label = {
                     Text(
                         when (draft.type) {
-                            SourceType.JsModule -> "Module .js URL"
-                            SourceType.Addon -> "Manifest URL"
-                            else -> "HTTPS URL"
+                            SourceType.JsModule -> stringResource(R.string.lossless_module_js_url)
+                            SourceType.Addon -> stringResource(R.string.lossless_manifest_url)
+                            else -> stringResource(R.string.lossless_https_url)
                         },
                     )
                 },
@@ -2085,7 +2101,7 @@ private fun SourceEditorSheetContent(
                     value = draft.user,
                     onValueChange = { draft = draft.copy(user = it) },
                     singleLine = true,
-                    label = { Text("Username") },
+                    label = { Text(stringResource(R.string.lossless_username)) },
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -2098,9 +2114,9 @@ private fun SourceEditorSheetContent(
                 label = {
                     Text(
                         when (draft.type) {
-                            SourceType.Subsonic -> "Password"
-                            SourceType.Jellyfin -> "Access token"
-                            else -> "Bearer token (optional)"
+                            SourceType.Subsonic -> stringResource(R.string.lossless_password)
+                            SourceType.Jellyfin -> stringResource(R.string.lossless_access_token)
+                            else -> stringResource(R.string.lossless_bearer_token_optional)
                         },
                     )
                 },
@@ -2113,7 +2129,7 @@ private fun SourceEditorSheetContent(
                     enabled = !refreshing && !saving,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(if (refreshing) "Updating module…" else "Refresh module", color = colors.label)
+                    Text(if (refreshing) stringResource(R.string.lossless_updating_module) else stringResource(R.string.lossless_refresh_module), color = colors.label)
                 }
                 refreshNote?.let {
                     Text(
@@ -2124,10 +2140,10 @@ private fun SourceEditorSheetContent(
                 }
                 Text(
                     text = buildList {
-                        add("QuickJS sandbox · 24 MB cap")
-                        if (draft.jsModuleAuthor.isNotBlank()) add("By ${draft.jsModuleAuthor}")
+                        add(stringResource(R.string.lossless_quickjs_sandbox_24_mb_cap))
+                        if (draft.jsModuleAuthor.isNotBlank()) add(stringResource(R.string.lossless_by, draft.jsModuleAuthor))
                         if (draft.addonVersion.isNotBlank()) add("v${draft.addonVersion}")
-                        add(if (draft.addonAllowDownloads) "Downloads allowed" else "Streaming only")
+                        add(if (draft.addonAllowDownloads) stringResource(R.string.lossless_downloads_allowed) else stringResource(R.string.lossless_streaming_only))
                     }.joinToString(" · "),
                     style = LiquidTypography.footnote,
                     color = colors.secondaryLabel,
@@ -2140,8 +2156,8 @@ private fun SourceEditorSheetContent(
                         .background(colors.quaternaryFill),
                 ) {
                     SettingsToggleRow(
-                        title = "Allow local HTTP (LAN)",
-                        subtitle = "Loopback, 192.168.x.x, 10.x.x.x, Tailscale, .local only",
+                        title = stringResource(R.string.lossless_allow_local_http_lan),
+                        subtitle = stringResource(R.string.lossless_loopback_192_168_x_x_10),
                         checked = draft.allowInsecureLocal,
                         onCheckedChange = { draft = draft.copy(allowInsecureLocal = it) },
                         divider = false,
@@ -2152,7 +2168,7 @@ private fun SourceEditorSheetContent(
                     enabled = !refreshing && !saving && normalizeAddonManifestUrl(draft.endpoint, draft.allowInsecureLocal) != null,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(if (refreshing) "Refreshing manifest…" else "Refresh manifest", color = colors.label)
+                    Text(if (refreshing) stringResource(R.string.lossless_refreshing_manifest) else stringResource(R.string.lossless_refresh_manifest), color = colors.label)
                 }
                 refreshNote?.let {
                     Text(
@@ -2163,15 +2179,15 @@ private fun SourceEditorSheetContent(
                 }
                 Text(
                     text = buildList {
-                        if (draft.addonVersion.isNotBlank()) add("Version ${draft.addonVersion}")
-                        add(if (draft.addonAllowDownloads) "Downloads allowed" else "Streaming only")
-                        if (draft.addonCheckValidLossless) add("Requires wired/USB/HDMI output")
+                        if (draft.addonVersion.isNotBlank()) add(stringResource(R.string.lossless_version, draft.addonVersion))
+                        add(if (draft.addonAllowDownloads) stringResource(R.string.lossless_downloads_allowed) else stringResource(R.string.lossless_streaming_only))
+                        if (draft.addonCheckValidLossless) add(stringResource(R.string.lossless_requires_wired_usb_hdmi_output))
                     }.joinToString(" · "),
                     style = LiquidTypography.footnote,
                     color = colors.secondaryLabel,
                 )
                 if (draft.addonSettingsSchema.isNotEmpty()) {
-                    Text("Addon settings", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.secondaryLabel)
+                    Text(stringResource(R.string.lossless_addon_settings), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.secondaryLabel)
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -2233,9 +2249,9 @@ private fun SourceEditorSheetContent(
             } else {
                 Text(
                     text = if (draft.type == SourceType.Api) {
-                        "Enter a search endpoint. GET sends title, artist, album, duration and ISRC when known. Return a tracks array with title, artist, duration in seconds and a same-origin FLAC url."
+                        stringResource(R.string.lossless_enter_a_search_endpoint_get_sends)
                     } else {
-                        "Use your server’s base URL with a trusted certificate. Changing the URL clears the credential."
+                        stringResource(R.string.lossless_use_your_servers_base_url_with)
                     },
                     style = LiquidTypography.footnote,
                     color = colors.secondaryLabel,
@@ -2248,7 +2264,7 @@ private fun SourceEditorSheetContent(
             enabled = !testing && !saving && draft.valid(),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(if (testing) "Testing source…" else "Test source", color = colors.label)
+            Text(if (testing) stringResource(R.string.lossless_testing_source) else stringResource(R.string.lossless_test_source), color = colors.label)
         }
 
         probe?.let { ProbeResultCard(it) }
@@ -2260,12 +2276,12 @@ private fun SourceEditorSheetContent(
                 .background(colors.quaternaryFill),
         ) {
             SettingsSliderRow(
-                title = "Lookup timeout",
+                title = stringResource(R.string.lossless_lookup_timeout),
                 value = draft.seconds.toFloat(),
                 onValueChange = { draft = draft.copy(seconds = it.roundToInt()) },
                 valueRange = 6f..20f,
                 steps = 13,
-                valueLabel = "${draft.seconds}s",
+                valueLabel = stringResource(R.string.lossless_s, draft.seconds),
                 divider = false,
             )
         }
@@ -2283,7 +2299,7 @@ private fun SourceEditorSheetContent(
                 enabled = !saving,
                 modifier = Modifier.weight(1f).height(48.dp),
             ) {
-                Text("Cancel", color = colors.label)
+                Text(stringResource(R.string.lossless_cancel), color = colors.label)
             }
             Button(
                 onClick = { onSave(draft) },
@@ -2294,7 +2310,7 @@ private fun SourceEditorSheetContent(
                 ),
                 modifier = Modifier.weight(1f).height(48.dp),
             ) {
-                Text("Save")
+                Text(stringResource(R.string.lossless_save))
             }
         }
 
@@ -2304,7 +2320,7 @@ private fun SourceEditorSheetContent(
                 enabled = !saving,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Remove source", color = colors.destructive)
+                Text(stringResource(R.string.lossless_remove_source), color = colors.destructive)
             }
         }
     }
@@ -2317,6 +2333,7 @@ private fun DirectoryContent(
     error: String?,
     install: (ProviderSettings) -> Unit,
 ) {
+    val context = LocalContext.current
     val colors = Liquid.colors
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf<SourceType?>(null) }
@@ -2329,9 +2346,9 @@ private fun DirectoryContent(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Add-on directory", color = colors.label, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.lossless_add_on_directory), color = colors.label, fontSize = 23.sp, fontWeight = FontWeight.Bold)
         Text(
-            "Internet Archive · Two collections on one service. Installing checks a real FLAC sample first. Enabled collections receive artist and album searches.",
+            stringResource(R.string.lossless_internet_archive_two_collections_on_one),
             color = colors.secondaryLabel,
             fontSize = 14.sp,
         )
@@ -2341,8 +2358,8 @@ private fun DirectoryContent(
             val busy = checking == album.type
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(album.type.label, color = colors.label, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(album.description, color = colors.secondaryLabel, fontSize = 14.sp)
-                Text("Sample · ${album.title} by ${album.artist}", color = colors.secondaryLabel, fontSize = 13.sp)
+                Text(stringResource(album.description), color = colors.secondaryLabel, fontSize = 14.sp)
+                Text(stringResource(R.string.lossless_sample_by, album.title, album.artist), color = colors.secondaryLabel, fontSize = 13.sp)
                 reports[album.type]?.let { Text(it, color = colors.label, fontSize = 13.sp) }
                 Button(
                     enabled = !saving && checking == null,
@@ -2355,9 +2372,9 @@ private fun DirectoryContent(
                                     withContext(Dispatchers.IO) { probeLosslessSource(candidate) }
                                 }
                                 val message = when {
-                                    report == null -> "Check timed out. Try again later."
+                                    report == null -> context.getString(R.string.lossless_check_timed_out_try_again_later)
                                     report.ok -> report.summary
-                                    else -> "Couldn’t verify the FLAC sample. Try again later."
+                                    else -> context.getString(R.string.lossless_couldnt_verify_the_flac_sample_try)
                                 }
                                 reports = reports + (album.type to message)
                                 if (report?.ok == true && existing == null) install(candidate)
@@ -2374,17 +2391,17 @@ private fun DirectoryContent(
                 ) {
                     Text(
                         when {
-                            busy -> "Checking FLAC…"
-                            existing == null -> "Install ${album.type.label}"
-                            existing.enabled -> "Installed · Test again"
-                            else -> "Installed, disabled · Test again"
+                            busy -> stringResource(R.string.lossless_checking_flac)
+                            existing == null -> stringResource(R.string.lossless_install_2, album.type.label)
+                            existing.enabled -> stringResource(R.string.lossless_installed_test_again)
+                            else -> stringResource(R.string.lossless_installed_disabled_test_again)
                         },
                     )
                 }
             }
         }
         Text(
-            "Manage priority, disable or remove installed add-ons in Sources.",
+            stringResource(R.string.lossless_manage_priority_disable_or_remove_installed),
             color = colors.secondaryLabel,
             fontSize = 13.sp,
         )

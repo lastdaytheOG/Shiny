@@ -2,9 +2,11 @@ package com.shiny.music.playback.lossless
 
 import android.content.Context
 import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
+import com.shiny.music.R
 import java.lang.ref.WeakReference
 
 internal data class SignalPath(
@@ -18,10 +20,24 @@ internal data class SignalPath(
 
 internal class AudioRoute {
     @Volatile private var active = WeakReference<AudioTrack>(null)
+    @Volatile private var sink = WeakReference<HighResAudioSink>(null)
+
+    val outdated: Boolean get() = sink.get()?.outdated == true
+
+    fun attach(output: HighResAudioSink) {
+        sink = WeakReference(output)
+    }
 
     fun attach(track: AudioTrack) {
         active = WeakReference(track)
     }
+
+    fun format(): AudioFormat? = runCatching {
+        active.get()?.let {
+            AudioFormat.Builder().setEncoding(it.audioFormat).setSampleRate(it.sampleRate)
+                .setChannelMask(it.channelConfiguration).build()
+        }
+    }.getOrNull()
 
     fun isLosslessOutput(context: Context? = null): Boolean {
         val routed = runCatching { active.get()?.routedDevice?.type }.getOrNull()
@@ -44,8 +60,9 @@ internal class AudioRoute {
     }
 
     fun describe(
+        context: Context,
         sourceRate: Int?,
-        effects: String,
+        effects: List<String>,
         bluetoothCodec: String? = null,
         usbBitPerfectActive: Boolean = false,
     ): SignalPath {
@@ -60,23 +77,24 @@ internal class AudioRoute {
             type == AudioDeviceInfo.TYPE_USB_HEADSET ||
             type == AudioDeviceInfo.TYPE_USB_ACCESSORY
         val output = when {
-            type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> "Speaker"
-            type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Earpiece"
-            isUsb -> "USB audio"
-            type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || type == AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired headphones"
-            isBt -> if (!bluetoothCodec.isNullOrBlank()) "Bluetooth · $bluetoothCodec" else "Bluetooth"
-            device == null -> "No active route"
-            else -> device.productName.toString().ifBlank { "System audio" }
+            type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> context.getString(R.string.output_speaker)
+            type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> context.getString(R.string.output_earpiece)
+            isUsb -> context.getString(R.string.output_usb)
+            type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || type == AudioDeviceInfo.TYPE_WIRED_HEADSET -> context.getString(R.string.output_wired)
+            isBt -> if (!bluetoothCodec.isNullOrBlank()) "Bluetooth · $bluetoothCodec" else context.getString(R.string.output_bluetooth)
+            device == null -> context.getString(R.string.output_none)
+            else -> device.productName.toString().ifBlank { context.getString(R.string.output_system) }
         }
         val rate = runCatching { track?.sampleRate }.getOrNull()?.takeIf { it > 0 && device != null }
+        val depth = format()?.let { bitsOf(it.encoding) }.orEmpty()
+        val spec = "$depth · $rate Hz"
         val detail = when {
-            rate == null -> "Unknown"
-            isUsb && usbBitPerfectActive && rate == sourceRate && effects == "Bypassed" ->
-                "$rate Hz · Bit-perfect mixer requested"
-            sourceRate == null -> "$rate Hz"
-            sourceRate == rate -> "$rate Hz · Source rate"
-            else -> "$rate Hz · Resampled"
+            rate == null -> context.getString(R.string.lossless_unknown)
+            isUsb && usbBitPerfectActive && rate == sourceRate && effects.isEmpty() -> context.getString(R.string.path_bit_perfect, spec)
+            sourceRate == null -> spec
+            sourceRate == rate -> context.getString(R.string.path_source_rate, spec)
+            else -> context.getString(R.string.path_resampled, spec)
         }
-        return SignalPath(output, detail, effects, device?.id, isBt, isUsb)
+        return SignalPath(output, detail, effects.joinToString(" · ").ifEmpty { context.getString(R.string.path_bypassed) }, device?.id, isBt, isUsb)
     }
 }

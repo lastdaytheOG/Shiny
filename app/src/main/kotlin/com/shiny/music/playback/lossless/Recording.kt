@@ -8,6 +8,7 @@ import com.shiny.music.models.MediaMetadata
 internal data class Recording(
     val title: String, val artist: String, val seconds: Int,
     val others: List<String> = emptyList(), val album: String = "", val isrc: String? = null,
+    val remaster: Boolean = false,
 ) {
     val artists get() = listOf(artist) + others
     fun matches(other: Recording) = score(other) != null
@@ -16,12 +17,12 @@ internal data class Recording(
         val delta = abs(seconds - other.seconds)
         if (seconds <= 0 || other.seconds <= 0 || delta > 2) return null
         if (isrc != null && other.isrc != null) return delta.takeIf { isrc == other.isrc }
-        if (title.isBlank() || artists.none { it.isNotBlank() && it in other.artists }) return null
+        if (title.isBlank() || !sharesArtist(other)) return null
         val sameAlbum = album.isNotBlank() && album == other.album
         if (title != other.title) {
             if (!sameAlbum || title.replace(" ", "") != other.title.replace(" ", "")) return null
         }
-        return 10 + delta + when {
+        return 10 + delta + (if (remaster != other.remaster) 1 else 0) + when {
             sameAlbum -> 0
             album.isBlank() || other.album.isBlank() -> 3
             else -> 6
@@ -29,17 +30,41 @@ internal data class Recording(
     }
 
     fun matchesTitleArtist(other: Recording): Boolean =
-        title.isNotBlank() && title == other.title && artists.any { it.isNotBlank() && it in other.artists }
+        title.isNotBlank() && title == other.title && sharesArtist(other)
+
+    private fun sharesArtist(other: Recording): Boolean {
+        val names = artists.filter(String::isNotBlank)
+        if (names.any { it in other.artists }) return true
+        val members = names.flatMap(::members).toSet()
+        return other.artists.filter(String::isNotBlank).flatMap(::members).any { it in members }
+    }
 
     companion object {
         private val punctuation = Regex("""[^\p{L}\p{M}\p{N}]+""")
         private val credits = Regex("""(?i)\s*(?:,|;|~|•|·|\sfeat\.?\s|\sft\.?\s)\s*""")
         private val tags = Regex("""(?i)[(\[]\s*(?:from\s+["“'‘][^)\]]+|(?:official\s+)?(?:audio|music video|video|lyrics?|lyric[s]? video|audio song|video song)|hd|4k|(?:feat|ft)\.?\s+[^)\]]+)\s*[)\]]""")
         private val suffix = Regex("""(?i)(?:\s+(?:feat|ft)\.?\s+.+|\s*[-|–—]\s*(?:t[- ]?series|zee music company|sony music(?: india)?|saregama(?: music)?|tips (?:music|official)|yrf|official (?:audio|video|lyric video)))\s*$""")
+        private val remasters = Regex("""(?i)\s*(?:[(\[]\s*(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:in\s+)?\d{4}|\s+version)*\s*[)\]]|[-–—]\s*(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:in\s+)?\d{4}|\s+version)*\s*$)""")
+        private val apostrophes = Regex("['’‘ʼ`´]")
+        private val accents = Regex("[\u0300-\u036F]")
+        private val joined = Regex(" (?:and|x|vs) ")
+        private val bandSuffix = Regex("^(?:the|his|her|friends|co|company|sons)\\b.*")
+        private val letters = mapOf('ø' to "o", 'ł' to "l", 'đ' to "d", 'ß' to "ss", 'æ' to "ae", 'œ' to "oe", 'ı' to "i")
         private val code = Regex("[A-Z]{2}[A-Z0-9]{3}[0-9]{7}")
         fun clean(text: String) = text.replace(tags, " ").trim().replace(suffix, "").trim()
-        private fun normalize(text: String) = Normalizer.normalize(text, Normalizer.Form.NFKC)
-            .lowercase().replace(punctuation, " ").trim()
+            .let { it.replace(remasters, " ").trim().ifEmpty { it } }
+
+        private fun normalize(text: String): String {
+            val plain = Normalizer.normalize(text.replace(apostrophes, ""), Normalizer.Form.NFKD)
+                .replace(accents, "").lowercase().replace("&", " and ")
+            val latin = buildString { for (char in plain) append(letters[char] ?: char) }
+            return Normalizer.normalize(latin, Normalizer.Form.NFKC).replace(punctuation, " ").trim()
+        }
+
+        private fun members(name: String): List<String> {
+            val parts = name.split(joined)
+            return if (parts.size == 1 || parts.any(bandSuffix::matches)) listOf(name) else parts
+        }
 
         fun of(song: MediaMetadata) = of(song.title, song.artists.joinToString(";") { it.name },
             song.duration, song.album?.title.orEmpty(), song.isrc)
@@ -47,7 +72,8 @@ internal data class Recording(
         fun of(title: String, artist: String, seconds: Int, album: String = "", isrc: String? = null): Recording {
             val artists = credits.split(artist).map(::normalize).filter(String::isNotEmpty).distinct()
             return Recording(normalize(clean(title)), artists.firstOrNull().orEmpty(), seconds, artists.drop(1),
-                normalize(clean(album)), isrc?.trim()?.uppercase()?.replace("-", "")?.takeIf(code::matches))
+                normalize(clean(album)), isrc?.trim()?.uppercase()?.replace("-", "")?.takeIf(code::matches),
+                remasters.containsMatchIn(title))
         }
     }
 }
@@ -254,8 +280,3 @@ internal data class FlacInfo(val rate: Int, val bits: Int, val samples: Long, va
             parse(header, duration) ?: if (acceptAlac) alacFromMp4Prefix(header, duration) else null
     }
 }
-
-internal fun catalogueHost(host: String) = Regex("""stream\d*\.pencarimovie\.com""").matches(host)
-
-internal fun trustedStreamHost(host: String) =
-    catalogueHost(host) || Regex("""pms\d*-[a-f0-9]+\.herokuapp\.com""").matches(host)
