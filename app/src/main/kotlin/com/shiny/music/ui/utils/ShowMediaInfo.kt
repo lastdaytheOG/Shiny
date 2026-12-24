@@ -380,6 +380,7 @@ private fun containerName(mime: String): String = when (mime.substringBefore(';'
     "audio/opus" -> "Opus"
     "audio/webm", "video/webm" -> "WebM"
     "audio/wav", "audio/wave", "audio/x-wav" -> "WAV"
+    "audio/aiff", "audio/x-aiff" -> "AIFF"
     "audio/x-matroska", "audio/x-mka" -> "Matroska"
     "audio/amr", "audio/amr-wb", "audio/3gpp", "video/3gpp" -> "3GPP"
     "video/mp4" -> "MPEG-4"

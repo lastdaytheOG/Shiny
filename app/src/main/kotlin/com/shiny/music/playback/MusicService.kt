@@ -63,7 +63,9 @@ import com.shiny.music.playback.lossless.LosslessQualityCeilingKey
 import com.shiny.music.playback.lossless.LosslessSelectionMode
 import com.shiny.music.playback.lossless.LosslessSelectionModeKey
 import com.shiny.music.playback.lossless.QualityCeiling
+import com.shiny.music.playback.lossless.IntegerPcmTrack
 import com.shiny.music.playback.lossless.UsbBitPerfect
+import com.shiny.music.playback.lossless.rawBits
 import com.shiny.music.playback.lossless.ProviderStore
 import com.shiny.music.playback.lossless.LosslessDownloads
 import com.shiny.music.playback.lossless.FlacInfo
@@ -610,7 +612,15 @@ class MusicService :
         } else path
     }
 
-    private fun refreshBitPerfect() {
+    private fun refreshBitPerfect(rebuild: Boolean = false) {
+        val track = audioRoutes[player]?.format()
+        if (rebuild && cachedBitPerfectUsb && track != null && player.playbackState == Player.STATE_READY &&
+            !isCrossfading.value && handoff?.isActive != true && !together.state.value.active &&
+            usbBitPerfect.target(track)?.let { it.encoding != track.encoding } == true
+        ) {
+            player.seekTo(player.currentPosition)
+            return
+        }
         usbBitPerfect.apply(cachedBitPerfectUsb, audioRoutes[player]?.format())
     }
 
@@ -711,6 +721,35 @@ class MusicService :
         val quality = activeQuality(tracks)
         playbackQuality.value = quality
         if (cachedBitPerfectUsb) refreshBitPerfect()
+        if (isAudioEffectSessionOpened && player.currentMediaItem?.mediaId?.isLocalMediaId() == true) setupLoudnessEnhancer()
+    }
+
+    private fun selectedAudioFormat(tracks: androidx.media3.common.Tracks): androidx.media3.common.Format? {
+        val group = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected } ?: return null
+        return (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat)
+    }
+
+    private fun replayGainDb(): Float? =
+        ReplayGain.from(selectedAudioFormat(player.currentTracks)?.metadata)?.gainDb(album = playsAlbumInOrder())
+
+    private fun playsAlbumInOrder(): Boolean {
+        val current = player.currentMediaItem ?: return false
+        if (player.shuffleModeEnabled) return false
+        return listOf(player.previousMediaItemIndex, player.nextMediaItemIndex)
+            .any { it != C.INDEX_UNSET && it != player.currentMediaItemIndex && sameAlbum(current, player.getMediaItemAt(it)) }
+    }
+
+    private fun sameAlbum(first: MediaItem, second: MediaItem): Boolean {
+        val title = first.mediaMetadata.albumTitle ?: return false
+        if (title != second.mediaMetadata.albumTitle) return false
+        if (!first.mediaId.isLocalMediaId()) return true
+        val firstId = first.metadata?.album?.id
+        return second.mediaId.isLocalMediaId() && firstId != null && firstId == second.metadata?.album?.id
+    }
+
+    private fun currentFileHasAlbumTag(): Boolean {
+        val tags = selectedAudioFormat(player.currentTracks)?.metadata ?: return false
+        return !androidx.media3.common.MediaMetadata.Builder().populateFromMetadata(tags).build().albumTitle.isNullOrBlank()
     }
 
     private fun activeQuality(tracks: androidx.media3.common.Tracks): PlaybackQuality? {
@@ -776,9 +815,9 @@ class MusicService :
         }
         return PlaybackQuality(
             id, provider, codec, format.sampleRate.takeIf { it > 0 } ?: info?.rate,
-            info?.bits?.takeIf { it > 0 }, reported ?: estimated, reported == null && estimated != null,
+            info?.bits?.takeIf { it > 0 } ?: rawBits(format.pcmEncoding).takeIf { codec == "PCM" }, reported ?: estimated, reported == null && estimated != null,
             format.channelCount.takeIf { it > 0 }, bytes, status, status?.let { lossless.provider(id) },
-            verified = info != null && info.codec != "AAC" && (format.sampleRate <= 0 || format.sampleRate == info.rate),
+            verified = codec == "PCM" || info != null && info.codec != "AAC" && (format.sampleRate <= 0 || format.sampleRate == info.rate),
             online = upgrade?.online == true,
             skippedSources = lossless.skipped(id),
         )
@@ -955,7 +994,7 @@ class MusicService :
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
             super.onAudioDevicesAdded(addedDevices)
-            if (cachedBitPerfectUsb) refreshBitPerfect()
+            if (cachedBitPerfectUsb) refreshBitPerfect(rebuild = true)
             val hasBluetooth = addedDevices?.any { CallAudioPolicy.isMusicHeadphones(it.type) } == true
 
             if (hasBluetooth && !isPhoneCallActive()) {
@@ -1209,7 +1248,7 @@ class MusicService :
                 val q = activeQuality(player.currentTracks)
                 playbackQuality.value = q
                 if (player.isPlaying && upcomingFlacIds.any { lossless.statuses.value[it] == FlacStatus.Expired }) preloadUpcomingItems()
-                refreshBitPerfect()
+                refreshBitPerfect(rebuild = usbChanged)
                 if (usbChanged && isAudioEffectSessionOpened) setupLoudnessEnhancer()
                 maybeUpgrade()
             }
@@ -3036,12 +3075,12 @@ class MusicService :
                     val loudness = format?.loudnessDb ?: format?.perceptualLoudnessDb
 
                     withContext(Dispatchers.Main) {
-                        if (loudness != null && player.currentMediaItem?.mediaId == currentMediaId) {
-                            val loudnessDb = loudness.toFloat()
-                            val targetGain = (-loudnessDb * 100).toInt()
+                        val gainDb = loudness?.let { -it.toFloat() } ?: replayGainDb()
+                        if (gainDb != null && player.currentMediaItem?.mediaId == currentMediaId) {
+                            val targetGain = (gainDb * 100).toInt()
                             val clampedGain = targetGain.coerceIn(MIN_GAIN_MB, MAX_GAIN_MB)
 
-                            Timber.tag(TAG).d("Calculated raw normalization gain: $targetGain mB (from loudness: $loudnessDb)")
+                            Timber.tag(TAG).d("Calculated raw normalization gain: $targetGain mB")
 
                             try {
                                 loudnessEnhancer?.setTargetGain(clampedGain)
@@ -4212,14 +4251,22 @@ class MusicService :
     ) =
         object : DefaultRenderersFactory(this) {
             private fun sink() = DefaultAudioSink.Builder(this@MusicService).setAudioTrackProvider { config, attributes, session ->
+                val source = if (!cachedBitPerfectUsb || config.offload || config.tunneling) null else runCatching {
+                    android.media.AudioFormat.Builder().setEncoding(config.encoding)
+                        .setSampleRate(config.sampleRate).setChannelMask(config.channelConfig).build()
+                }.getOrNull()
+                val integer = source?.let(usbBitPerfect::target)?.takeIf { it.encoding != config.encoding }?.let { target ->
+                    runCatching {
+                        IntegerPcmTrack(attributes.audioAttributesV21.audioAttributes, config, target, session)
+                    }.getOrNull()?.let { track ->
+                        track.takeIf { it.state == android.media.AudioTrack.STATE_INITIALIZED } ?: run { track.release(); null }
+                    }
+                }
                 if (cachedBitPerfectUsb && ::player.isInitialized && audioRoutes[player] === route) {
-                    usbBitPerfect.apply(true, runCatching {
-                        android.media.AudioFormat.Builder().setEncoding(config.encoding)
-                            .setSampleRate(config.sampleRate).setChannelMask(config.channelConfig).build()
-                    }.getOrNull())
+                    usbBitPerfect.apply(true, integer?.format ?: source)
                     scope.launch { if (isAudioEffectSessionOpened) setupLoudnessEnhancer() }
                 }
-                DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, attributes, session).also(route::attach)
+                (integer ?: DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, attributes, session)).also(route::attach)
             }
 
             override fun buildAudioSink(
@@ -4933,15 +4980,10 @@ class MusicService :
     }
 
     private fun isNextItemGapless(): Boolean {
-        val currentMediaItem = player.currentMediaItem ?: return false
-        if (currentMediaItem.mediaId.isLocalMediaId()) {
-            return false
-        }
-        val current = currentMediaItem.mediaMetadata
+        val current = player.currentMediaItem ?: return false
         val nextIndex = player.nextMediaItemIndex
-        if (nextIndex == C.INDEX_UNSET) return false
-        val next = player.getMediaItemAt(nextIndex).mediaMetadata
-        return current.albumTitle != null && current.albumTitle == next.albumTitle
+        if (nextIndex == C.INDEX_UNSET || !sameAlbum(current, player.getMediaItemAt(nextIndex))) return false
+        return !current.mediaId.isLocalMediaId() || currentFileHasAlbumTag()
     }
 
     private fun releasePrebuffered() {

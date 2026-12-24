@@ -105,4 +105,23 @@ class HighResAudioSinkTest {
         assertFalse(output.outdated)
         assertTrue(output.canReuse(flac(16)))
     }
+
+    @Test fun keepsFullDepthForRawFiles() {
+        assertTrue(output.wants(pcm(C.ENCODING_PCM_24BIT)))
+        assertTrue(output.wants(pcm(C.ENCODING_PCM_FLOAT)))
+        assertFalse(output.wants(pcm(C.ENCODING_PCM_16BIT)))
+        output.prepareRaw(pcm(C.ENCODING_PCM_24BIT))
+        output.configure(pcm(C.ENCODING_PCM_24BIT), 0, null)
+        assertTrue(feed())
+        assertTrue("handleBuffer" in precise.calls)
+        assertFalse(output.outdated)
+        processing = true
+        assertTrue(output.outdated)
+        output.flush()
+        assertFalse(output.outdated)
+        assertTrue(feed())
+        assertTrue("handleBuffer" in standard.calls)
+        start(16)
+        assertFalse(output.outdated)
+    }
 }

@@ -12,6 +12,9 @@ import java.util.Locale
 object SupportedLocalAudio {
     private val supportedExtensions = setOf(
         "aac",
+        "aif",
+        "aifc",
+        "aiff",
         "amr",
         "flac",
         "m4a",
@@ -48,6 +51,7 @@ object SupportedLocalAudio {
     private val supportedMimeTypes = setOf(
         "audio/aac",
         "audio/aac-adts",
+        "audio/aiff",
         "audio/amr",
         "audio/amr-wb",
         "audio/flac",
@@ -59,6 +63,7 @@ object SupportedLocalAudio {
         "audio/wave",
         "audio/webm",
         "audio/x-aac",
+        "audio/x-aiff",
         "audio/x-flac",
         "audio/x-m4a",
         "audio/x-mka",

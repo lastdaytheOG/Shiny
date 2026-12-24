@@ -10,6 +10,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.shiny.music.extensions.metadata
+import com.shiny.music.playback.LocalExtractorsFactory
 import com.shiny.music.utils.isLocalMediaId
 
 internal class LosslessMediaFactory(
@@ -18,7 +19,7 @@ internal class LosslessMediaFactory(
     private val resolver: LosslessCandidates,
     private val downloaded: (String) -> Boolean,
     private val selected: (String, FlacInfo?, Boolean) -> Unit,
-    private val normal: DefaultMediaSourceFactory = DefaultMediaSourceFactory(standard),
+    private val normal: DefaultMediaSourceFactory = DefaultMediaSourceFactory(standard, LocalExtractorsFactory()),
     private val saavnFallback: (String) -> PreparedFlac? = { null },
     private val saavnCanStream: () -> Boolean = { false },
 ) : MediaSource.Factory by normal {

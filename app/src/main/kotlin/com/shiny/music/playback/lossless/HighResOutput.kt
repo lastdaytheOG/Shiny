@@ -29,6 +29,14 @@ internal fun losslessBits(format: Format): Int = when (format.sampleMimeType) {
     MimeTypes.AUDIO_FLAC -> format.initializationData.firstNotNullOfOrNull { FlacInfo.parse(it, 0)?.bits } ?: 16
     MimeTypes.AUDIO_ALAC -> format.initializationData.firstOrNull { it.size >= 24 }
         ?.let { it[it.size - 24 + 5].toInt() and 0xFF } ?: 16
+    MimeTypes.AUDIO_RAW -> rawBits(format.pcmEncoding)
+    else -> 16
+}
+
+internal fun rawBits(encoding: Int): Int = when (encoding) {
+    C.ENCODING_PCM_8BIT -> 8
+    C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 24
+    C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN, C.ENCODING_PCM_FLOAT -> 32
     else -> 16
 }
 
@@ -42,21 +50,36 @@ internal class HighResAudioSink(
 
     private var active = standard
     private var pending: Pending? = null
+    private var current: Pending? = null
     private var playing = false
     @Volatile private var skipSilence = false
     @Volatile private var codecSource: Format? = null
     @Volatile private var codecPrecise = false
+    @Volatile private var rawSource: Format? = null
 
-    val outdated: Boolean get() = codecSource?.let { wants(it) != codecPrecise } == true
+    val outdated: Boolean get() {
+        val raw = rawSource
+        return if (raw != null) sinkFor(raw) !== (pending?.sink ?: active)
+        else codecSource?.let { wants(it) != codecPrecise } == true
+    }
 
     fun wants(source: Format): Boolean = !processing() && !skipSilence && losslessBits(source) > 16
 
     fun canReuse(next: Format): Boolean = wants(next) == codecPrecise
 
     fun prepareCodec(source: Format) {
+        rawSource = null
         codecSource = source
         codecPrecise = wants(source)
     }
+
+    fun prepareRaw(source: Format) {
+        codecSource = null
+        codecPrecise = false
+        rawSource = source
+    }
+
+    private fun sinkFor(raw: Format) = if (wants(raw)) precise else standard
 
     private fun both(block: AudioSink.() -> Unit) {
         standard.block()
@@ -69,9 +92,13 @@ internal class HighResAudioSink(
     override fun supportsFormat(format: Format) = getFormatSupport(format) != AudioSink.SINK_FORMAT_UNSUPPORTED
 
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
-        val next = Pending(if (codecPrecise && inputFormat.isFloat()) precise else standard, inputFormat, specifiedBufferSize, outputChannels)
+        val target = rawSource?.let(::sinkFor) ?: if (codecPrecise && inputFormat.isFloat()) precise else standard
+        val next = Pending(target, inputFormat, specifiedBufferSize, outputChannels)
         when {
-            pending == null && next.sink === active -> active.configure(inputFormat, specifiedBufferSize, outputChannels)
+            pending == null && next.sink === active -> {
+                current = next
+                active.configure(inputFormat, specifiedBufferSize, outputChannels)
+            }
             active.hasPendingData() -> pending = next
             else -> start(next)
         }
@@ -81,6 +108,7 @@ internal class HighResAudioSink(
         pending = null
         active.flush()
         active = next.sink
+        current = next
         active.configure(next.format, next.bufferSize, next.channels)
         if (playing) active.play()
     }
@@ -116,10 +144,16 @@ internal class HighResAudioSink(
     override fun flush() {
         both { flush() }
         pending?.let(::start)
+        val raw = rawSource ?: return
+        val playingNow = current ?: return
+        val target = sinkFor(raw)
+        if (target !== active) start(Pending(target, playingNow.format, playingNow.bufferSize, playingNow.channels))
     }
 
     override fun reset() {
         pending = null
+        current = null
+        rawSource = null
         playing = false
         both { reset() }
         active = standard
@@ -167,6 +201,11 @@ internal class HighResAudioRenderer(
     override fun getMediaFormat(format: Format, codecMimeType: String, codecMaxInputSize: Int, codecOperatingRate: Float): MediaFormat {
         sink.prepareCodec(format)
         return super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate)
+    }
+
+    override fun onOutputFormatChanged(format: Format, mediaFormat: MediaFormat?) {
+        if (mediaFormat == null && codec == null && format.sampleMimeType == MimeTypes.AUDIO_RAW) sink.prepareRaw(format)
+        super.onOutputFormatChanged(format, mediaFormat)
     }
 
     override fun flushOrReleaseCodec(): Boolean {

@@ -22,10 +22,13 @@ import com.shiny.music.db.entities.SongArtistMap
 import com.shiny.music.db.entities.SongEntity
 import com.shiny.music.constants.LocalSongsHiddenIdsKey
 import com.shiny.music.constants.LocalSongsScanStampKey
+import com.shiny.music.playback.AiffTags
+import com.shiny.music.playback.readAiffTags
 import com.shiny.music.utils.dataStore
 import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.flow.first
 import timber.log.Timber
+import java.io.FileInputStream
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.LocalDateTime
@@ -333,7 +336,10 @@ constructor(
      */
     private fun playableAudioSelection(): String = buildList {
         add("${MediaStore.Audio.Media.SIZE} > 0")
-        add("${MediaStore.Audio.Media.DURATION} > 0")
+        add(
+            "(${MediaStore.Audio.Media.DURATION} > 0 OR ${MediaStore.Audio.Media.MIME_TYPE} IN ('audio/aiff', 'audio/x-aiff')" +
+                " OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE '%.aif' OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE '%.aif_')",
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             add("${MediaStore.MediaColumns.IS_PENDING} = 0")
         }
@@ -487,23 +493,30 @@ constructor(
                     leftOut += id
                     continue
                 }
-                if (sanitizedMinimumDurationMs > 0L && cursor.getLong(durationIndex) < sanitizedMinimumDurationMs) {
+                val indexedDuration = cursor.getLong(durationIndex)
+                val aiff = if (indexedDuration > 0L) null else readAiff(contentUri)
+                val durationMs = aiff?.durationMs ?: indexedDuration
+                if (durationMs <= 0L) {
                     leftOut += id
                     continue
                 }
-                val artistValue = normalizeArtistName(cursor.getString(artistIndex), unknownArtist)
+                if (sanitizedMinimumDurationMs > 0L && durationMs < sanitizedMinimumDurationMs) {
+                    leftOut += id
+                    continue
+                }
+                val artistValue = normalizeArtistName(aiff?.metadata?.artist?.toString() ?: cursor.getString(artistIndex), unknownArtist)
                 val splitArtists = splitArtistNames(artistValue).ifEmpty { listOf(unknownArtist) }
-                val mediaStoreArtistId = cursor.getLongOrNull(artistIdIndex)
+                val mediaStoreArtistId = cursor.getLongOrNull(artistIdIndex).takeIf { aiff?.metadata?.artist == null }
                 val artists = splitArtists.mapIndexed { index, name ->
                     LocalArtistRecord(
                         id = buildArtistId(mediaStoreArtistId, name, index, splitArtists.size),
                         name = name,
                     )
                 }
-                val mediaStoreAlbumId = cursor.getLongOrNull(albumIdIndex)
-                val albumName = normalizeAlbumName(cursor.getString(albumIndex))
+                val mediaStoreAlbumId = cursor.getLongOrNull(albumIdIndex).takeIf { aiff?.metadata?.albumTitle == null }
+                val albumName = normalizeAlbumName(aiff?.metadata?.albumTitle?.toString() ?: cursor.getString(albumIndex))
                 val title = normalizeTitle(
-                    title = cursor.getString(titleIndex),
+                    title = aiff?.metadata?.title?.toString() ?: cursor.getString(titleIndex),
                     displayName = displayName,
                     fallback = unknownTitle,
                 )
@@ -519,10 +532,10 @@ constructor(
                         )
                     },
                     albumName = albumName,
-                    durationSeconds = (cursor.getLong(durationIndex).coerceAtLeast(0L) / 1000L)
+                    durationSeconds = (durationMs / 1000L)
                         .coerceAtMost(Int.MAX_VALUE.toLong())
                         .toInt(),
-                    year = cursor.getIntOrNull(yearIndex)?.takeIf { it > 0 },
+                    year = (aiff?.metadata?.recordingYear ?: cursor.getIntOrNull(yearIndex))?.takeIf { it > 0 },
                     dateModified = cursor.getLong(dateModifiedIndex)
                         .takeIf { it > 0L }
                         ?.let { LocalDateTime.ofInstant(Instant.ofEpochSecond(it), ZoneId.systemDefault()) },
@@ -558,6 +571,12 @@ constructor(
             fingerprint = "$indexedFiles:$hash:$latest",
         )
     }
+
+    private fun readAiff(uri: Uri): AiffTags? = runCatching {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { file ->
+            FileInputStream(file.fileDescriptor).use(::readAiffTags)
+        }
+    }.onFailure { Timber.tag(TAG).d(it, "Could not read an AIFF header") }.getOrNull()
 
     private fun normalizeTitle(title: String?, displayName: String?, fallback: String): String {
         return title?.trim()?.takeIf { it.isNotBlank() }
@@ -693,7 +712,7 @@ constructor(
          * under the new rules. 2: music-only discovery (skipped sources, speech codecs,
          * MIDI and DRM files dropped from the supported formats).
          */
-        const val FilterVersion = 3
+        const val FilterVersion = 4
         val StorageRootRegex = Regex("^/?(storage/emulated/\\d+|storage/[^/]+|sdcard|mnt/sdcard)(/|$)", RegexOption.IGNORE_CASE)
         val ArtistSeparators = Regex("[,;/&]")
         const val SqlBatchSize = 900

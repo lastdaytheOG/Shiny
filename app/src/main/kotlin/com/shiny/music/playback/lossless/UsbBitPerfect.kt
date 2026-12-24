@@ -65,6 +65,21 @@ internal class UsbBitPerfect(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    fun target(track: AudioFormat): AudioFormat? {
+        if (Build.VERSION.SDK_INT < 34) return null
+        val manager = audioManager ?: return null
+        val usb = findUsbOutput() ?: return null
+        return runCatching {
+            val formats = manager.getSupportedMixerAttributes(usb)
+                .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }.map { it.format }
+            formats.firstOrNull { it.matches(track) } ?: widerEncodings(track.encoding).firstNotNullOfOrNull { encoding ->
+                formats.firstOrNull {
+                    it.encoding == encoding && it.sampleRate == track.sampleRate && it.channelMask == track.channelMask
+                }
+            }
+        }.getOrNull()
+    }
+
     @Synchronized
     fun apply(enabled: Boolean, track: AudioFormat? = null) {
         if (Build.VERSION.SDK_INT < 34) {

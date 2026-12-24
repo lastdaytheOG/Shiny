@@ -49,7 +49,7 @@ data class PlaybackQuality(
     val online: Boolean = false,
     val skippedSources: List<String> = emptyList(),
 ) {
-    val lossless get() = verified && (codec == "FLAC" || codec == "ALAC")
+    val lossless get() = verified && (codec == "FLAC" || codec == "ALAC" || codec == "PCM")
     val rateLabel get() = sampleRate?.let { if (it % 1000 == 0) "${it / 1000} kHz" else "${it / 1000.0} kHz" }
     val bitrateLabel get() = bitrate?.let { (if (estimated) "≈" else "") + "${(it / 1000.0).roundToInt()} kbps" }
     val label get() = label("Hi-Res Lossless", "Lossless", "Checking…")
