@@ -659,6 +659,15 @@ interface DatabaseDao {
     @Query("SELECT * FROM format WHERE id = :id")
     fun format(id: String?): Flow<FormatEntity?>
 
+    @Query("SELECT * FROM format WHERE id IN (:ids)")
+    suspend fun formatsByIds(ids: List<String>): List<FormatEntity>
+
+    @Query("UPDATE format SET loudnessDb = :loudnessDb WHERE id = :id")
+    suspend fun setMeasuredLoudness(id: String, loudnessDb: Double)
+
+    @Query("SELECT MAX(loudnessDb) FROM format WHERE id IN (SELECT id FROM song WHERE albumId = :albumId AND isLocal = 1)")
+    suspend fun loudestInLocalAlbum(albumId: String): Double?
+
     @Transaction
     @Query("SELECT * FROM lyrics WHERE id = :id")
     fun lyrics(id: String?): Flow<LyricsEntity?>

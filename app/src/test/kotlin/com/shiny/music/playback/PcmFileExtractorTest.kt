@@ -17,7 +17,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
 
-class AiffExtractorTest {
+class PcmFileExtractorTest {
     private fun chunk(name: String, body: ByteArray) = ByteArrayOutputStream().also { bytes ->
         DataOutputStream(bytes).apply {
             write(name.toByteArray())
@@ -68,7 +68,7 @@ class AiffExtractorTest {
         val times = mutableListOf<Long>()
         var format: Format? = null
         var map: SeekMap? = null
-        val extractor = AiffExtractor()
+        val extractor = PcmFileExtractor()
         extractor.init(object : ExtractorOutput {
             override fun track(id: Int, type: Int) = object : TrackOutput {
                 override fun format(value: Format) { format = value }
@@ -130,7 +130,7 @@ class AiffExtractorTest {
         val file = File.createTempFile("shiny", ".aiff")
         try {
             file.writeBytes(aiff(ByteArray(44_100 * 4 * 2), 16, tag = id3("TIT2" to "Song", "TPE1" to "Singer", "TALB" to "Album")))
-            val tags = file.inputStream().use(::readAiffTags)!!
+            val tags = file.inputStream().use(::readPcmFileTags)!!
             assertEquals(2_000L, tags.durationMs)
             assertEquals("Song", tags.metadata.title.toString())
             assertEquals("Singer", tags.metadata.artist.toString())
@@ -138,5 +138,46 @@ class AiffExtractorTest {
         } finally {
             file.delete()
         }
+    }
+
+    private fun le(size: Int, block: java.nio.ByteBuffer.() -> Unit) =
+        java.nio.ByteBuffer.allocate(size).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply(block).array()
+
+    private fun riff(name: String, body: ByteArray) =
+        name.toByteArray() + le(4) { putInt(body.size) } + body + ByteArray(body.size and 1)
+
+    private fun wav(audio: ByteArray, type: Int, bytes: Int, vararg extra: ByteArray): ByteArray {
+        val fmt = le(16) {
+            putShort(type.toShort()); putShort(2); putInt(48_000)
+            putInt(48_000 * 2 * bytes); putShort((2 * bytes).toShort()); putShort((bytes * 8).toShort())
+        }
+        val body = "WAVE".toByteArray() + riff("JUNK", ByteArray(28)) + riff("fmt ", fmt) + riff("data", audio) +
+            extra.fold(ByteArray(0)) { all, next -> all + next }
+        return riff("RIFF", body)
+    }
+
+    private fun info(vararg tags: Pair<String, ByteArray>) =
+        riff("LIST", tags.fold("INFO".toByteArray()) { all, (name, value) -> all + riff(name, value + 0) })
+
+    @Test fun readsWavAudioAndBothTagStyles() {
+        val audio = ByteArray(48_000 * 6) { (it * 3).toByte() }
+        val played = play(wav(audio, 1, 3, info("IPRD" to "Älbum".toByteArray(), "INAM" to "Info".toByteArray()), riff("id3 ", id3("TIT2" to "Tagged"))))
+        assertEquals(C.ENCODING_PCM_24BIT, played.format.pcmEncoding)
+        assertArrayEquals(audio, played.audio)
+        assertEquals(1_000_000L, played.map.durationUs)
+        val tags = androidx.media3.common.MediaMetadata.Builder().populateFromMetadata(played.format.metadata!!).build()
+        assertEquals("Älbum", tags.albumTitle.toString())
+        assertEquals("Tagged", tags.title.toString())
+    }
+
+    @Test fun readsLatinInfoTags() {
+        val played = play(wav(ByteArray(800), 1, 2, info("IART" to byteArrayOf('B'.code.toByte(), 0xF6.toByte(), 'b'.code.toByte()))))
+        val tags = androidx.media3.common.MediaMetadata.Builder().populateFromMetadata(played.format.metadata!!).build()
+        assertEquals("Böb", tags.artist.toString())
+    }
+
+    @Test fun leavesCompressedWavToTheStandardReader() {
+        val stream = ByteArrayInputStream(wav(ByteArray(800), 6, 1))
+        assertFalse(PcmFileExtractor().sniff(DefaultExtractorInput({ b, o, n -> stream.read(b, o, n) }, 0, 2_000)))
     }
 }

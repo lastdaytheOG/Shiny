@@ -106,12 +106,8 @@ internal class LosslessDataSource(
                 val info = if (ready.codec == "AAC") {
                     ready.info ?: throw IOException("Invalid AAC stream")
                 } else {
-                    val parsed = ready.info ?: FlacInfo.parseAny(ready.bytes, track.duration, acceptAlac = true)
+                    ready.info ?: FlacInfo.parseAny(ready.bytes, track.duration, acceptAlac = true)
                         ?: throw IOException("Invalid lossless stream")
-                    if (online && parsed.codec == "ALAC" && !hasAlacDecoder()) {
-                        throw IOException("ALAC decoder unavailable")
-                    }
-                    parsed
                 }
                 buffered = ready
                 entityTag = ready.tag
@@ -276,19 +272,7 @@ internal class LosslessDataSource(
         if (!usingPrefix) selected?.close()
         usingPrefix = false
     }
-
-    companion object {
-        internal val alacDecoderSupported: Boolean by lazy {
-            runCatching {
-                android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
-                    !info.isEncoder && info.supportedTypes.any { it.equals("audio/alac", ignoreCase = true) }
-                }
-            }.getOrDefault(false)
-        }
-    }
 }
-
-internal fun hasAlacDecoder(): Boolean = LosslessDataSource.alacDecoderSupported
 
 internal fun localAlac(context: Context, uri: Uri, seconds: Int): FlacInfo? {
     val extractor = android.media.MediaExtractor()
@@ -297,7 +281,6 @@ internal fun localAlac(context: Context, uri: Uri, seconds: Int): FlacInfo? {
         for (index in 0 until extractor.trackCount) {
             val format = extractor.getTrackFormat(index)
             if (format.getString("mime") != "audio/alac") continue
-            if (android.media.MediaCodecList(0).findDecoderForFormat(format) == null) return null
             val config = format.getByteBuffer("csd-0") ?: return null
             if (config.remaining() !in 24..128) return null
             return FlacInfo.alac(ByteArray(config.remaining()).also { config.get(it) },

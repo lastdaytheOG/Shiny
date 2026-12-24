@@ -705,7 +705,7 @@ internal class JsModuleSource(
     private val modulesDir: File,
     private val cacheDir: File? = null,
     private val outputSupportsLossless: () -> Boolean = { true },
-    private val acceptAlac: () -> Boolean = { hasAlacDecoder() },
+    private val acceptAlac: () -> Boolean = { true },
 ) : FlacProvider {
     override val name = config.name
     override val skipReason: String?
@@ -930,7 +930,7 @@ internal suspend fun probeJsModule(
                 headers = emptyMap(),
                 allowDownload = config.addonAllowDownloads,
                 allowInsecureLocal = config.allowInsecureLocal,
-                acceptAlac = hasAlacDecoder(),
+                acceptAlac = true,
                 proxy = proxy,
             )
         } catch (e: CancellationException) {

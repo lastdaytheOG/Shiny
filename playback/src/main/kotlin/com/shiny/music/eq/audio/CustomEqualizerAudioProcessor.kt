@@ -14,7 +14,7 @@ import kotlin.math.max
 import kotlin.math.pow
 
 /**
- * The equaliser: a cascade of biquads on the 16-bit stream.
+ * The equaliser: a cascade of biquads on the 16-bit or float stream.
  *
  * Three things keep it clean:
  * - **No clicks on change.** A new setting builds a new filter chain that takes over the
@@ -53,6 +53,8 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
     private var abMix = 0.0
     private var abCoef = 0.0
     private var samples = ShortArray(0)
+    private var floats = FloatArray(0)
+    private var isFloat = false
 
     @Synchronized
     fun applyProfile(parametricEQ: ParametricEQ) {
@@ -75,10 +77,13 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
     fun isEnabled(): Boolean = profile != null
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount !in 1..2) {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT ||
+            inputAudioFormat.channelCount !in 1..2
+        ) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
         synchronized(this) {
+            isFloat = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
             sampleRate = inputAudioFormat.sampleRate
             channelCount = inputAudioFormat.channelCount
             fadeLength = max(1, (FADE_SECONDS * sampleRate).toInt())
@@ -110,24 +115,30 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
         if (chain.isFlat && fadeLeft == 0) {
             // Flat and not fading: release scratch buffer and pass the input through cleanly.
             if (samples.isNotEmpty()) samples = ShortArray(0)
+            if (floats.isNotEmpty()) floats = FloatArray(0)
             abMix = abTarget
             out.put(inputBuffer)
             out.flip()
             return
         }
 
-        val frames = size / (2 * channelCount)
+        val width = if (isFloat) 4 else 2
+        val frames = size / (width * channelCount)
         val count = frames * channelCount
-        if (samples.size < count) samples = ShortArray(count)
+        if (isFloat) {
+            if (floats.size < count) floats = FloatArray(count)
+        } else if (samples.size < count) {
+            samples = ShortArray(count)
+        }
         // In bulk: a getShort/putShort per sample cost more than the filters on the phone.
-        inputBuffer.asShortBuffer().get(samples, 0, count)
-        inputBuffer.position(inputBuffer.position() + count * 2)
+        if (isFloat) inputBuffer.asFloatBuffer().get(floats, 0, count) else inputBuffer.asShortBuffer().get(samples, 0, count)
+        inputBuffer.position(inputBuffer.position() + count * width)
         var at = 0
         for (frame in 0 until frames) {
             abMix = abTarget + (abMix - abTarget) * abCoef
             if (channelCount == 2) {
-                val inL = samples[at] / 32_768.0
-                val inR = samples[at + 1] / 32_768.0
+                val inL = load(at)
+                val inR = load(at + 1)
                 var l = runLeft(chain, inL)
                 var r = runRight(chain, inR)
                 val old = previous
@@ -139,10 +150,10 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
                 }
                 l += (inL - l) * abMix
                 r += (inR - r) * abMix
-                samples[at++] = toPcm(l)
-                samples[at++] = toPcm(r)
+                store(at++, l)
+                store(at++, r)
             } else {
-                val x = samples[at] / 32_768.0
+                val x = load(at)
                 var y = runLeft(chain, x)
                 val old = previous
                 if (fadeLeft > 0 && old != null) {
@@ -150,11 +161,11 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
                     if (--fadeLeft == 0) previous = null
                 }
                 y += (x - y) * abMix
-                samples[at++] = toPcm(y)
+                store(at++, y)
             }
         }
-        out.asShortBuffer().put(samples, 0, count)
-        out.position(out.position() + count * 2)
+        if (isFloat) out.asFloatBuffer().put(floats, 0, count) else out.asShortBuffer().put(samples, 0, count)
+        out.position(out.position() + count * width)
         if (fadeLeft == 0) previous = null
         out.flip()
     }
@@ -209,6 +220,12 @@ class CustomEqualizerAudioProcessor : BaseAudioProcessor() {
         val gain = 10.0.pow((eq.preamp - headroomDb) / 20.0)
         Timber.tag(TAG).d("EQ: %d bands, preamp %.1f dB, headroom %.1f dB", filters.size, eq.preamp, headroomDb)
         return Chain(filters, gain, headroomDb)
+    }
+
+    private fun load(at: Int): Double = if (isFloat) floats[at].toDouble() else samples[at] / 32_768.0
+
+    private fun store(at: Int, x: Double) {
+        if (isFloat) floats[at] = x.toFloat() else samples[at] = toPcm(x)
     }
 
     private fun toPcm(x: Double): Short {

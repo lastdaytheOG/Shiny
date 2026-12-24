@@ -306,7 +306,7 @@ internal class AddonSource(
     private val config: ProviderSettings,
     directory: File? = null,
     private val outputSupportsLossless: () -> Boolean = { true },
-    private val acceptAlac: () -> Boolean = { hasAlacDecoder() },
+    private val acceptAlac: () -> Boolean = { true },
 ) : FlacProvider {
     override val name = config.name
     override val skipReason: String?
@@ -633,7 +633,7 @@ internal suspend fun probeLosslessSource(
                             headers = headers,
                             allowDownload = manifest.allowDownloads,
                             allowInsecureLocal = config.allowInsecureLocal,
-                            acceptAlac = hasAlacDecoder(),
+                            acceptAlac = true,
                             proxy = proxy,
                         )
                     }

@@ -63,6 +63,8 @@ import com.shiny.music.playback.lossless.LosslessQualityCeilingKey
 import com.shiny.music.playback.lossless.LosslessSelectionMode
 import com.shiny.music.playback.lossless.LosslessSelectionModeKey
 import com.shiny.music.playback.lossless.QualityCeiling
+import com.shiny.music.playback.lossless.AlacRenderer
+import com.shiny.music.playback.lossless.FloatEffects
 import com.shiny.music.playback.lossless.IntegerPcmTrack
 import com.shiny.music.playback.lossless.UsbBitPerfect
 import com.shiny.music.playback.lossless.rawBits
@@ -624,9 +626,10 @@ class MusicService :
         usbBitPerfect.apply(cachedBitPerfectUsb, audioRoutes[player]?.format())
     }
 
-    private fun processesAudio(): Boolean {
+    private fun changesSpeed(): Boolean {
         val fx = com.shiny.music.eq.fx.SoundFxEngine
-        return fx.eqActive.value || fx.enabled.value && fxNeedsProcessing(fx.settings.value)
+        val settings = fx.settings.value
+        return fx.enabled.value && (settings.speed != 1f || settings.playerPitch != 1f)
     }
 
     internal fun canSaveFlac(id: String): Boolean =
@@ -1546,10 +1549,7 @@ class MusicService :
         combine(
             com.shiny.music.eq.fx.SoundFxEngine.settings,
             com.shiny.music.eq.fx.SoundFxEngine.enabled,
-            com.shiny.music.eq.fx.SoundFxEngine.eqActive,
-            instantSilenceSkipEnabled,
-            dataStore.data.map { it.getOrNull(SkipSilenceKey) ?: false }.distinctUntilChanged(),
-        ) { _, _, _, _, skip -> processesAudio() || skip }
+        ) { _, _ -> changesSpeed() }
             .combine(_playerFlow) { processed, current -> processed to current }
             .distinctUntilChanged()
             .collectLatest(scope) { (_, current) ->
@@ -3035,6 +3035,63 @@ class MusicService :
         startRadioSeamlessly()
     }
 
+    private val loudnessTried = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private var loudnessJob: Job? = null
+    private var gainJob: Job? = null
+    private var gainSongId: String? = null
+    private var gainTarget = 0
+
+    private fun measureLocalLoudness() {
+        val next = player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let(player::getMediaItemAt)
+        val ids = listOfNotNull(player.currentMediaItem?.mediaId, next?.mediaId).filter { it.isLocalMediaId() && it !in loudnessTried }
+        if (ids.isEmpty()) return
+        val running = loudnessJob
+        loudnessJob = resolveScope.launch {
+            running?.join()
+            if (dataStore.data.first().getOrNull(AudioNormalizationKey) == false) return@launch
+            for (id in ids) {
+                if (!loudnessTried.add(id)) continue
+                try {
+                    if (database.formatsByIds(listOf(id)).firstOrNull()?.loudnessDb != null) continue
+                    val lufs = LocalLoudness.measure(this@MusicService, id.toUri()) { isActive } ?: continue
+                    database.setMeasuredLoudness(id, lufs - LocalLoudness.STREAMING_LUFS)
+                    Timber.tag(TAG).d("Measured a local song at %.1f LUFS", lufs)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.tag(TAG).d(e, "Could not measure a local song")
+                }
+            }
+        }
+    }
+
+    private fun applyGain(songId: String, target: Int) {
+        val enhancer = loudnessEnhancer ?: return
+        if (gainSongId == songId && gainTarget == target && (gainJob?.isActive == true || enhancer.enabled)) return
+        val from = if (gainSongId == songId) gainTarget else target
+        gainJob?.cancel()
+        gainSongId = songId
+        gainTarget = target
+        val steps = if (player.isPlaying) (kotlin.math.abs(target - from) / GAIN_STEP_MB).coerceAtMost(40) else 0
+        enhancer.setTargetGain(if (steps > 0) from else target)
+        enhancer.enabled = true
+        if (steps == 0) return
+        gainJob = scope.launch {
+            for (step in 1..steps) {
+                delay(50)
+                if (loudnessEnhancer !== enhancer) return@launch
+                runCatching { enhancer.setTargetGain(from + (target - from) * step / steps) }
+            }
+        }
+    }
+
+    private fun clearGain(songId: String?) {
+        gainJob?.cancel()
+        gainSongId = songId
+        gainTarget = 0
+        loudnessEnhancer?.enabled = false
+    }
+
     private fun setupLoudnessEnhancer() {
         val audioSessionId = player.audioSessionId
 
@@ -3059,6 +3116,10 @@ class MusicService :
                 val currentMediaId = withContext(Dispatchers.Main) {
                     player.currentMediaItem?.mediaId
                 }
+                val albumId = withContext(Dispatchers.Main) {
+                    player.currentMediaItem?.takeIf { it.mediaId.isLocalMediaId() && playsAlbumInOrder() && currentFileHasAlbumTag() }
+                        ?.metadata?.album?.id
+                }
 
                 val normalizeAudio = withContext(Dispatchers.IO) {
                     dataStore.data.map { it.getOrNull(AudioNormalizationKey) ?: true }.first()
@@ -3072,19 +3133,23 @@ class MusicService :
                     Timber.tag(TAG).d("Audio normalization enabled: $normalizeAudio")
                     Timber.tag(TAG).d("Format loudnessDb: ${format?.loudnessDb}, perceptualLoudnessDb: ${format?.perceptualLoudnessDb}")
 
-                    val loudness = format?.loudnessDb ?: format?.perceptualLoudnessDb
+                    val ownLoudness = format?.loudnessDb ?: format?.perceptualLoudnessDb
+                    val loudness = ownLoudness?.let { own ->
+                        albumId?.let { withContext(Dispatchers.IO) { database.loudestInLocalAlbum(it) } } ?: own
+                    }
 
                     withContext(Dispatchers.Main) {
-                        val gainDb = loudness?.let { -it.toFloat() } ?: replayGainDb()
-                        if (gainDb != null && player.currentMediaItem?.mediaId == currentMediaId) {
+                        if (player.currentMediaItem?.mediaId != currentMediaId) return@withContext
+                        val measuredDb = loudness?.let { -it.toFloat() }
+                        val gainDb = if (currentMediaId.isLocalMediaId()) replayGainDb() ?: measuredDb else measuredDb ?: replayGainDb()
+                        if (gainDb != null) {
                             val targetGain = (gainDb * 100).toInt()
                             val clampedGain = targetGain.coerceIn(MIN_GAIN_MB, MAX_GAIN_MB)
 
                             Timber.tag(TAG).d("Calculated raw normalization gain: $targetGain mB")
 
                             try {
-                                loudnessEnhancer?.setTargetGain(clampedGain)
-                                loudnessEnhancer?.enabled = true
+                                applyGain(currentMediaId, clampedGain)
                                 Timber.tag(TAG).i("LoudnessEnhancer gain applied: $clampedGain mB")
                             } catch (e: Exception) {
                                 Timber.tag(TAG).e(e, "Failed to apply loudness enhancement")
@@ -3092,13 +3157,13 @@ class MusicService :
                                 releaseLoudnessEnhancer()
                             }
                         } else {
-                            loudnessEnhancer?.enabled = false
+                            clearGain(currentMediaId)
                             Timber.tag(TAG).w("Normalization enabled but no loudness data available - no normalization applied")
                         }
                     }
                 } else {
                     withContext(Dispatchers.Main) {
-                        loudnessEnhancer?.enabled = false
+                        clearGain(currentMediaId)
                         Timber.tag(TAG).d("setupLoudnessEnhancer: normalization disabled or mediaId unavailable")
                     }
                 }
@@ -3169,6 +3234,7 @@ class MusicService :
         onTracksChanged(player.currentTracks)
         preloadUpcomingItems()
         setupLoudnessEnhancer()
+        measureLocalLoudness()
 
         discordUpdateJob?.cancel()
 
@@ -4289,7 +4355,11 @@ class MusicService :
                         ),
                     ).build()
                 val precise = sink().setEnableFloatOutput(true).setEnableAudioTrackPlaybackParams(true).build()
-                return HighResAudioSink(standard, precise, ::processesAudio).also(route::attach)
+                val effects = FloatEffects(
+                    listOf(eqProcessor, silenceProcessor),
+                    listOf(com.shiny.music.eq.fx.SoundFxAudioProcessor()),
+                )
+                return HighResAudioSink(standard, precise, effects, ::changesSpeed).also(route::attach)
             }
 
             override fun buildAudioRenderers(
@@ -4302,8 +4372,10 @@ class MusicService :
                 eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener,
                 out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>,
             ) {
+                val alac = AlacRenderer(eventHandler, eventListener, audioSink as HighResAudioSink)
                 out += HighResAudioRenderer(context, codecAdapterFactory, mediaCodecSelector, enableDecoderFallback,
-                    eventHandler, eventListener, audioSink as HighResAudioSink)
+                    eventHandler, eventListener, audioSink)
+                out += alac
             }
         }
 
@@ -5349,6 +5421,7 @@ class MusicService :
         private const val HEADLESS_STOP_GRACE_MS = 600L
 
         private const val MAX_GAIN_MB = 300 
+        private const val GAIN_STEP_MB = 25
         private const val MIN_GAIN_MB = -1500 
 
         private const val TAG = "MusicService"

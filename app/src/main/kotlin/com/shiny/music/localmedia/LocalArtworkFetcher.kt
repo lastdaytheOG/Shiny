@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
+import androidx.media3.common.MediaMetadata
 import coil3.ImageLoader
 import coil3.asImage
 import coil3.decode.DataSource
@@ -22,6 +23,8 @@ import com.shiny.music.artwork.ArtworkMatcher
 import com.shiny.music.artwork.ArtworkQuery
 import com.shiny.music.artwork.Artworks
 import com.shiny.music.constants.LocalCoversOnlineKey
+import com.shiny.music.playback.openLocalAudio
+import com.shiny.music.playback.readPcmFileTags
 import com.shiny.music.utils.dataStore
 import com.shiny.music.utils.get
 import kotlinx.coroutines.Dispatchers
@@ -77,8 +80,11 @@ class LocalArtworkFetcher(
                     release()
                 }
             }
-        }.getOrNull()
+        }.getOrNull() ?: ownTags(id)?.artworkData?.let { decodeSampled(it, target) }
     }
+
+    private fun ownTags(id: Long): MediaMetadata? =
+        runCatching { context.openLocalAudio(audioUri(id), ::readPcmFileTags)?.metadata }.getOrNull()
 
     private fun fromLegacyAlbumArt(target: Int): Bitmap? = runCatching {
         context.contentResolver.openInputStream(original)?.use { it.readBytes() }?.let { decodeSampled(it, target) }
@@ -118,13 +124,15 @@ class LocalArtworkFetcher(
             null,
         )?.use { c ->
             if (!c.moveToFirst()) return@use null
-            val title = c.getString(0)?.trim().orEmpty()
-            val artist = c.getString(1)?.trim()?.takeUnless { it.isBlank() || it.equals("<unknown>", true) }
+            val indexedArtist = c.getString(1)?.trim()?.takeUnless { it.isBlank() || it.equals("<unknown>", true) }
+            val own = if (indexedArtist == null) ownTags(id) else null
+            val title = (own?.title?.toString() ?: c.getString(0))?.trim().orEmpty()
+            val artist = indexedArtist ?: own?.artist?.toString()?.trim()?.takeUnless(String::isBlank)
             if (title.isBlank() || artist == null) return@use null
             ArtworkQuery(
                 title = title,
                 artists = artist.split(ArtistSeparators).map(String::trim).filter(String::isNotBlank),
-                album = c.getString(2)?.trim()?.takeUnless { it.isBlank() || it.equals("<unknown>", true) },
+                album = (own?.albumTitle?.toString() ?: c.getString(2))?.trim()?.takeUnless { it.isBlank() || it.equals("<unknown>", true) },
                 durationSeconds = (c.getLong(3) / 1000L).toInt(),
             )
         }

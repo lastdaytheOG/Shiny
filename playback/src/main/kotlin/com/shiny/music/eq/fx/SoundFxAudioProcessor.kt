@@ -108,12 +108,16 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
     private var behindMaxCoef = 0f
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount !in 1..2) {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT ||
+            inputAudioFormat.channelCount !in 1..2
+        ) {
             // Nothing Shiny plays gets here in another format; if it ever does, stay out of the way.
             return AudioProcessor.AudioFormat.NOT_SET
         }
         sampleRate = inputAudioFormat.sampleRate
         inChannels = inputAudioFormat.channelCount
+        isFloat = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+        sampleBytes = if (isFloat) 4 else 2
         sendLowCut.setHighPass(sampleRate, 180.0)
         limiter.configure(sampleRate)
         itdMaxSamples = (ITD_MAX_SECONDS * sampleRate).toFloat()
@@ -131,13 +135,13 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         abMix.setTime(0.02f, sampleRate)
         goIdle()
         // Mono is widened to stereo: 8D and reverb need two ears.
-        return AudioProcessor.AudioFormat(sampleRate, 2, C.ENCODING_PCM_16BIT)
+        return AudioProcessor.AudioFormat(sampleRate, 2, inputAudioFormat.encoding)
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
-        val frames = inputBuffer.remaining() / (2 * inChannels)
+        val frames = inputBuffer.remaining() / (sampleBytes * inChannels)
         if (frames == 0) return
-        val out = replaceOutputBuffer(frames * 4)
+        val out = replaceOutputBuffer(frames * 2 * sampleBytes)
         SoundFxEngine.lastAudioNanos = System.nanoTime()
         // With the Equaliser off, every target is the neutral one and this glides to a copy.
         val on = SoundFxEngine.enabled.value
@@ -157,6 +161,7 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
     }
 
     private fun copyThrough(input: ByteBuffer, out: ByteBuffer, frames: Int) {
+        if (isFloat) return copyFloats(input, out, frames)
         if (inChannels == 2) {
             val sb = input.asShortBuffer()
             val n = frames * 2
@@ -184,25 +189,59 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         SoundFxEngine.liveLevel = 0.25f
     }
 
+    private fun copyFloats(input: ByteBuffer, out: ByteBuffer, frames: Int) {
+        val source = input.asFloatBuffer()
+        val step = max(1, frames / 16)
+        var peak = 0f
+        for (frame in 0 until frames step step) peak = max(peak, abs(source.get(frame * inChannels)))
+        liveEnv = peak + (liveEnv - peak) * 0.72f
+        SoundFxEngine.liveLevel = liveEnv.coerceIn(0f, 1f)
+        if (inChannels == 2) {
+            out.put(input)
+        } else {
+            repeat(frames) {
+                val v = input.getFloat()
+                out.putFloat(v)
+                out.putFloat(v)
+            }
+        }
+    }
+
     // Samples move in and out in bulk: a ByteBuffer getShort/putShort per sample, with its
     // bounds and byte-order checks, cost more than the effects themselves on the phone.
     private var inSamples = ShortArray(0)
     private var outSamples = ShortArray(0)
+    private var inFloats = FloatArray(0)
+    private var outFloats = FloatArray(0)
+    private var isFloat = false
+    private var sampleBytes = 2
+
+    private fun load(at: Int): Float = if (isFloat) inFloats[at] else inSamples[at] * FROM_PCM
+
+    private fun store(at: Int, x: Float) {
+        if (isFloat) outFloats[at] = x else outSamples[at] = toPcm(x)
+    }
 
     private fun process(input: ByteBuffer, out: ByteBuffer, frames: Int) {
         if (sampleRate <= 0) return copyThrough(input, out, frames)
         val inCount = frames * inChannels
-        if (inSamples.size < inCount) inSamples = ShortArray(inCount)
-        if (outSamples.size < frames * 2) outSamples = ShortArray(frames * 2)
-        input.asShortBuffer().get(inSamples, 0, inCount)
-        input.position(input.position() + inCount * 2)
+        if (isFloat) {
+            if (inFloats.size < inCount) inFloats = FloatArray(inCount)
+            if (outFloats.size < frames * 2) outFloats = FloatArray(frames * 2)
+            input.asFloatBuffer().get(inFloats, 0, inCount)
+        } else {
+            if (inSamples.size < inCount) inSamples = ShortArray(inCount)
+            if (outSamples.size < frames * 2) outSamples = ShortArray(frames * 2)
+            input.asShortBuffer().get(inSamples, 0, inCount)
+        }
+        input.position(input.position() + inCount * sampleBytes)
         var readAt = 0
         var writeAt = 0
         for (frame in 0 until frames) {
             if (blockCounter-- <= 0) updateBlock()
 
-            val inL = inSamples[readAt++] * FROM_PCM
-            val inR = if (inChannels == 2) inSamples[readAt++] * FROM_PCM else inL
+            val inL = load(readAt++)
+            val inR = if (inChannels == 2) load(readAt++) else inL
 
             // Mid/side: width + mono downmix, 8D moves the mid.
             val mid = (inL + inR) * 0.5f
@@ -330,11 +369,11 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
                 r += (inR - r) * a
             }
 
-            outSamples[writeAt++] = toPcm(l)
-            outSamples[writeAt++] = toPcm(r)
+            store(writeAt++, l)
+            store(writeAt++, r)
         }
-        out.asShortBuffer().put(outSamples, 0, writeAt)
-        out.position(out.position() + writeAt * 2)
+        if (isFloat) out.asFloatBuffer().put(outFloats, 0, writeAt) else out.asShortBuffer().put(outSamples, 0, writeAt)
+        out.position(out.position() + writeAt * sampleBytes)
         SoundFxEngine.loudnessReductionDb = currentReductionDb
         SoundFxEngine.liveLevel = liveEnv.coerceIn(0f, 1f)
     }
@@ -455,6 +494,8 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         crossfeedDelayR = null
         inSamples = ShortArray(0)
         outSamples = ShortArray(0)
+        inFloats = FloatArray(0)
+        outFloats = FloatArray(0)
         crossfeedL.clear(); crossfeedR.clear()
         sendLowCut.clear()
         wetToneL.clear(); wetToneR.clear()
@@ -514,6 +555,8 @@ class SoundFxAudioProcessor : BaseAudioProcessor() {
         crossfeedDelayR = null
         inSamples = ShortArray(0)
         outSamples = ShortArray(0)
+        inFloats = FloatArray(0)
+        outFloats = FloatArray(0)
         idle = true
     }
 

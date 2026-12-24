@@ -44,7 +44,7 @@ class SilenceDetectorAudioProcessor(
         channelCount = inputAudioFormat.channelCount
         encoding = inputAudioFormat.encoding
 
-        if (encoding != C.ENCODING_PCM_16BIT) {
+        if (encoding != C.ENCODING_PCM_16BIT && encoding != C.ENCODING_PCM_FLOAT) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
         minSilentFrames = if (sampleRate > 0) minSilenceDurationUs * sampleRate / 1_000_000L else Long.MAX_VALUE
@@ -79,8 +79,8 @@ class SilenceDetectorAudioProcessor(
      * very first sample checked, where the old frame-by-frame scan read every sample.
      */
     private fun detectSilence(inputBuffer: ByteBuffer) {
-        val samples = inputBuffer.duplicate().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-        val frameCount = samples.remaining() / channelCount
+        val samples = inputBuffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        val frameCount = samples.remaining() / (channelCount * if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2)
         if (frameCount == 0) return
         var leading = 0
         while (leading < frameCount && !isLoud(samples, leading)) leading++
@@ -98,10 +98,16 @@ class SilenceDetectorAudioProcessor(
         addSilentFrames(trailing.toLong())
     }
 
-    private fun isLoud(samples: java.nio.ShortBuffer, frame: Int): Boolean {
+    private fun isLoud(samples: ByteBuffer, frame: Int): Boolean {
+        val start = samples.position()
         val base = frame * channelCount
         for (c in 0 until channelCount) {
-            if (abs(samples.get(base + c).toInt()) >= silenceThreshold) return true
+            val level = if (encoding == C.ENCODING_PCM_FLOAT) {
+                abs(samples.getFloat(start + (base + c) * 4)) * 32_768f
+            } else {
+                abs(samples.getShort(start + (base + c) * 2).toInt()).toFloat()
+            }
+            if (level >= silenceThreshold) return true
         }
         return false
     }

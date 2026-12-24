@@ -197,6 +197,7 @@ class PcmFrames(private val bytes: ByteBuffer, private val channels: Int, privat
     private val width = when (encoding) {
         AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_32BIT -> 4
         AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
+        AudioFormat.ENCODING_PCM_8BIT -> 1
         else -> 2
     }
     private val start = bytes.position()
@@ -209,7 +210,10 @@ class PcmFrames(private val bytes: ByteBuffer, private val channels: Int, privat
         return sum / channels
     }
 
+    fun at(frame: Int, channel: Int): Float = sample(start + (frame * channels + channel) * width)
+
     private fun sample(at: Int): Float = when (encoding) {
+        AudioFormat.ENCODING_PCM_8BIT -> ((bytes.get(at).toInt() and 0xff) - 128) / 128f
         AudioFormat.ENCODING_PCM_FLOAT -> bytes.getFloat(at)
         AudioFormat.ENCODING_PCM_32BIT -> bytes.getInt(at) / 2_147_483_648f
         AudioFormat.ENCODING_PCM_24BIT_PACKED ->

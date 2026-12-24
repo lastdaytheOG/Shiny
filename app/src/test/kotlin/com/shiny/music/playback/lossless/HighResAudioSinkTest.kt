@@ -35,7 +35,8 @@ class HighResAudioSinkTest {
     private val standard = Fake()
     private val precise = Fake()
     private var processing = false
-    private val output = HighResAudioSink(standard.sink, precise.sink) { processing }
+    private val effects = FloatEffects()
+    private val output = HighResAudioSink(standard.sink, precise.sink, effects) { processing }
 
     private fun flac(bits: Int) = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_FLAC).setInitializationData(listOf(
         ByteArray(42).apply {
@@ -68,7 +69,7 @@ class HighResAudioSinkTest {
         assertFalse(output.wants(flac(24)))
         processing = false
         output.setSkipSilenceEnabled(true)
-        assertFalse(output.wants(flac(24)))
+        assertTrue(output.wants(flac(24)))
     }
 
     @Test fun finishesTheOldSongBeforeChangingOutput() {

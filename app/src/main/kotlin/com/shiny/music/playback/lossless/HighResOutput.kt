@@ -20,10 +20,7 @@ import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
-import com.shiny.music.eq.fx.SoundFxEngine
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import kotlin.math.abs
 
 internal fun losslessBits(format: Format): Int = when (format.sampleMimeType) {
     MimeTypes.AUDIO_FLAC -> format.initializationData.firstNotNullOfOrNull { FlacInfo.parse(it, 0)?.bits } ?: 16
@@ -35,15 +32,16 @@ internal fun losslessBits(format: Format): Int = when (format.sampleMimeType) {
 
 internal fun rawBits(encoding: Int): Int = when (encoding) {
     C.ENCODING_PCM_8BIT -> 8
-    C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 24
-    C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN, C.ENCODING_PCM_FLOAT -> 32
+    C.ENCODING_PCM_24BIT -> 24
+    C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 32
     else -> 16
 }
 
-/** Sends untouched >16-bit audio to a float track. Everything else keeps the 16-bit sink, whose processors need it. */
+/** Sends >16-bit audio through [FloatEffects] to a float track. Everything else, and changed speed or pitch, keeps the 16-bit sink. */
 internal class HighResAudioSink(
     private val standard: AudioSink,
     private val precise: AudioSink,
+    private val effects: FloatEffects = FloatEffects(),
     private val processing: () -> Boolean,
 ) : ForwardingAudioSink(standard) {
     private class Pending(val sink: AudioSink, val format: Format, val bufferSize: Int, val channels: IntArray?)
@@ -56,6 +54,7 @@ internal class HighResAudioSink(
     @Volatile private var codecSource: Format? = null
     @Volatile private var codecPrecise = false
     @Volatile private var rawSource: Format? = null
+    private var output: ByteBuffer? = null
 
     val outdated: Boolean get() {
         val raw = rawSource
@@ -63,7 +62,7 @@ internal class HighResAudioSink(
         else codecSource?.let { wants(it) != codecPrecise } == true
     }
 
-    fun wants(source: Format): Boolean = !processing() && !skipSilence && losslessBits(source) > 16
+    fun wants(source: Format): Boolean = !processing() && losslessBits(source) > 16
 
     fun canReuse(next: Format): Boolean = wants(next) == codecPrecise
 
@@ -96,8 +95,7 @@ internal class HighResAudioSink(
         val next = Pending(target, inputFormat, specifiedBufferSize, outputChannels)
         when {
             pending == null && next.sink === active -> {
-                current = next
-                active.configure(inputFormat, specifiedBufferSize, outputChannels)
+                configureActive(next, restart = false)
             }
             active.hasPendingData() -> pending = next
             else -> start(next)
@@ -106,11 +104,19 @@ internal class HighResAudioSink(
 
     private fun start(next: Pending) {
         pending = null
+        output = null
         active.flush()
         active = next.sink
-        current = next
-        active.configure(next.format, next.bufferSize, next.channels)
+        configureActive(next, restart = true)
         if (playing) active.play()
+    }
+
+    private fun configureActive(next: Pending, restart: Boolean) {
+        current = next
+        if (active !== precise) return active.configure(next.format, next.bufferSize, next.channels)
+        val channels = effects.configure(next.format, restart)
+        val format = next.format.buildUpon().setPcmEncoding(C.ENCODING_PCM_FLOAT).setChannelCount(channels).build()
+        precise.configure(format, 0, next.channels.takeIf { channels == next.format.channelCount })
     }
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
@@ -119,16 +125,12 @@ internal class HighResAudioSink(
             if (!active.isEnded) return false
             start(it)
         }
-        if (active === precise) meter(buffer)
-        return active.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
-    }
-
-    private fun meter(buffer: ByteBuffer) {
-        val samples = buffer.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer()
-        var peak = 0f
-        for (at in 0 until samples.remaining() step maxOf(1, samples.remaining() / 32)) peak = maxOf(peak, abs(samples.get(at)))
-        SoundFxEngine.liveLevel = (peak + (SoundFxEngine.liveLevel - peak) * 0.72f).coerceIn(0f, 1f)
-        SoundFxEngine.lastAudioNanos = System.nanoTime()
+        if (active !== precise) return active.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        val processed = output ?: effects.process(buffer, presentationTimeUs).also { output = it }
+        if (processed.hasRemaining() && !precise.handleBuffer(processed, effects.outputTimeUs, encodedAccessUnitCount)) return false
+        output = null
+        buffer.position(buffer.limit())
+        return true
     }
 
     override fun play() {
@@ -142,7 +144,9 @@ internal class HighResAudioSink(
     }
 
     override fun flush() {
+        output = null
         both { flush() }
+        effects.flush()
         pending?.let(::start)
         val raw = rawSource ?: return
         val playingNow = current ?: return
@@ -155,7 +159,9 @@ internal class HighResAudioSink(
         current = null
         rawSource = null
         playing = false
+        output = null
         both { reset() }
+        effects.reset()
         active = standard
         codecSource = null
         codecPrecise = false
@@ -163,11 +169,16 @@ internal class HighResAudioSink(
 
     override fun setSkipSilenceEnabled(skipSilenceEnabled: Boolean) {
         skipSilence = skipSilenceEnabled
+        effects.skipSilence = skipSilenceEnabled
         both { setSkipSilenceEnabled(skipSilenceEnabled) }
     }
 
     override fun getSkipSilenceEnabled() = skipSilence
-    override fun getCurrentPositionUs(sourceEnded: Boolean) = active.getCurrentPositionUs(sourceEnded)
+    override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
+        val position = active.getCurrentPositionUs(sourceEnded)
+        return if (active !== precise || position == AudioSink.CURRENT_POSITION_NOT_SET) position else effects.mediaTimeUs(position)
+    }
+
     override fun handleDiscontinuity() = active.handleDiscontinuity()
     override fun playToEndOfStream() = active.playToEndOfStream()
     override fun isEnded() = active.isEnded

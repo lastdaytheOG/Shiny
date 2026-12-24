@@ -22,13 +22,14 @@ import com.shiny.music.db.entities.SongArtistMap
 import com.shiny.music.db.entities.SongEntity
 import com.shiny.music.constants.LocalSongsHiddenIdsKey
 import com.shiny.music.constants.LocalSongsScanStampKey
-import com.shiny.music.playback.AiffTags
-import com.shiny.music.playback.readAiffTags
+import com.shiny.music.playback.LocalFileTags
+import com.shiny.music.playback.isPcmFile
+import com.shiny.music.playback.openLocalAudio
+import com.shiny.music.playback.readPcmFileTags
 import com.shiny.music.utils.dataStore
 import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.flow.first
 import timber.log.Timber
-import java.io.FileInputStream
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.LocalDateTime
@@ -198,6 +199,8 @@ constructor(
                 }
             }
 
+            val measured = scannedIds.chunked(SqlBatchSize).flatMap { formatsByIds(it) }
+                .filter { it.loudnessDb != null }.associateBy(FormatEntity::id)
             snapshot.tracks.forEach { track ->
                 val existingSong = existingSongs[track.id]?.song
                 insert(
@@ -231,7 +234,7 @@ constructor(
                         bitrate = 0,
                         sampleRate = null,
                         contentLength = track.sizeBytes,
-                        loudnessDb = null,
+                        loudnessDb = measured[track.id]?.takeIf { it.contentLength == track.sizeBytes }?.loudnessDb,
                         perceptualLoudnessDb = null,
                         playbackUrl = null,
                     ),
@@ -494,8 +497,8 @@ constructor(
                     continue
                 }
                 val indexedDuration = cursor.getLong(durationIndex)
-                val aiff = if (indexedDuration > 0L) null else readAiff(contentUri)
-                val durationMs = aiff?.durationMs ?: indexedDuration
+                val own = if (indexedDuration <= 0L || isPcmFile(displayName)) readTags(contentUri) else null
+                val durationMs = indexedDuration.takeIf { it > 0L } ?: own?.durationMs ?: 0L
                 if (durationMs <= 0L) {
                     leftOut += id
                     continue
@@ -504,19 +507,23 @@ constructor(
                     leftOut += id
                     continue
                 }
-                val artistValue = normalizeArtistName(aiff?.metadata?.artist?.toString() ?: cursor.getString(artistIndex), unknownArtist)
+                val ownArtist = own?.metadata?.artist?.toString()?.takeIf(String::isNotBlank)
+                val ownAlbum = own?.metadata?.albumTitle?.toString()?.takeIf(String::isNotBlank)
+                val artistValue = normalizeArtistName(ownArtist ?: cursor.getString(artistIndex), unknownArtist)
                 val splitArtists = splitArtistNames(artistValue).ifEmpty { listOf(unknownArtist) }
-                val mediaStoreArtistId = cursor.getLongOrNull(artistIdIndex).takeIf { aiff?.metadata?.artist == null }
+                val mediaStoreArtistId = cursor.getLongOrNull(artistIdIndex)
+                    .takeIf { ownArtist == null || ownArtist == cursor.getString(artistIndex) }
                 val artists = splitArtists.mapIndexed { index, name ->
                     LocalArtistRecord(
                         id = buildArtistId(mediaStoreArtistId, name, index, splitArtists.size),
                         name = name,
                     )
                 }
-                val mediaStoreAlbumId = cursor.getLongOrNull(albumIdIndex).takeIf { aiff?.metadata?.albumTitle == null }
-                val albumName = normalizeAlbumName(aiff?.metadata?.albumTitle?.toString() ?: cursor.getString(albumIndex))
+                val mediaStoreAlbumId = cursor.getLongOrNull(albumIdIndex)
+                    .takeIf { ownAlbum == null || ownAlbum == cursor.getString(albumIndex) }
+                val albumName = normalizeAlbumName(ownAlbum ?: cursor.getString(albumIndex))
                 val title = normalizeTitle(
-                    title = aiff?.metadata?.title?.toString() ?: cursor.getString(titleIndex),
+                    title = own?.metadata?.title?.toString()?.takeIf(String::isNotBlank) ?: cursor.getString(titleIndex),
                     displayName = displayName,
                     fallback = unknownTitle,
                 )
@@ -535,7 +542,7 @@ constructor(
                     durationSeconds = (durationMs / 1000L)
                         .coerceAtMost(Int.MAX_VALUE.toLong())
                         .toInt(),
-                    year = (aiff?.metadata?.recordingYear ?: cursor.getIntOrNull(yearIndex))?.takeIf { it > 0 },
+                    year = (own?.metadata?.recordingYear ?: cursor.getIntOrNull(yearIndex))?.takeIf { it > 0 },
                     dateModified = cursor.getLong(dateModifiedIndex)
                         .takeIf { it > 0L }
                         ?.let { LocalDateTime.ofInstant(Instant.ofEpochSecond(it), ZoneId.systemDefault()) },
@@ -572,11 +579,8 @@ constructor(
         )
     }
 
-    private fun readAiff(uri: Uri): AiffTags? = runCatching {
-        context.contentResolver.openFileDescriptor(uri, "r")?.use { file ->
-            FileInputStream(file.fileDescriptor).use(::readAiffTags)
-        }
-    }.onFailure { Timber.tag(TAG).d(it, "Could not read an AIFF header") }.getOrNull()
+    private fun readTags(uri: Uri): LocalFileTags? = runCatching { context.openLocalAudio(uri, ::readPcmFileTags) }
+        .onFailure { Timber.tag(TAG).d(it, "Could not read a file's own tags") }.getOrNull()
 
     private fun normalizeTitle(title: String?, displayName: String?, fallback: String): String {
         return title?.trim()?.takeIf { it.isNotBlank() }
@@ -712,7 +716,7 @@ constructor(
          * under the new rules. 2: music-only discovery (skipped sources, speech codecs,
          * MIDI and DRM files dropped from the supported formats).
          */
-        const val FilterVersion = 4
+        const val FilterVersion = 5
         val StorageRootRegex = Regex("^/?(storage/emulated/\\d+|storage/[^/]+|sdcard|mnt/sdcard)(/|$)", RegexOption.IGNORE_CASE)
         val ArtistSeparators = Regex("[,;/&]")
         const val SqlBatchSize = 900
