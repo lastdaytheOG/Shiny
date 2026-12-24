@@ -17,7 +17,7 @@ Use an HTTPS address trusted by your phone. For a server installed in a subdirec
 
 - **Subsonic, OpenSubsonic or Navidrome** uses a server base URL, username and password. Shiny uses [search3](https://opensubsonic.github.io/docs/endpoints/search3/) and requests [raw audio](https://opensubsonic.github.io/docs/endpoints/stream/). The server must support Subsonic token authentication.
 - **Jellyfin** uses the base URL and an access token with permission to search audio and play original files. Shiny searches [audio items](https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/ItemsController.cs) and requests the [static stream](https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/AudioController.cs).
-- **Lossless addon** uses an HTTPS `manifest.json` URL (plus optional bearer token) exposing `search` and `stream` resources. Manifest settings are rendered automatically, `allowDownloads` and `checkValidLossless` are honored, and any addon or source can be starred as **Priority** so it runs ahead of unpinned servers and built-in catalogues.
+- **Lossless addon** uses an HTTPS `manifest.json` URL (plus optional bearer token) exposing `search` and `stream` resources. Manifest settings are rendered automatically, `allowDownloads` and `checkValidLossless` are honored, and any addon or source can be starred as **Priority** so it runs ahead of unpinned servers and the public archives.
 - **Custom FLAC API** uses a search URL and an optional bearer token. The API is data-only. Shiny does not install executable plugins.
 
 Credentials are encrypted using Android Keystore and excluded from device backups. Changing a server or addon URL clears the password or token in the editor. Enabled online sources receive song metadata. Turn off any source you don't want contacted.
@@ -61,7 +61,7 @@ Use `{"tracks":[]}` for a confirmed miss. Return a non-success HTTP status for e
 ## How playback works
 
 - Shiny checks eligible local files first. ALAC substitution requires platform support for extracting and decoding ALAC. Music videos and ordinary offline downloads keep their original soundtrack.
-- Server lookups get a head start, followed by custom APIs and the built-in catalogue, then public archives. Priority 1 starts first within each tier. Requests overlap so a slow server cannot block a working one. A provider has 6–10 seconds including retries.
-- Confirmed misses last up to 24 hours per source. **Retry** bypasses a saved miss and provider cooldown. Cached catalogue IDs still require fresh audio verification.
+- Server lookups get a head start, followed by custom APIs, then public archives. Priority 1 starts first within each tier. Requests overlap so a slow server cannot block a working one. A provider has 6–10 seconds including retries.
+- Confirmed misses last up to 24 hours per source. **Retry** bypasses a saved miss and provider cooldown. Cached track IDs still require fresh audio verification.
 - The quality pill reflects the selected stream. The player checks duration, buffer and playback timing before blending. Different masters may still have different timing. The AudioTrack rate describes audio sent to Android. Hardware and Bluetooth processing can change the final output.
 - On Android 10 and newer, tap **Download Lossless** while a verified stream is available to save it under **Downloads/Shiny**. Leave Shiny running while the transfer completes. Save only recordings you have permission to download.
