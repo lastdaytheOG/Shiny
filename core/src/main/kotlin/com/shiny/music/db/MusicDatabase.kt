@@ -20,6 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.shiny.music.db.daos.IntelligenceDao
 import com.shiny.music.db.daos.LibraryDao
+import com.shiny.music.db.daos.OrganiseDao
 import com.shiny.music.db.daos.SpeedDialDao
 import com.shiny.music.db.entities.AlbumArtistMap
 import com.shiny.music.db.entities.AlbumEntity
@@ -33,6 +34,8 @@ import com.shiny.music.db.entities.MusicFeedback
 import com.shiny.music.db.entities.MusicRelation
 import com.shiny.music.db.entities.PlayCountEntity
 import com.shiny.music.db.entities.PlaylistEntity
+import com.shiny.music.db.entities.PlaylistFolder
+import com.shiny.music.db.entities.PlaylistFolderItem
 import com.shiny.music.db.entities.PlaylistSongMap
 import com.shiny.music.db.entities.PlaylistSongMapPreview
 import com.shiny.music.db.entities.RecognitionHistory
@@ -40,8 +43,10 @@ import com.shiny.music.db.entities.RecommendationImpression
 import com.shiny.music.db.entities.RelatedSongMap
 import com.shiny.music.db.entities.SearchHistory
 import com.shiny.music.db.entities.SetVideoIdEntity
+import com.shiny.music.db.entities.SmartPlaylistEntity
 import com.shiny.music.db.entities.SongAlbumMap
 import com.shiny.music.db.entities.SongArtistMap
+import com.shiny.music.db.entities.SongDetails
 import com.shiny.music.db.entities.SongEntity
 import com.shiny.music.db.entities.SpeedDialItem
 import com.shiny.music.db.entities.SortedSongAlbumMap
@@ -70,6 +75,9 @@ class MusicDatabase(
 
     val libraryDao: LibraryDao
         get() = delegate.libraryDao
+
+    val organiseDao: OrganiseDao
+        get() = delegate.organiseDao
 
     val openHelper: SupportSQLiteOpenHelper
         get() = delegate.openHelper
@@ -153,13 +161,17 @@ class MusicDatabase(
         RecommendationImpression::class,
         MusicFeedback::class,
         MusicRelation::class,
+        SongDetails::class,
+        SmartPlaylistEntity::class,
+        PlaylistFolder::class,
+        PlaylistFolderItem::class,
     ],
     views = [
         SortedSongArtistMap::class,
         SortedSongAlbumMap::class,
         PlaylistSongMapPreview::class,
     ],
-    version = 47,
+    version = 48,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 2, to = 3),
@@ -203,6 +215,7 @@ abstract class InternalDatabase : RoomDatabase() {
     abstract val speedDialDao: SpeedDialDao
     abstract val intelligenceDao: IntelligenceDao
     abstract val libraryDao: LibraryDao
+    abstract val organiseDao: OrganiseDao
 
     companion object {
         const val DB_NAME = "song.db"
@@ -256,6 +269,7 @@ fun allMigrations(): Array<Migration> = arrayOf(
     MIGRATION_44_45,
     MIGRATION_45_46,
     MIGRATION_46_47,
+    MIGRATION_47_48,
 )
 
 val MIGRATION_1_2 =
@@ -1057,6 +1071,16 @@ val MIGRATION_44_45 = object : Migration(44, 45) {
             db.execSQL("ALTER TABLE `playlist` ADD COLUMN `isLocal` INTEGER NOT NULL DEFAULT 0")
             Timber.tag("MIGRATION_44_45").i("Added missing isLocal column to playlist")
         }
+    }
+}
+
+val MIGRATION_47_48 = object : Migration(47, 48) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `song_details` (`songId` TEXT NOT NULL, `title` TEXT, `artist` TEXT, `album` TEXT, `albumArtist` TEXT, `genre` TEXT, `year` INTEGER, `trackNumber` INTEGER, `discNumber` INTEGER, `composer` TEXT, `edited` INTEGER NOT NULL DEFAULT 0, `checkedAt` INTEGER, PRIMARY KEY(`songId`), FOREIGN KEY(`songId`) REFERENCES `song`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `smart_playlist` (`playlistId` TEXT NOT NULL, `rules` TEXT NOT NULL, PRIMARY KEY(`playlistId`), FOREIGN KEY(`playlistId`) REFERENCES `playlist`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `playlist_folder` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `playlist_folder_item` (`playlistId` TEXT NOT NULL, `folderId` TEXT NOT NULL, PRIMARY KEY(`playlistId`), FOREIGN KEY(`playlistId`) REFERENCES `playlist`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`folderId`) REFERENCES `playlist_folder`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_folder_item_folderId` ON `playlist_folder_item` (`folderId`)")
     }
 }
 

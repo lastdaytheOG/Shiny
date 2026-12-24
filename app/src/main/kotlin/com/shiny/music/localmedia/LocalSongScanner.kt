@@ -203,7 +203,17 @@ constructor(
                 .filter { it.loudnessDb != null }.associateBy(FormatEntity::id)
             snapshot.tracks.forEach { track ->
                 val existingSong = existingSongs[track.id]?.song
-                insert(
+                if (existingSong != null) {
+                    val current = existingSong.copy(
+                        title = track.title,
+                        duration = track.durationSeconds,
+                        albumId = track.albumId,
+                        albumName = track.albumName,
+                        year = track.year ?: existingSong.year,
+                        dateModified = track.dateModified ?: existingSong.dateModified,
+                    )
+                    if (current != existingSong) update(current)
+                } else insert(
                     SongEntity(
                         id = track.id,
                         title = track.title,
@@ -283,6 +293,7 @@ constructor(
             moves.forEach { (fromId, toId) ->
                 moveEvents(fromId, toId)
                 movePlayCounts(fromId, toId)
+                organiseDao.moveDetails(fromId, toId)
                 addTotalPlayTimeFrom(fromId, toId)
                 database.intelligenceDao.moveOutcomes(fromId, toId)
                 database.intelligenceDao.moveImpressions(fromId, toId)
@@ -424,7 +435,7 @@ constructor(
 
         val unknownArtist = context.getString(R.string.unknown_artist)
         val unknownTitle = context.getString(R.string.unknown)
-        val tracks = mutableListOf<LocalTrackRecord>()
+        val found = mutableListOf<LocalTrackRecord>()
         val leftOut = mutableSetOf<String>()
         var skippedFiles = 0
         var indexedFiles = 0
@@ -527,7 +538,7 @@ constructor(
                     displayName = displayName,
                     fallback = unknownTitle,
                 )
-                tracks += LocalTrackRecord(
+                found += LocalTrackRecord(
                     id = id,
                     title = title,
                     artists = artists,
@@ -552,6 +563,9 @@ constructor(
                 )
             }
         }
+
+        val details = database.organiseDao.localDetails().associateBy { it.songId }
+        val tracks = LocalTagEdits.apply(found, details, ::splitArtistNames, ::artistIdFor, ::albumIdFor)
 
         val albums = tracks
             .filter { !it.albumId.isNullOrBlank() && !it.albumName.isNullOrBlank() }
@@ -619,6 +633,10 @@ constructor(
         }
     }
 
+    private fun artistIdFor(name: String, index: Int): String = buildArtistId(null, name, index, 1)
+
+    private fun albumIdFor(name: String, primaryArtistId: String?): String = buildAlbumId(null, name, primaryArtistId)
+
     private fun buildAlbumId(
         mediaStoreAlbumId: Long?,
         albumName: String,
@@ -679,7 +697,7 @@ constructor(
         val fingerprint: String,
     )
 
-    private data class LocalTrackRecord(
+    internal data class LocalTrackRecord(
         val id: String,
         val title: String,
         val artists: List<LocalArtistRecord>,
@@ -693,7 +711,7 @@ constructor(
         val thumbnailUrl: String?,
     )
 
-    private data class LocalArtistRecord(
+    internal data class LocalArtistRecord(
         val id: String,
         val name: String,
     )

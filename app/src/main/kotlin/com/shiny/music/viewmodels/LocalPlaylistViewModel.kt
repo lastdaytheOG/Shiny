@@ -44,6 +44,7 @@ import java.text.Collator
 import java.util.Locale
 import javax.inject.Inject
 import com.shiny.music.utils.getOrNull
+import com.shiny.music.utils.reportException
 
 @HiltViewModel
 class LocalPlaylistViewModel
@@ -52,6 +53,7 @@ constructor(
     @ApplicationContext context: Context,
     private val database: MusicDatabase,
     private val syncUtils: SyncUtils,
+    private val smartPlaylists: com.shiny.music.organise.SmartPlaylists,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     val playlistId = savedStateHandle.get<String>("playlistId")!!
@@ -110,6 +112,9 @@ constructor(
             .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     init {
+        if (com.shiny.music.organise.SmartPlaylists.isSmart(playlistId)) {
+            viewModelScope.launch { runCatching { smartPlaylists.refresh(playlistId) }.onFailure(::reportException) }
+        }
         viewModelScope.launch {
             
             playlist.first { it != null }?.playlist?.browseId?.let { browseId ->

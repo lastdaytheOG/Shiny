@@ -92,6 +92,11 @@ internal object AppleMusicCatalogSearch : CatalogSearch {
                 collectionArtistName = it.albumArtistName,
                 trackTimeMillis = it.durationMillis,
                 artworkUrl100 = it.artworkTemplate,
+                primaryGenreName = it.genre,
+                releaseDate = it.releaseDate,
+                trackNumber = it.trackNumber,
+                discNumber = it.discNumber,
+                composerName = it.composer,
             )
         }
 }

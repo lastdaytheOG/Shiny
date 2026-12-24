@@ -114,6 +114,14 @@ fun settingsCatalog(): List<SettingsEntry> = listOf(
     SettingsEntry("Find missing covers online", "Library & Home", "settings/library", "artwork thumbnail cover local files missing"),
     SettingsEntry("Music sources", "Library & Home", "settings/library/sources","local device folders whatsapp recordings ringtones scan exclude include"),
 
+    SettingsEntry("Smart playlists", "Organise", "settings/library/organise/smart", "organise automatic rules auto playlist"),
+    SettingsEntry("Playlist folders", "Organise", "settings/library/organise/folders", "organise group folder"),
+    SettingsEntry("Browse by genre and decade", "Organise", "settings/library/organise/browse", "organise genre year decade"),
+    SettingsEntry("Edit song tags", "Organise", "settings/library/organise/tags", "organise tag editor metadata title artist album cover"),
+    SettingsEntry("Duplicate songs", "Organise", "settings/library/organise/duplicates", "organise duplicate copies clean"),
+    SettingsEntry("Find missing details", "Organise", "settings/library/organise", "organise metadata genre year artwork cover automatic"),
+    SettingsEntry("Back up playlists", "Organise", "settings/library/organise", "organise backup restore export import playlists"),
+
     // Downloads & Storage
     SettingsEntry("Download folder", "Downloads & Storage", "settings/storage", "download location folder directory sd card external"),
     SettingsEntry("Downloaded songs", "Downloads & Storage", "settings/storage", "downloads offline size move"),

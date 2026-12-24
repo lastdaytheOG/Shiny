@@ -23,6 +23,7 @@ import com.shiny.music.artwork.ArtworkMatcher
 import com.shiny.music.artwork.ArtworkQuery
 import com.shiny.music.artwork.Artworks
 import com.shiny.music.constants.LocalCoversOnlineKey
+import com.shiny.music.organise.SongCovers
 import com.shiny.music.playback.openLocalAudio
 import com.shiny.music.playback.readPcmFileTags
 import com.shiny.music.utils.dataStore
@@ -45,12 +46,16 @@ class LocalArtworkFetcher(
     override suspend fun fetch(): FetchResult = withContext(Dispatchers.IO) {
         val target = options.size.width.pxOrElse { DefaultPx }.coerceIn(96, 1200)
         val id = mediaId ?: albumId?.let(::firstTrackOf)
-        val bitmap = id?.let { fromFile(it, target) }
+        val bitmap = mediaId?.let { chosenCover(it, target) }
+            ?: id?.let { fromFile(it, target) }
             ?: fromLegacyAlbumArt(target)
             ?: id?.let { fromCatalogue(it, target) }
             ?: throw FileNotFoundException("No artwork for $original")
         ImageFetchResult(image = bitmap.asImage(), isSampled = true, dataSource = DataSource.DISK)
     }
+
+    private fun chosenCover(id: Long, target: Int): Bitmap? =
+        SongCovers.file(context, volume, id).takeIf { it.length() > 0 }?.let { decodeSampled(it.readBytes(), target) }
 
     private fun audioUri(id: Long): Uri =
         ContentUris.withAppendedId(MediaStore.Audio.Media.getContentUri(volume), id)

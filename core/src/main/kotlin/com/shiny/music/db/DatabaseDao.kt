@@ -1772,7 +1772,7 @@ interface DatabaseDao {
             liked = 1
             OR inLibrary IS NOT NULL
             OR dateDownload IS NOT NULL
-            OR EXISTS (SELECT 1 FROM playlist_song_map WHERE playlist_song_map.songId = song.id)
+            OR EXISTS (SELECT 1 FROM playlist_song_map WHERE playlist_song_map.songId = song.id AND playlist_song_map.playlistId NOT LIKE 'SMART_PLAYLIST_%')
             OR EXISTS (SELECT 1 FROM event WHERE event.songId = song.id)
         )
         """
@@ -2077,7 +2077,7 @@ interface DatabaseDao {
                s.liked AS liked,
                (s.inLibrary IS NOT NULL) AS inLibrary,
                EXISTS (SELECT 1 FROM playlist_song_map psm JOIN playlist p ON p.id = psm.playlistId
-                       WHERE psm.songId = s.id AND p.bookmarkedAt IS NOT NULL) AS inPlaylist,
+                       WHERE psm.songId = s.id AND (p.bookmarkedAt IS NOT NULL AND p.id NOT LIKE 'SMART_PLAYLIST_%')) AS inPlaylist,
                EXISTS (SELECT 1 FROM playlist_song_map psm
                        WHERE psm.songId = s.id AND psm.playlistId LIKE 'SPOTIFY_MIX_%') AS inMix,
                EXISTS (SELECT 1 FROM playlist_song_map psm
@@ -2088,7 +2088,7 @@ interface DatabaseDao {
         WHERE s.isLocal = 0
           AND (s.liked = 1 OR s.inLibrary IS NOT NULL OR s.id IN (
                 SELECT psm.songId FROM playlist_song_map psm JOIN playlist p ON p.id = psm.playlistId
-                WHERE p.bookmarkedAt IS NOT NULL OR p.id LIKE 'SPOTIFY_MIX_%' OR p.id LIKE 'SPOTIFY_TOP_%'
+                WHERE (p.bookmarkedAt IS NOT NULL AND p.id NOT LIKE 'SMART_PLAYLIST_%') OR p.id LIKE 'SPOTIFY_MIX_%' OR p.id LIKE 'SPOTIFY_TOP_%'
                    OR p.id = 'SPOTIFY_LIKED_SONGS'))
         ORDER BY s.liked DESC, COALESCE(s.likedDate, s.inLibrary) DESC
         LIMIT :limit
@@ -2102,7 +2102,7 @@ interface DatabaseDao {
                s.liked AS liked,
                (s.inLibrary IS NOT NULL) AS inLibrary,
                EXISTS (SELECT 1 FROM playlist_song_map other JOIN playlist p ON p.id = other.playlistId
-                       WHERE other.songId = s.id AND p.bookmarkedAt IS NOT NULL) AS inPlaylist,
+                       WHERE other.songId = s.id AND (p.bookmarkedAt IS NOT NULL AND p.id NOT LIKE 'SMART_PLAYLIST_%')) AS inPlaylist,
                EXISTS (SELECT 1 FROM playlist_song_map other
                        WHERE other.songId = s.id AND other.playlistId LIKE 'SPOTIFY_MIX_%') AS inMix,
                EXISTS (SELECT 1 FROM playlist_song_map other
@@ -2129,7 +2129,7 @@ interface DatabaseDao {
         WHERE s.liked = 1 OR s.inLibrary IS NOT NULL OR s.isLocal = 1 OR s.isDownloaded = 1
            OR s.id IN (
                 SELECT psm.songId FROM playlist_song_map psm JOIN playlist p ON p.id = psm.playlistId
-                WHERE p.bookmarkedAt IS NOT NULL OR p.id LIKE 'SPOTIFY_MIX_%' OR p.id LIKE 'SPOTIFY_TOP_%'
+                WHERE (p.bookmarkedAt IS NOT NULL AND p.id NOT LIKE 'SMART_PLAYLIST_%') OR p.id LIKE 'SPOTIFY_MIX_%' OR p.id LIKE 'SPOTIFY_TOP_%'
                    OR p.id = 'SPOTIFY_LIKED_SONGS')
         GROUP BY sam.artistId
         ORDER BY liked * 2 + COUNT(DISTINCT s.id) DESC

@@ -440,6 +440,56 @@ fun NavGraphBuilder.navigationBuilder(
         com.shiny.music.ui.liquid.settings.MusicSourcesSettingsScreen(navController)
     }
 
+    screen("settings/library/organise") {
+        com.shiny.music.ui.liquid.organise.OrganiseScreen(navController)
+    }
+
+    screen("settings/library/organise/smart") {
+        com.shiny.music.ui.liquid.organise.SmartPlaylistsScreen(navController)
+    }
+
+    screen(
+        route = "settings/library/organise/smart/edit?id={id}&name={name}&genre={genre}",
+        arguments = listOf(
+            navArgument("id") { type = NavType.StringType; defaultValue = "" },
+            navArgument("name") { type = NavType.StringType; defaultValue = "" },
+            navArgument("genre") { type = NavType.StringType; defaultValue = "" },
+        ),
+    ) {
+        com.shiny.music.ui.liquid.organise.SmartPlaylistEditScreen(navController)
+    }
+
+    screen("settings/library/organise/folders") {
+        com.shiny.music.ui.liquid.organise.PlaylistFoldersScreen(navController)
+    }
+
+    screen(route = "settings/library/organise/folders/{folderId}", arguments = listOf(navArgument("folderId") { type = NavType.StringType })) {
+        com.shiny.music.ui.liquid.organise.PlaylistFolderScreen(navController)
+    }
+
+    screen("settings/library/organise/browse") {
+        com.shiny.music.ui.liquid.organise.BrowseScreen(navController)
+    }
+
+    screen(
+        route = "settings/library/organise/browse/{kind}/{value}",
+        arguments = listOf(navArgument("kind") { type = NavType.StringType }, navArgument("value") { type = NavType.StringType }),
+    ) {
+        com.shiny.music.ui.liquid.organise.BrowseGroupScreen(navController)
+    }
+
+    screen("settings/library/organise/tags") {
+        com.shiny.music.ui.liquid.organise.TagSongsScreen(navController)
+    }
+
+    screen(route = "settings/library/organise/tags/{songId}", arguments = listOf(navArgument("songId") { type = NavType.StringType })) {
+        com.shiny.music.ui.liquid.organise.TagEditorScreen(navController)
+    }
+
+    screen("settings/library/organise/duplicates") {
+        com.shiny.music.ui.liquid.organise.DuplicatesScreen(navController)
+    }
+
     screen("settings/recommendations") {
         com.shiny.music.ui.liquid.settings.RecommendationSettingsScreen(navController)
     }

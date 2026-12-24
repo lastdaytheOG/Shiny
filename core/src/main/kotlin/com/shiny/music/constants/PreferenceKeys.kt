@@ -205,6 +205,8 @@ val ArtistSongSortDescendingKey = booleanPreferencesKey("artistSongSortDescendin
 
 val LocalSongsMinDurationSecondsKey = intPreferencesKey("local_songs_min_duration_seconds")
 val LocalCoversOnlineKey = booleanPreferencesKey("local_covers_online")
+val FillSongDetailsKey = booleanPreferencesKey("fill_song_details")
+val IgnoredDuplicatesKey = stringSetPreferencesKey("ignored_duplicates")
 val CombineDownloadsWithDeviceKey = booleanPreferencesKey("combine_downloads_with_device")
 val LocalSongsExcludedFoldersKey = stringSetPreferencesKey("local_songs_excluded_folders")
 

@@ -16,6 +16,11 @@ data class CatalogCandidate(
     val collectionArtistName: String = "",
     val trackTimeMillis: Long = 0,
     val artworkUrl100: String = "",
+    val primaryGenreName: String = "",
+    val releaseDate: String = "",
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0,
+    val composerName: String = "",
 )
 
 /**

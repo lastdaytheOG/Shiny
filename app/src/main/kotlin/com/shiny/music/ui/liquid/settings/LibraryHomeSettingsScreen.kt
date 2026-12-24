@@ -140,6 +140,17 @@ fun LibraryHomeSettingsScreen(navController: NavController) {
             }
         }
 
+        item(key = "organise") {
+            SettingsSection {
+                SettingsNavRow(
+                    title = "Organise",
+                    subtitle = "Smart playlists, folders, tags, duplicates, backup",
+                    onClick = { navController.navigate("settings/library/organise") },
+                    divider = false,
+                )
+            }
+        }
+
         item(key = "device") {
             SettingsSection(title = "On this device") {
                 SettingsToggleRow(

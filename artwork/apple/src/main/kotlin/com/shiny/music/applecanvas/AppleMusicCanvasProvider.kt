@@ -503,6 +503,11 @@ object AppleMusicCanvasProvider {
         val explicit: Boolean,
         /** Who the album is by: "Various Artists" for a compilation the song was only gathered onto. */
         val albumArtistName: String = "",
+        val genre: String = "",
+        val releaseDate: String = "",
+        val trackNumber: Int = 0,
+        val discNumber: Int = 0,
+        val composer: String = "",
     )
 
     /**
@@ -556,6 +561,11 @@ object AppleMusicCanvasProvider {
                 artworkTemplate = template,
                 isrc = attributes.text("isrc"),
                 explicit = attributes.text("contentRating") == "explicit",
+                genre = (attributes["genreNames"] as? JsonArray)?.firstOrNull()?.jsonPrimitive?.contentOrNull.orEmpty(),
+                releaseDate = attributes.text("releaseDate").orEmpty(),
+                trackNumber = attributes.text("trackNumber")?.toIntOrNull() ?: 0,
+                discNumber = attributes.text("discNumber")?.toIntOrNull() ?: 0,
+                composer = attributes.text("composerName").orEmpty(),
             )
         }
     }.onFailure {

@@ -127,6 +127,12 @@ class App : Application(), SingletonImageLoader.Factory {
             delay(5_000L)
             runCatching { com.shiny.music.shinymusic.updater.UpdateCheckScheduler.sync(this@App) }
             runCatching { com.shiny.music.intelligence.AudioAnalysisWorker.schedule(this@App) }
+            runCatching { com.shiny.music.organise.SongDetailsWorker.schedule(this@App) }
+            runCatching {
+                dagger.hilt.android.EntryPointAccessors
+                    .fromApplication(this@App, com.shiny.music.organise.OrganiseEntryPoint::class.java)
+                    .smartPlaylists().refreshAll()
+            }.onFailure { reportException(it) }
         }
 
         // HTTP/3 for streams on the Play build; streams use OkHttp until (and unless) it is ready.

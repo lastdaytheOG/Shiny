@@ -41,6 +41,8 @@ import com.shiny.music.ui.utils.resize
 import com.shiny.music.utils.YTPlayerUtils
 import com.shiny.music.utils.dataStore
 import com.shiny.music.utils.isLocalMediaId
+import com.shiny.music.db.entities.SongDetails
+import com.shiny.music.organise.SongCovers
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -298,7 +300,10 @@ object AudioExporter {
             throw ExportException("There isn't enough free space on this device to prepare this song.")
         }
 
-        val tags = readTags(context, source)
+        val edits = EntryPointAccessors.fromApplication(context, Dependencies::class.java).database()
+            .organiseDao.details(request.songId)?.takeIf { it.edited }
+        val chosenCover = SongCovers.file(context, request.songId)?.takeIf { edits != null && it.length() > 0 }
+        val tags = readTags(context, source).with(edits)
         val fileName = exportFileName(
             artist = tags.artist ?: request.artist,
             title = tags.title ?: request.title,
@@ -307,7 +312,7 @@ object AudioExporter {
 
         val isMp3 = mimeType.equals(MP3_MIME, ignoreCase = true) ||
             MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) == "mp3"
-        if (isMp3) {
+        if (isMp3 && edits == null) {
             // Already MP3: the listener's file, byte for byte, tags and cover included.
             copySource(context, source, output)
             ensureActive()
@@ -317,7 +322,7 @@ object AudioExporter {
         val input = File(workDir, "source")
         copySource(context, source, input)
         ensureActive()
-        val cover = tags.cover?.let { bitmap ->
+        val cover = chosenCover?.copyTo(File(workDir, "cover.jpg"), overwrite = true) ?: tags.cover?.let { bitmap ->
             File(workDir, "cover.jpg").also { file ->
                 file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
             }
@@ -327,14 +332,14 @@ object AudioExporter {
             }
         }
 
-        transcode(input, cover, tags, request, output)
+        transcode(input, cover, tags, request, output, keepAudio = isMp3)
         input.delete()
         cover?.delete()
         State.ReadyToSave(output, fileName)
     }
 
     /** Converts [input] to a tagged MP3 at [output], with [cover] as its artwork. */
-    private suspend fun transcode(input: File, cover: File?, tags: Tags, request: Request, output: File) {
+    private suspend fun transcode(input: File, cover: File?, tags: Tags, request: Request, output: File, keepAudio: Boolean = false) {
         val args = buildList {
             addAll(listOf("-y", "-i", input.absolutePath))
             if (cover != null) addAll(listOf("-i", cover.absolutePath))
@@ -344,13 +349,17 @@ object AudioExporter {
                 addAll(listOf("-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)"))
             }
             // VBR V0: transparent for almost everything, about 245 kbit/s.
-            addAll(listOf("-c:a", "libmp3lame", "-q:a", "0", "-id3v2_version", "3", "-map_metadata", "0"))
+            addAll(if (keepAudio) listOf("-c:a", "copy") else listOf("-c:a", "libmp3lame", "-q:a", "0"))
+            addAll(listOf("-id3v2_version", "3", "-map_metadata", "0"))
             tags.title?.let { addAll(listOf("-metadata", "title=$it")) }
             tags.artist?.let { addAll(listOf("-metadata", "artist=$it")) }
             tags.album?.let { addAll(listOf("-metadata", "album=$it")) }
             tags.albumArtist?.let { addAll(listOf("-metadata", "album_artist=$it")) }
             tags.year?.let { addAll(listOf("-metadata", "date=$it")) }
             tags.track?.let { addAll(listOf("-metadata", "track=$it")) }
+            tags.disc?.let { addAll(listOf("-metadata", "disc=$it")) }
+            tags.genre?.let { addAll(listOf("-metadata", "genre=$it")) }
+            tags.composer?.let { addAll(listOf("-metadata", "composer=$it")) }
             if (tags.title == null) addAll(listOf("-metadata", "title=${request.title}"))
             if (tags.artist == null && request.artist.isNotBlank()) addAll(listOf("-metadata", "artist=${request.artist}"))
             if (tags.album == null && !request.album.isNullOrBlank()) addAll(listOf("-metadata", "album=${request.album}"))
@@ -547,7 +556,22 @@ object AudioExporter {
         val year: String?,
         val track: String?,
         val cover: Bitmap?,
-    )
+        val disc: String? = null,
+        val genre: String? = null,
+        val composer: String? = null,
+    ) {
+        fun with(edits: SongDetails?): Tags = if (edits == null) this else copy(
+            title = edits.title ?: title,
+            artist = edits.artist ?: artist,
+            album = edits.album ?: album,
+            albumArtist = edits.albumArtist ?: albumArtist,
+            year = edits.year?.toString() ?: year,
+            track = edits.trackNumber?.toString() ?: track,
+            disc = edits.discNumber?.toString(),
+            genre = edits.genre,
+            composer = edits.composer,
+        )
+    }
 
     private fun readTags(context: Context, source: Uri): Tags {
         val retriever = MediaMetadataRetriever()

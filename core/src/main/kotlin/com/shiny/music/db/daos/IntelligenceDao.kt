@@ -290,7 +290,7 @@ interface IntelligenceDao {
                'Playlist' AS kind,
                (SELECT name FROM artist WHERE id = a2.artistId) AS toName
         FROM playlist_song_map p1
-        JOIN playlist_song_map p2 ON p2.playlistId = p1.playlistId AND p2.songId != p1.songId
+        JOIN playlist_song_map p2 ON p2.playlistId = p1.playlistId AND p2.songId != p1.songId AND p1.playlistId NOT LIKE 'SMART_PLAYLIST_%'
         JOIN song_artist_map a1 ON a1.songId = p1.songId AND a1.position = 0
         JOIN song_artist_map a2 ON a2.songId = p2.songId AND a2.position = 0
         WHERE a1.artistId IN (:artistIds) AND a1.artistId != a2.artistId
@@ -353,7 +353,7 @@ interface IntelligenceDao {
     @Query(
         """
         SELECT DISTINCT psm.songId FROM playlist_song_map psm
-        WHERE psm.playlistId IN (SELECT psm2.playlistId FROM playlist_song_map psm2 WHERE psm2.songId IN (:seedIds))
+        WHERE psm.playlistId IN (SELECT psm2.playlistId FROM playlist_song_map psm2 WHERE psm2.songId IN (:seedIds) AND psm2.playlistId NOT LIKE 'SMART_PLAYLIST_%')
           AND psm.songId NOT IN (SELECT DISTINCT songId FROM event)
         LIMIT :limit
         """,
