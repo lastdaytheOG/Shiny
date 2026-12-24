@@ -170,7 +170,7 @@ class AddonSourceTest {
 
     @Test fun explicitSortOrderNeverSnapsBackBehindPinnedSource() {
         val pinned = ProviderSettings(SourceType.Addon, name = "Pinned", endpoint = "https://a.example/manifest.json", id = "a", priorityPinned = true, sortOrder = 1)
-        val draggedAbove = ProviderSettings(SourceType.Catalogue, name = "Top", id = "c", priorityPinned = false, sortOrder = 0)
+        val draggedAbove = ProviderSettings(SourceType.Commons, name = "Top", id = "c", priorityPinned = false, sortOrder = 0)
         assertEquals(listOf("c", "a"), listOf(pinned, draggedAbove).orderedForLossless().map { it.id })
     }
 
@@ -211,7 +211,7 @@ class AddonSourceTest {
 
     @Test fun unifiedReorderingCrossesTiersAndPinningPromotesToTop() {
         val addon = ProviderSettings(SourceType.Addon, name = "A", endpoint = "https://a.example/manifest.json", id = "a")
-        val builtin = ProviderSettings(SourceType.Catalogue, name = "Catalogue", id = "c", priority = 2)
+        val builtin = ProviderSettings(SourceType.Commons, name = "Commons", id = "c", priority = 2)
         val archive = ProviderSettings(SourceType.Archive, name = "Archive", id = "r")
 
         val pinnedA = listOf(builtin, archive, addon).setPriorityPinned("a", true)

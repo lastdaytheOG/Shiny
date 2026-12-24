@@ -33,9 +33,10 @@ class VerifiedRecordingsTest {
             {"id":"edited","title":"Cry For Me","artist":"The Weeknd","duration":200,"format":"flac"},
             {"id":"variant","title":"Cry For Me (live)","artist":"The Weeknd","duration":224,"format":"flac"},
             {"id":"backup","title":"Cry For Me","artist":"The Weeknd","duration":225,"format":"flac"},
-            {"id":"best","title":"Cry For Me","artist":"The Weeknd","duration":224000,"format":"FLAC"},
+            {"id":"best","title":"Cry For Me","artist":"The Weeknd","duration":224,"format":"FLAC"},
             {"id":"best","title":"Cry For Me","artist":"The Weeknd","duration":224,"format":"FLAC"}
         ]""").jsonArray
-        assertEquals(listOf("best", "backup"), PencariSource().matchingIds(rows, song))
+        val source = AddonSource(ProviderSettings(SourceType.Addon, name = "Addon", endpoint = "https://a.example/manifest.json"))
+        assertEquals(listOf("best", "backup"), source.matchingCandidates(rows, song, allowAlac = false).map { it.id }.distinct())
     }
 }

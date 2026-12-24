@@ -57,12 +57,20 @@ class RecordingTest {
         assertNull(FlacInfo.parse(good.clone().apply { this[0] = 1 }, 221))
     }
 
-    @Test fun restrictsStreamHosts() {
-        assertTrue(catalogueHost("stream1.pencarimovie.com"))
-        assertFalse(catalogueHost("stream1.pencarimovie.com.example.com"))
-        assertFalse(catalogueHost("other.pencarimovie.com"))
-        assertTrue(trustedStreamHost("pms2-9988e27a23a0.herokuapp.com"))
-        assertFalse(trustedStreamHost("pms2-9988e27a23a0.herokuapp.com.example.com"))
-        assertFalse(trustedStreamHost("localhost"))
+    @Test fun matchesSpellingAndEditionDifferences() {
+        fun same(a: Recording, b: Recording) = assertTrue("$a / $b", a.matches(b) && b.matches(a))
+        same(Recording.of("Don't Stop", "Beyoncé", 200), Recording.of("Dont Stop", "Beyonce", 200))
+        same(Recording.of("Don’t Stop", "Simon & Garfunkel", 200), Recording.of("Don't Stop", "Simon and Garfunkel", 200))
+        same(Recording.of("Bridge", "Simon & Garfunkel", 200), Recording.of("Bridge", "Simon", 200))
+        same(Recording.of("Jóga", "Björk", 200), Recording.of("Joga", "Bjork", 200))
+        same(Recording.of("Song", "Mø", 200), Recording.of("Song", "Mo", 200))
+        for (edition in listOf("(Remastered 2011)", "[Remastered]", "- 2011 Remaster", "(2009 Digital Remaster)")) {
+            same(Recording.of("Yellow", "Coldplay", 200), Recording.of("Yellow $edition", "Coldplay", 200))
+        }
+        val plain = Recording.of("Yellow", "Coldplay", 200)
+        assertTrue(plain.score(plain)!! < plain.score(Recording.of("Yellow (Remastered)", "Coldplay", 200))!!)
+        assertFalse(plain.matches(Recording.of("Yellow (Live Remastered)", "Coldplay", 200)))
+        assertFalse(plain.matches(Recording.of("Yellow - Live (Remastered)", "Coldplay", 200)))
+        assertFalse(Recording.of("Song", "Florence and the Machine", 200).matches(Recording.of("Song", "Florence", 200)))
     }
 }

@@ -57,6 +57,28 @@ class FlacSearchTest {
         assertEquals(6, failures)
     }
 
+    @Test fun badFlacDoesNotPauseTheProvider() = runBlocking {
+        var calls = 0
+        val source = FlacSearch(listOf(provider("Broken") { calls++; throw InvalidFlac() }), backoffMs = 1)
+        repeat(4) { assertEquals(FlacStatus.Invalid, source.search().status) }
+        assertEquals(4, calls)
+    }
+
+    @Test fun readyBackupWaitsOnlyBrieflyForSlowPreferredSource() = runBlocking {
+        fun ranked(label: String, rank: Int, find: suspend () -> PreparedFlac?) = object : FlacProvider {
+            override val name = label
+            override val priority = rank
+            override suspend fun lookup(song: MediaMetadata, allowed: () -> Boolean) = find()
+        }
+        val backup = ranked("Backup", 5) { audio }
+        val stalled = ranked("Preferred", 1) { awaitCancellation() }
+        val quick = ranked("Preferred", 1) { kotlinx.coroutines.delay(60); audio.copy(provider = "Preferred") }
+        assertEquals("Backup", withTimeout(2000) {
+            FlacSearch(listOf(stalled, backup), staggerMs = 1, priorityGraceMs = 150).search().audio?.provider
+        })
+        assertEquals("Preferred", FlacSearch(listOf(quick, backup), staggerMs = 1, priorityGraceMs = 1500).search().audio?.provider)
+    }
+
     @Test fun badFlacDoesNotWinOrRetry() = runBlocking {
         var calls = 0
         val invalid = provider("Broken") { calls++; throw InvalidFlac() }

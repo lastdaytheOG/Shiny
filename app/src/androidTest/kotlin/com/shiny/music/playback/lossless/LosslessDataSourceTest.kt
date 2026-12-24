@@ -51,8 +51,9 @@ class LosslessDataSourceTest {
     // Optional integration check. No requests leave the test device in the default suite.
     @Test fun liveFlacProbe() {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("probeFlac") == "true")
-        val song = MediaMetadata("probe", "Yellow", listOf(MediaMetadata.Artist(null, "Coldplay")), 269)
-        preview = runBlocking { PencariSource().lookup(song) { true } }
+        val song = MediaMetadata("probe", "999,999", listOf(MediaMetadata.Artist(null, "Nine Inch Nails")), 85,
+            album = MediaMetadata.Album("album", "The Slip"))
+        preview = runBlocking { AlbumSource(DirectoryAlbum.Albums).lookup(song) { true } }
         url = preview?.url
         assertNotNull(url)
         verifyPlayback(song, 0)
@@ -264,7 +265,7 @@ class LosslessDataSourceTest {
             url = "http://127.0.0.1:${server.localPort}/test"
             val requests = mutableListOf<String>()
             val worker = thread(isDaemon = true) {
-                for (start in listOf(0, 130, 170)) {
+                for (start in listOf(0, 130, 170, 270)) {
                     server.accept().use { socket ->
                         val input = socket.getInputStream().bufferedReader()
                         while (true) {
@@ -283,12 +284,9 @@ class LosslessDataSourceTest {
             val data = source()
             assertArrayEquals(flac, read(data))
             assertArrayEquals(flac.copyOfRange(130, flac.size), read(data, 130))
-            try {
-                read(data, 170)
-                fail("A truncated stream must not be treated as EOF")
-            } catch (_: LosslessReadFailure) {}
+            assertArrayEquals(flac.copyOfRange(170, flac.size), read(data, 170))
             worker.join(1000)
-            assertEquals(listOf("bytes=0-", "bytes=130-", "bytes=170-"), requests)
+            assertEquals(listOf("bytes=0-", "bytes=130-", "bytes=170-", "bytes=270-"), requests)
         }
     }
 
