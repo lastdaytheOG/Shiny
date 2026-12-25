@@ -168,10 +168,20 @@ fun NewMenuSectionHeader(
 
 
 @Composable
-fun menuSurface(): Color = if (com.shiny.music.ui.liquid.Liquid.colors.isDark) Color(0xFF0B0B0C) else Color(0xFFF2F2F7)
+fun menuSurface(): Color {
+    val colors = com.shiny.music.ui.liquid.Liquid.colors
+    return if (colors.themed) colors.sheetBackground else if (colors.isDark) Color(0xFF0B0B0C) else Color(0xFFF2F2F7)
+}
 
 @Composable
-fun menuRowSurface(): Color = if (com.shiny.music.ui.liquid.Liquid.colors.isDark) Color(0xFF161619) else Color.White
+fun menuRowSurface(): Color {
+    val colors = com.shiny.music.ui.liquid.Liquid.colors
+    return when {
+        colors.themed -> androidx.compose.ui.graphics.lerp(colors.secondaryBackground, colors.tertiaryBackground, 0.6f)
+        colors.isDark -> Color(0xFF161619)
+        else -> Color.White
+    }
+}
 
 // the big cards at the top of a menu, for the things people open the menu for
 @Composable

@@ -885,7 +885,7 @@ fun LiquidSegmentedControl(
         animationSpec = if (reduceMotion) androidx.compose.animation.core.snap() else spring(dampingRatio = 0.82f, stiffness = 520f),
         label = "segment",
     )
-    val thumbColor = if (colors.isDark) Color(0xFF636366) else Color.White
+    val thumbColor = if (colors.themed) colors.label.copy(alpha = 0.18f) else if (colors.isDark) Color(0xFF636366) else Color.White
     Box(
         modifier = modifier
             .height(34.dp)

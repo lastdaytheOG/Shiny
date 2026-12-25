@@ -228,7 +228,7 @@ internal fun ChartHero(
     Box(
         Modifier.padding(horizontal = PageMargin).fillMaxWidth().aspectRatio(1.38f)
             .pressScale(interaction, 0.98f).clip(shape)
-            .background(Color(0xFF222226))
+            .background(Liquid.colors.raised(Color(0xFF222226)))
             .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button,
                 onClick = onPlay, onLongClick = onMore),
     ) {

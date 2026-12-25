@@ -598,6 +598,8 @@ private fun SavedThemeTile(theme: CustomTheme, label: String, selected: Boolean,
 @Composable
 private fun HueBar(label: String, hue: Float, marked: Boolean, colorAt: (Float) -> Color, onDrag: (Float) -> Unit, onDone: (Float) -> Unit) {
     var held by remember { mutableStateOf<Float?>(null) }
+    val haptic = LocalHapticFeedback.current
+    val lift by animateFloatAsState(if (held != null) 1f else 0f, tween(160), label = "hueLift")
     val drag by rememberUpdatedState(onDrag)
     val done by rememberUpdatedState(onDone)
     val shown = held ?: hue
@@ -621,7 +623,10 @@ private fun HueBar(label: String, hue: Float, marked: Boolean, colorAt: (Float) 
                     onDragCancel = { held?.let(done); held = null },
                 ) { change, _ ->
                     change.consume()
-                    held = at(change.position.x).also(drag)
+                    val before = held
+                    val now = at(change.position.x)
+                    if (before != null && (before / 30f).toInt() != (now / 30f).toInt()) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    held = now.also(drag)
                 }
             },
     ) {
@@ -634,9 +639,9 @@ private fun HueBar(label: String, hue: Float, marked: Boolean, colorAt: (Float) 
         )
         if (marked || held != null) {
             val center = Offset(inset + (size.width - inset * 2f) * shown / 359f, size.height / 2f)
-            drawCircle(Color.Black.copy(alpha = 0.25f), 15.dp.toPx(), center)
-            drawCircle(Color.White, 14.dp.toPx(), center)
-            drawCircle(colorAt(shown), 10.5.dp.toPx(), center)
+            drawCircle(Color.Black.copy(alpha = 0.25f), (15f + 4f * lift).dp.toPx(), center)
+            drawCircle(Color.White, (14f + 4f * lift).dp.toPx(), center)
+            drawCircle(colorAt(shown), (10.5f + 4f * lift).dp.toPx(), center)
         }
     }
 }
@@ -1709,6 +1714,10 @@ private fun LyricsLivePreview(style: LyricsStyle) {
     val look = rememberLyricsLook(artwork)
     val ink = look.inkColor()
     val tones = com.shiny.music.ui.liquid.rememberArtworkTones(artwork, com.shiny.music.ui.liquid.NeutralTones)
+    val sky = remember(tones) {
+        val (_, middle, zenith) = com.shiny.music.ui.liquid.player.LyricsSky.of(tones)
+        Brush.verticalGradient(listOf(zenith, middle))
+    }
     val instant = rememberReducedMotion() || !CustomizeLook.animations
     val clock = remember { Animatable(2.8f) }
     LaunchedEffect(style, instant) {
@@ -1720,7 +1729,7 @@ private fun LyricsLivePreview(style: LyricsStyle) {
     val time = remember(clock) { { clock.value } }
     Column(
         Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(lerp(tones.vivid, Color.Black, 0.52f), lerp(tones.deep, Color.Black, 0.4f))))
+            .background(sky)
             .padding(horizontal = 11.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterVertically),
     ) {

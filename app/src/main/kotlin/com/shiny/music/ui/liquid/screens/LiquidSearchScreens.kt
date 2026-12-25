@@ -1201,7 +1201,7 @@ private fun TopResultCard(item: YTItem, actions: LiquidActions, active: Boolean,
             .fillMaxWidth()
             .pressScale(interaction, 0.98f)
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF151517))
+            .background(Liquid.colors.raised(Color(0xFF151517)))
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,

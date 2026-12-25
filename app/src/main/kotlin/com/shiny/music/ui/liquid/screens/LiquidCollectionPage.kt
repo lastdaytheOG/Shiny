@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.screens
 
+import com.shiny.music.ui.liquid.Liquid
 import androidx.compose.ui.graphics.RectangleShape
 import com.shiny.music.ui.liquid.listRowMotion
 import androidx.compose.ui.unit.sp
@@ -773,7 +774,7 @@ fun LiquidLoadingPage(onBack: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF232327))
+            .background(Liquid.colors.raised(Color(0xFF232327)))
     ) {
         com.shiny.music.ui.liquid.ActivityIndicator(
             color = Color.White.copy(alpha = 0.7f),

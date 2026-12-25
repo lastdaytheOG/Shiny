@@ -104,10 +104,10 @@ fun libraryPalette(): LibraryPalette {
             LibraryPalette(
                 tile = if (outlined) colors.tertiaryBackground else colors.secondaryBackground,
                 tileHigh = colors.tertiaryBackground,
-                track = colors.secondaryBackground,
+                track = if (colors.scene != null) colors.label.copy(alpha = 0.08f) else colors.secondaryBackground,
                 chip = colors.tertiaryBackground,
-                thumb = colors.gray3,
-                field = if (outlined) colors.tertiaryBackground else colors.secondaryBackground,
+                thumb = colors.label.copy(alpha = 0.16f),
+                field = if (colors.scene != null) colors.label.copy(alpha = 0.10f) else if (outlined) colors.tertiaryBackground else colors.secondaryBackground,
                 rule = colors.opaqueSeparator,
                 count = Color(0xFF9A9AA0),
                 placeholder = Color(0xFF85858B),

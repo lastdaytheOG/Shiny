@@ -1,5 +1,22 @@
 package com.shiny.music.widget
 
+import com.shiny.music.ui.utils.resize
+import com.shiny.music.ui.liquid.loadArtworkTones
+import coil3.toBitmap
+import coil3.request.allowHardware
+import coil3.request.ImageRequest
+import coil3.imageLoader
+import androidx.core.graphics.createBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.Color
+import android.view.View
+import android.graphics.Shader
+import android.graphics.Paint
+import android.graphics.Canvas
+import android.graphics.BitmapShader
+import android.graphics.Bitmap
+import android.content.res.ColorStateList
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -35,9 +52,11 @@ import kotlinx.coroutines.launch
 
 class LyricsWidgetReceiver : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        manager.updateAppWidget(ids, lyricsViews(context, LyricsTicker.shown))
+        manager.updateAppWidget(ids, lyricsViews(context, LyricsTicker.shown, LyricsTicker.cover))
     }
 }
+
+internal class WidgetCover(val image: Bitmap?, val ground: Int?)
 
 internal data class TickerLine(val line: String, val next: String)
 
@@ -50,9 +69,16 @@ private fun openApp(context: Context) = PendingIntent.getActivity(
     context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
 )
 
-private fun lyricsViews(context: Context, shown: TickerLine?) = RemoteViews(context.packageName, R.layout.widget_lyrics).apply {
+private fun lyricsViews(context: Context, shown: TickerLine?, cover: WidgetCover?) = RemoteViews(context.packageName, R.layout.widget_lyrics).apply {
     setTextViewText(R.id.widget_lyrics_line, shown?.line ?: "Play a song with lyrics")
-    setTextViewText(R.id.widget_lyrics_next, shown?.next.orEmpty())
+    val next = shown?.next.orEmpty()
+    setTextViewText(R.id.widget_lyrics_next, next)
+    setViewVisibility(R.id.widget_lyrics_next, if (next.isBlank()) View.GONE else View.VISIBLE)
+    setViewVisibility(R.id.widget_lyrics_cover, if (cover?.image == null) View.GONE else View.VISIBLE)
+    cover?.image?.let { setImageViewBitmap(R.id.widget_lyrics_cover, it) }
+    if (Build.VERSION.SDK_INT >= 31) {
+        setColorStateList(R.id.widget_lyrics_root, "setBackgroundTintList", cover?.ground?.let(ColorStateList::valueOf))
+    }
     setOnClickPendingIntent(R.id.widget_lyrics_root, openApp(context))
 }
 
@@ -70,16 +96,17 @@ class LyricsTicker(private val context: Context, private val database: MusicData
     private var active = false
     private var lockScreen = false
     private var widgets = IntArray(0)
+    private var dressedFor: String? = null
     private var notified = false
     private var posted: TickerLine? = null
     private var postedAt = 0L
     private val power = context.getSystemService(PowerManager::class.java)
 
-    fun update(id: String?, title: String, artist: String, position: Long, playing: Boolean) {
-        scope.launch { runCatching { tick(id, title, artist, position, playing, SystemClock.elapsedRealtime()) } }
+    fun update(id: String?, title: String, artist: String, artwork: String?, position: Long, playing: Boolean) {
+        scope.launch { runCatching { tick(id, title, artist, artwork, position, playing, SystemClock.elapsedRealtime()) } }
     }
 
-    private suspend fun tick(id: String?, title: String, artist: String, position: Long, playing: Boolean, now: Long) {
+    private suspend fun tick(id: String?, title: String, artist: String, artwork: String?, position: Long, playing: Boolean, now: Long) {
         val manager = AppWidgetManager.getInstance(context)
         widgets = manager.getAppWidgetIds(ComponentName(context, LyricsWidgetReceiver::class.java)) ?: IntArray(0)
         lockScreen = context.dataStore.data.first()[LyricsFxPrefs.LockScreen] == true
@@ -89,6 +116,7 @@ class LyricsTicker(private val context: Context, private val database: MusicData
         }
         if (!lockScreen) dismiss()
         active = true
+        if (widgets.isNotEmpty()) dress(artwork)
         val changed = id != songId
         if (changed || lines.isEmpty()) {
             songId = id
@@ -122,6 +150,26 @@ class LyricsTicker(private val context: Context, private val database: MusicData
         }
     }
 
+    private suspend fun dress(artwork: String?) {
+        if (artwork == dressedFor && cover != null) return
+        dressedFor = artwork
+        val image = artwork?.let {
+            val request = ImageRequest.Builder(context).data(it.resize(192, 192)).size(192, 192).allowHardware(false).build()
+            runCatching { context.imageLoader.execute(request).image?.toBitmap() }.getOrNull()
+        }
+        val ground = artwork?.let { loadArtworkTones(context, it) }?.let { lerp(it.deep, Color.Black, 0.25f).toArgb() }
+        cover = WidgetCover(image?.let(::rounded), ground)
+        shown?.let { AppWidgetManager.getInstance(context).updateAppWidget(widgets, lyricsViews(context, it, cover)) }
+    }
+
+    private fun rounded(source: Bitmap): Bitmap {
+        val out = createBitmap(source.width, source.height)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+        val radius = minOf(source.width, source.height) * 0.22f
+        Canvas(out).drawRoundRect(0f, 0f, source.width.toFloat(), source.height.toFloat(), radius, radius, paint)
+        return out
+    }
+
     private suspend fun load(id: String?) {
         lines = emptyList()
         times = LongArray(0)
@@ -143,7 +191,7 @@ class LyricsTicker(private val context: Context, private val database: MusicData
             if (widgets.isEmpty()) return
         }
         shown = value
-        if (widgets.isNotEmpty()) AppWidgetManager.getInstance(context).updateAppWidget(widgets, lyricsViews(context, value))
+        if (widgets.isNotEmpty()) AppWidgetManager.getInstance(context).updateAppWidget(widgets, lyricsViews(context, value, cover))
     }
 
     private fun post(value: TickerLine) {
@@ -201,6 +249,10 @@ class LyricsTicker(private val context: Context, private val database: MusicData
 
         @Volatile
         internal var shown: TickerLine? = null
+            private set
+
+        @Volatile
+        internal var cover: WidgetCover? = null
             private set
     }
 }

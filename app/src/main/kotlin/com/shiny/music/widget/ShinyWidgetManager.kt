@@ -62,7 +62,7 @@ class ShinyWidgetManager @Inject constructor(
         progressOnly: Boolean = false,
         songId: String? = null,
     ) {
-        lyricsTicker.update(songId, title, artist, currentPosition, isPlaying)
+        lyricsTicker.update(songId, title, artist, artworkUri, currentPosition, isPlaying)
         val appWidgetManager = AppWidgetManager.getInstance(context)
         val widgetIds = appWidgetManager.getAppWidgetIds(ComponentName(context, MusicWidgetReceiver::class.java))
         val turntableWidgetIds = if (progressOnly) IntArray(0)
