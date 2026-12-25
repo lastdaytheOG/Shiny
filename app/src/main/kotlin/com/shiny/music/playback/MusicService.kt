@@ -55,6 +55,7 @@ import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import com.shiny.music.playback.lossless.AudioRoute
 import com.shiny.music.playback.lossless.BitPerfectUsbKey
@@ -4327,7 +4328,12 @@ class MusicService :
         route: AudioRoute,
     ) =
         object : DefaultRenderersFactory(this) {
-            private fun sink() = DefaultAudioSink.Builder(this@MusicService).setAudioTrackProvider { config, attributes, session ->
+            private fun sink() = DefaultAudioSink.Builder(this@MusicService).setAudioTrackBufferSizeProvider(
+                DefaultAudioTrackBufferSizeProvider.Builder()
+                    .setMinPcmBufferDurationUs(750_000)
+                    .setMaxPcmBufferDurationUs(1_000_000)
+                    .build()
+            ).setAudioTrackProvider { config, attributes, session ->
                 val source = if (!cachedBitPerfectUsb || config.offload || config.tunneling) null else runCatching {
                     android.media.AudioFormat.Builder().setEncoding(config.encoding)
                         .setSampleRate(config.sampleRate).setChannelMask(config.channelConfig).build()
