@@ -153,7 +153,14 @@ import com.shiny.music.ui.liquid.customize.HomeStylePreview
 import com.shiny.music.ui.liquid.customize.LocalPreviewArtist
 import com.shiny.music.ui.liquid.customize.LocalPreviewArtwork
 import com.shiny.music.ui.liquid.customize.LocalPreviewTitle
+import com.shiny.music.ui.liquid.LiquidPrefs
 import com.shiny.music.ui.liquid.customize.LyricsStyle
+import com.shiny.music.ui.liquid.player.LyricsTextFont
+import com.shiny.music.ui.liquid.player.rememberLyricsLook
+import com.shiny.music.ui.liquid.player.LyricsTextInk
+import com.shiny.music.ui.liquid.player.LyricsTextSize
+import com.shiny.music.ui.liquid.settings.audio.AudioGlassChipRow
+import com.shiny.music.ui.liquid.settings.audio.GlassChipItem
 import com.shiny.music.ui.liquid.customize.PlayerStyle
 import com.shiny.music.ui.liquid.customize.PlaylistStyle
 import com.shiny.music.ui.liquid.customize.PreviewArtwork
@@ -401,6 +408,7 @@ private fun CustomiseSectionContent(section: CustomiseSection) {
             StylePagerSection(LyricsStyle.entries, style, { it.title }, setStyle, pagerBleed) {
                 LyricsLivePreview(it)
             }
+            LyricsTextOptions()
         }
         CustomiseSection.TopBar -> {
             val (on, setOn) = rememberPreference(CustomizePrefs.PlayerStatusBar, true)
@@ -1343,7 +1351,33 @@ private val PreviewLines = listOf(
 )
 
 @Composable
+private fun LyricsTextOptions() {
+    val (size, setSize) = rememberEnumPreference(LiquidPrefs.LyricsTextSize, LyricsTextSize.Medium)
+    val (font, setFont) = rememberEnumPreference(LiquidPrefs.LyricsTextFont, LyricsTextFont.Default)
+    val (ink, setInk) = rememberEnumPreference(LiquidPrefs.LyricsTextInk, LyricsTextInk.White)
+    Spacer(Modifier.height(14.dp))
+    AudioGlassChipRow(
+        chips = LyricsTextSize.entries.map { GlassChipItem(it.name, it.title) },
+        selectedKey = size.name,
+        onSelect = { setSize(LyricsTextSize.valueOf(it)) },
+    )
+    Spacer(Modifier.height(8.dp))
+    AudioGlassChipRow(
+        chips = LyricsTextFont.entries.map { GlassChipItem(it.name, it.title) },
+        selectedKey = font.name,
+        onSelect = { setFont(LyricsTextFont.valueOf(it)) },
+    )
+    Spacer(Modifier.height(8.dp))
+    AudioGlassChipRow(
+        chips = LyricsTextInk.entries.map { GlassChipItem(it.name, it.title, dot = it.color.takeIf { c -> c != Color.Unspecified }) },
+        selectedKey = ink.name,
+        onSelect = { setInk(LyricsTextInk.valueOf(it)) },
+    )
+}
+
+@Composable
 private fun LyricsLivePreview(style: LyricsStyle) {
+    val ink = rememberLyricsLook(null).inkColor()
     val instant = rememberReducedMotion() || !CustomizeLook.animations
     val clock = remember { Animatable(2.8f) }
     LaunchedEffect(style, instant) {
@@ -1358,13 +1392,13 @@ private fun LyricsLivePreview(style: LyricsStyle) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         PreviewLines.forEachIndexed { index, (start, end, text) ->
-            LyricPreviewLine(style, index, start, end, text, time, alignEnd = index == 2)
+            LyricPreviewLine(style, index, start, end, text, time, alignEnd = index == 2, ink = ink)
         }
     }
 }
 
 @Composable
-private fun LyricPreviewLine(style: LyricsStyle, index: Int, start: Float, end: Float, text: String, time: () -> Float, alignEnd: Boolean) {
+private fun LyricPreviewLine(style: LyricsStyle, index: Int, start: Float, end: Float, text: String, time: () -> Float, alignEnd: Boolean, ink: Color) {
     val words = remember(text) { text.split(' ') }
     val phase by remember(style.words, start, end, words.size) {
         derivedStateOf {
@@ -1385,11 +1419,11 @@ private fun LyricPreviewLine(style: LyricsStyle, index: Int, start: Float, end: 
                 withStyle(
                     SpanStyle(
                         color = when {
-                            on -> Color.White
-                            phase.past -> Color.White.copy(alpha = 0.3f)
-                            else -> Color.White.copy(alpha = 0.32f)
+                            on -> ink
+                            phase.past -> ink.copy(alpha = 0.3f)
+                            else -> ink.copy(alpha = 0.32f)
                         },
-                        shadow = if (on && style.glow) Shadow(Color.White.copy(alpha = 0.8f), blurRadius = 10f) else null,
+                        shadow = if (on && style.glow) Shadow(ink.copy(alpha = 0.8f), blurRadius = 10f) else null,
                         baselineShift = if (on && style.rise) androidx.compose.ui.text.style.BaselineShift(0.08f) else null,
                     ),
                 ) { append(word) }

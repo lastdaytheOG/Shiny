@@ -40,15 +40,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.ceil
 
-/** A sung word. */
-private val Sung = Color.White
-
-/** A word not yet sung: the dim text the voice uncovers. */
-private val Unsung = Color.White.copy(alpha = UnsungAlpha)
-
-/** The far end of the glow's reveal: white with no opacity, so the edge never greys. */
-private val Clear = Color.White.copy(alpha = 0f)
-
 /** Past any glyph: the open side of a clip. */
 private const val Far = 100_000f
 
@@ -116,17 +107,20 @@ internal class LineInk private constructor(
     private val inkLo: FloatArray,
     private val inkHi: FloatArray,
     private val feather: Float,
+    private val sung: Color,
 ) {
+    private val unsung = sung.copy(alpha = UnsungAlpha)
+    private val clear = sung.copy(alpha = 0f)
     private val fill = Array(rows.size) { r ->
-        if (rowRtl[r]) RevealBrush(Unsung, Sung, feather) else RevealBrush(Sung, Unsung, feather)
+        if (rowRtl[r]) RevealBrush(unsung, sung, feather) else RevealBrush(sung, unsung, feather)
     }
     private val glowFill = Array(rows.size) { r ->
-        if (rowRtl[r]) RevealBrush(Clear, Sung, feather) else RevealBrush(Sung, Clear, feather)
+        if (rowRtl[r]) RevealBrush(clear, sung, feather) else RevealBrush(sung, clear, feather)
     }
 
     /** The line as still white text; its layer dims it. */
     fun drawStatic(scope: DrawScope, lift: Float = 0f) = with(scope) {
-        for (r in rows.indices) translate(rowX[r], rowY[r] - lift) { drawText(rows[r], color = Sung) }
+        for (r in rows.indices) translate(rowX[r], rowY[r] - lift) { drawText(rows[r], color = sung) }
     }
 
     /** The line being sung at [t]: sung words white, the word being sung revealed, the rest dim. */
@@ -140,11 +134,11 @@ internal class LineInk private constructor(
                     // A row no piece starts on continues the piece before it.
                     first == end -> {
                         val before = first - 1
-                        val sung = before >= 0 && (before < q || (before == q && line.progress(q, t) >= 1f))
-                        translate(0f, if (sung) -lift else 0f) { drawText(rows[r], color = if (sung) Sung else Unsung) }
+                        val wasSung = before >= 0 && (before < q || (before == q && line.progress(q, t) >= 1f))
+                        translate(0f, if (wasSung) -lift else 0f) { drawText(rows[r], color = if (wasSung) sung else unsung) }
                     }
-                    q < first -> drawText(rows[r], color = Unsung)
-                    q >= end -> translate(0f, -lift) { drawText(rows[r], color = Sung) }
+                    q < first -> drawText(rows[r], color = unsung)
+                    q >= end -> translate(0f, -lift) { drawText(rows[r], color = sung) }
                     else -> drawRowPartWay(r, first, end, q, line.progress(q, t), lift)
                 }
             }
@@ -158,15 +152,15 @@ internal class LineInk private constructor(
         val hi = clipHi[q]
         if (q > first) {
             translate(0f, -lift) {
-                if (rtl) clipRect(hi, -Far, Far, Far) { drawText(row, color = Sung) }
-                else clipRect(-Far, -Far, lo, Far) { drawText(row, color = Sung) }
+                if (rtl) clipRect(hi, -Far, Far, Far) { drawText(row, color = sung) }
+                else clipRect(-Far, -Far, lo, Far) { drawText(row, color = sung) }
             }
         }
         translate(0f, -lift * riseOf(p)) {
             clipRect(lo, -Far, hi, Far) {
                 when {
-                    p >= 1f -> drawText(row, color = Sung)
-                    p <= 0f -> drawText(row, color = Unsung)
+                    p >= 1f -> drawText(row, color = sung)
+                    p <= 0f -> drawText(row, color = unsung)
                     else -> {
                         val brush = fill[r]
                         brush.edge = revealEdge(q, rtl, p)
@@ -176,8 +170,8 @@ internal class LineInk private constructor(
             }
         }
         if (q < end - 1) {
-            if (rtl) clipRect(-Far, -Far, lo, Far) { drawText(row, color = Unsung) }
-            else clipRect(hi, -Far, Far, Far) { drawText(row, color = Unsung) }
+            if (rtl) clipRect(-Far, -Far, lo, Far) { drawText(row, color = unsung) }
+            else clipRect(hi, -Far, Far, Far) { drawText(row, color = unsung) }
         }
     }
 
@@ -210,7 +204,7 @@ internal class LineInk private constructor(
             translate(rowX[r], rowY[r] - lift * riseOf(p)) {
                 clipRect(clipLo[i], -Far, clipHi[i], Far) {
                     if (p >= 1f) {
-                        drawText(rows[r], color = Sung.copy(alpha = g))
+                        drawText(rows[r], color = sung.copy(alpha = g))
                     } else {
                         val brush = glowFill[r]
                         brush.edge = revealEdge(i, rowRtl[r], p)
@@ -320,6 +314,7 @@ internal class LineInk private constructor(
 
             val rowHeight = if (rowCount > 0) rows[0].size.height.toFloat() else full.size.height.toFloat()
             return LineInk(
+                sung = style.color.takeIf { it != Color.Unspecified } ?: Color.White,
                 width = width,
                 height = full.size.height,
                 rows = rows,

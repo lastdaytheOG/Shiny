@@ -123,6 +123,7 @@ fun LiquidLyricsPane(
     val playerConnection = LocalPlayerConnection.current ?: return
     val lyricsEntity by playerConnection.currentLyrics.collectAsState()
     val currentSong by playerConnection.currentSong.collectAsState()
+    val look = rememberLyricsLook(metadata?.thumbnailUrl)
     val raw = remember(lyricsEntity) { lyricsEntity?.lyrics?.trim() }
 
     // The per-song correction the user has saved for this track, if any. Stored metadata,
@@ -173,6 +174,7 @@ fun LiquidLyricsPane(
                         synced = synced,
                         positionProvider = positionProvider,
                         songOffsetMs = songOffsetMs,
+                        look = look,
                         onSeek = onSeek,
                         contentPadding = contentPadding,
                         nestedScrollConnection = nestedScrollConnection,
@@ -233,6 +235,7 @@ private fun LyricsList(
     synced: Boolean,
     positionProvider: () -> Long,
     songOffsetMs: Long,
+    look: LyricsLook,
     onSeek: (Long) -> Unit,
     contentPadding: PaddingValues,
     nestedScrollConnection: NestedScrollConnection,
@@ -270,7 +273,7 @@ private fun LyricsList(
                 .nestedScroll(nestedScrollConnection),
         ) {
             itemsIndexed(lines) { index, line ->
-                PlainLyricLine(line.text, romanization, horizontalPadding, edgeFade = { edgeFade(index) })
+                PlainLyricLine(line.text, look, romanization, horizontalPadding, edgeFade = { edgeFade(index) })
             }
         }
         return
@@ -369,6 +372,7 @@ private fun LyricsList(
                     glow = glow,
                     rise = lyricsStyle.rise,
                     cascade = lyricsStyle.cascade,
+                    look = look,
                     browse = browse,
                     romanization = romanization,
                     horizontalPadding = horizontalPadding,
@@ -483,6 +487,7 @@ private fun SyncedLyricLine(
     glow: Boolean,
     rise: Boolean,
     cascade: Boolean,
+    look: LyricsLook,
     browse: State<Float>,
     romanization: RomanizationSettings,
     horizontalPadding: Dp,
@@ -490,6 +495,7 @@ private fun SyncedLyricLine(
     onSeekLine: (Int) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val lyricStyle = remember(look) { look.apply(LiquidTypography.lyrics) }
     val romanized by produceState<String?>(initialValue = null, line.text, romanization) {
         value = romanization.romanize(line.text)
     }
@@ -512,7 +518,7 @@ private fun SyncedLyricLine(
     ) {
         Spacer(
             Modifier
-                .lyricInk(line, index, motion, measurer, LiquidTypography.lyrics, glow, rise)
+                .lyricInk(line, index, motion, measurer, lyricStyle, glow, rise)
                 .clearAndSetSemantics { contentDescription = line.text },
         )
         val sub = romanized
@@ -520,7 +526,7 @@ private fun SyncedLyricLine(
             Text(
                 text = sub,
                 style = LiquidTypography.title3.copy(fontWeight = FontWeight.SemiBold),
-                color = Color.White.copy(alpha = 0.72f),
+                color = look.ink.color.copy(alpha = 0.72f),
                 modifier = Modifier
                     .padding(top = 4.dp)
                     .graphicsLayer {
@@ -549,6 +555,7 @@ private fun SyncedLyricLine(
 @Composable
 private fun PlainLyricLine(
     text: String,
+    look: LyricsLook,
     romanization: RomanizationSettings,
     horizontalPadding: Dp,
     edgeFade: () -> Float,
@@ -565,13 +572,13 @@ private fun PlainLyricLine(
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             },
     ) {
-        Text(text = text, style = LiquidTypography.title2.copy(fontWeight = FontWeight.Bold), color = Color.White)
+        Text(text = text, style = look.apply(LiquidTypography.title2).copy(fontWeight = FontWeight.Bold))
         val sub = romanized
         if (!sub.isNullOrBlank() && sub != text) {
             Text(
                 text = sub,
                 style = LiquidTypography.title3.copy(fontWeight = FontWeight.SemiBold),
-                color = Color.White.copy(alpha = 0.72f),
+                color = look.ink.color.copy(alpha = 0.72f),
                 modifier = Modifier.padding(top = 4.dp),
             )
         }

@@ -19,6 +19,10 @@ object LiquidPrefs {
     /** Lines fill word by word when the provider has word timings. */
     val WordByWord = booleanPreferencesKey("liquidWordByWord")
 
+    val LyricsTextSize = stringPreferencesKey("liquidLyricsTextSize")
+    val LyricsTextFont = stringPreferencesKey("liquidLyricsTextFont")
+    val LyricsTextInk = stringPreferencesKey("liquidLyricsTextInk")
+
     /**
      * The still cover drifts, ripples and catches the light while music plays. It is motion
      * Shiny makes up, not the album's own, so it is there for whoever asks for it and off
