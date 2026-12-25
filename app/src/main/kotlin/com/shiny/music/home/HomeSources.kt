@@ -143,10 +143,13 @@ class HomeFeedStore(context: Context) {
 }
 
 // fetches each home row. every artist page is asked for once per load and shared
-class HomeSources(private val database: MusicDatabase) {
+class HomeSources(
+    private val database: MusicDatabase,
+    private val rules: suspend () -> HomeRules = { HomeRules.None },
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pages = ConcurrentHashMap<String, Deferred<ArtistPage?>>()
-    val recommender = HomeRecommender(database, ::artistPage)
+    val recommender = HomeRecommender(database, ::artistPage, rules)
 
     suspend fun artistPage(id: String): ArtistPage? =
         pages.computeIfAbsent(id) { scope.async { runCatching { YouTube.artist(id).getOrNull() }.getOrNull() } }.await()
@@ -195,6 +198,7 @@ class HomeSources(private val database: MusicDatabase) {
     suspend fun discover(): List<HeroDiscoverPick> {
         val events = database.events().first()
         val liked = database.likedSongsByCreateDateAsc().first()
+        val rules = rules()
         val recent = events.map { it.song }.distinctBy { it.id }
         if (recent.isEmpty() && liked.isEmpty()) return emptyList()
         val counts = events.groupingBy { it.song.id }.eachCount()
@@ -202,7 +206,7 @@ class HomeSources(private val database: MusicDatabase) {
         val seeds = buildList<Song> {
             fun takeFrom(songs: List<Song>, n: Int) {
                 songs.shuffled()
-                    .filter { s -> none { it.id == s.id } && none { it.artists.firstOrNull()?.id == s.artists.firstOrNull()?.id } }
+                    .filter { s -> rules.growsFrom(s) && none { it.id == s.id } && none { it.artists.firstOrNull()?.id == s.artists.firstOrNull()?.id } }
                     .take(n)
                     .forEach(::add)
             }
@@ -217,8 +221,10 @@ class HomeSources(private val database: MusicDatabase) {
                 async(Dispatchers.IO) {
                     val endpoint = YouTube.next(WatchEndpoint(videoId = seed.id)).getOrNull()?.relatedEndpoint ?: return@async null
                     val page = YouTube.related(endpoint).getOrNull() ?: return@async null
-                    val candidates = page.songs.filter { it.id != seed.id }
-                    val pick = candidates.filter { it.id !in heard }.shuffled().firstOrNull() ?: candidates.shuffled().firstOrNull()
+                    val candidates = page.songs.filter { it.id != seed.id && rules.allows(it) }
+                    val pick = candidates.filter { it.id !in heard && rules.lastHeard(it) == null }.shuffled().firstOrNull()
+                        ?: candidates.filter { rules.lastHeard(it) == null }.shuffled().firstOrNull()
+                        ?: candidates.shuffled().firstOrNull()
                     pick?.let { HeroDiscoverPick(seed, it) }
                 }
             }.awaitAll().filterNotNull()

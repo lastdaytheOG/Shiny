@@ -147,6 +147,7 @@ Rules:
 - Personalisation is a slope, not a door. Scale with `confidence`, never with a play-count threshold.
 - A song's audio traits are known only if `beat_info` holds a measurement. Do not infer them. `AudioAnalysisWorker` measures device files, downloads and fully cached songs, never over the network, and only while charging and idle.
 - Song-level data stays on the phone. Do not add it to `Telemetry`.
+- Home's network rows (`HomeRecommender`, hero cards) follow `HomeRules`: blocked songs and hidden artists never show, "less like this" artists never seed a row, and songs heard in the last 30 hours wait unless a row would run short.
 - Only radio and autoplay songs are held back or moved. Playlists, albums, hand-queued songs and mixes opened from a list (`YouTubeQueue.isListedMix`) keep their order.
 - Spotify and YouTube stay in separate rows on Home. The engine ranks songs, not those rows.
 

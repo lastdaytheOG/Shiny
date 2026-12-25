@@ -20,6 +20,7 @@ import com.shiny.music.home.Daypart
 import com.shiny.music.home.HOME_DAY_MS
 import com.shiny.music.home.HomeArtistDigest
 import com.shiny.music.home.HomeRanking
+import com.shiny.music.home.HomeRules
 import com.shiny.music.home.HomeSignals
 import com.shiny.music.home.HomeTaste
 import com.shiny.music.home.homeWallNowMs
@@ -34,6 +35,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -480,6 +482,11 @@ class IntelligenceRepository @Inject constructor(
             heardNow.values.removeAll { it < draft.startedAt - REPEAT_WINDOW_MS }
         }
     }
+
+    val homeRules: Flow<HomeRules> = combine(enabled, feedback()) { on, rows -> if (on) HomeRules.of(rows) else HomeRules.None }
+
+    suspend fun homeRulesNow(): HomeRules =
+        if (enabled.first()) HomeRules.of(dao.activeFeedback(System.currentTimeMillis()), heardLately()) else HomeRules.None
 
     private suspend fun heardLately(): HeardSongs = withContext(Dispatchers.IO) {
         runCatching {

@@ -6,6 +6,7 @@ import com.shiny.music.home.HomeFeedStore
 import com.shiny.music.home.HomeLive
 import com.shiny.music.home.RecRowKind
 import com.shiny.music.home.RecommendationRowSection
+import com.shiny.music.home.HomeRules
 import com.shiny.music.home.TasteMath
 import com.shiny.music.home.ListeningSignals
 import com.shiny.music.playback.PlayerConnection
@@ -263,7 +264,8 @@ class HomeViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val sources = HomeSources(database)
+    private val sources = HomeSources(database, intelligence::homeRulesNow)
+    @Volatile private var rules = HomeRules.None
     private val store = HomeFeedStore(context)
     val live = MutableStateFlow(HomeLive())
     private val categoryParts = ConcurrentHashMap<RecRowKind, List<RecommendationRowSection>>()
@@ -363,12 +365,12 @@ class HomeViewModel @Inject constructor(
 
     private suspend fun loadDiscover() {
         val v = sources.discover()
-        if (v.isNotEmpty()) live.update { it.copy(discover = v) }
+        if (v.isNotEmpty()) live.update { rules.visible(it.copy(discover = v)) }
     }
 
     private suspend fun loadSimilar() {
         val v = sources.similar()
-        if (v.isNotEmpty()) live.update { it.copy(similar = v, artistGroups = artistGroups(v)) }
+        if (v.isNotEmpty()) live.update { rules.visible(it.copy(similar = v, artistGroups = artistGroups(v))) }
     }
 
     private suspend fun loadVideos() {
@@ -403,8 +405,20 @@ class HomeViewModel @Inject constructor(
     private fun publish(kind: RecRowKind, rows: List<RecommendationRowSection>) {
         if (rows.isEmpty()) return
         categoryParts[kind] = rows
-        val arranged = TasteMath.arrange(categoryParts.toMap())
+        arrangeCategories()
+    }
+
+    @Synchronized
+    private fun arrangeCategories() {
+        val shown = categoryParts.mapValues { (_, rows) -> rows.mapNotNull(rules::visible) }
+        val arranged = TasteMath.arrange(shown)
         live.update { it.copy(categories = arranged) }
+    }
+
+    private fun applyRules(latest: HomeRules) {
+        rules = latest
+        arrangeCategories()
+        live.update(latest::visible)
     }
 
     private fun CoroutineScope.launchSafely(block: suspend () -> Unit) = launch(Dispatchers.IO) {
@@ -580,15 +594,17 @@ class HomeViewModel @Inject constructor(
         // last launch's feed first, so home opens full
         viewModelScope.launch(Dispatchers.IO) {
             val restored = store.restore(HomeLive())
+            rules = intelligence.homeRules.first()
             restored.categories.groupBy { it.kind }.forEach { (kind, rows) -> categoryParts.putIfAbsent(kind, rows) }
             live.update {
                 it.copy(
                     community = it.community.ifEmpty { restored.community },
-                    categories = it.categories.ifEmpty { restored.categories },
+                    categories = it.categories.ifEmpty { restored.categories.mapNotNull(rules::visible).filter { row -> row.items.size >= 4 } },
                     shelves = it.shelves.ifEmpty { restored.shelves },
                     hits = it.hits.ifEmpty { restored.hits },
                 )
             }
+            launch { intelligence.homeRules.collect(::applyRules) }
             load()
         }
         viewModelScope.launch { remote.restore() }

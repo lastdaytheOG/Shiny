@@ -62,6 +62,7 @@ class TasteProfile(
     val avoidArtists: Set<String>,
     val songSeeds: List<Song>,
     val topArtists: List<Artist>,
+    val rules: HomeRules = HomeRules.None,
 )
 
 internal fun epochOf(time: LocalDateTime): Long = time.toInstant(ZoneOffset.UTC).toEpochMilli()
@@ -75,10 +76,12 @@ internal fun daysAgo(days: Long): Long = epochOf(LocalDateTime.now().minusDays(d
 class HomeRecommender(
     private val database: MusicDatabase,
     private val artistPage: suspend (String) -> ArtistPage?,
+    private val rules: suspend () -> HomeRules = { HomeRules.None },
 ) {
     private val gate = Semaphore(4)
 
     suspend fun profile(): TasteProfile {
+        val rules = rules()
         val now = LocalDateTime.now()
         val events = database.events().first()
         val liked = database.likedSongsByCreateDateAsc().first()
@@ -103,21 +106,21 @@ class HomeRecommender(
         val ranked = scores.entries
             .sortedByDescending { it.value }
             .mapNotNull { (id, score) -> songs[id]?.let { it to score } }
-            .filter { (song, _) -> !song.song.isLocal && song.id !in avoidSongs && song.artists.none { it.name.lowercase() in avoidArtists } }
+            .filter { (song, _) -> !song.song.isLocal && song.id !in avoidSongs && rules.growsFrom(song) && song.artists.none { it.name.lowercase() in avoidArtists } }
             .distinctBy { (song, _) -> song.artists.firstOrNull()?.name ?: song.id }
             .take(14)
         val seeds = TasteMath.weightedSample(ranked, 8, Random.Default)
 
         val topArtists = database.mostPlayedArtists(fromTimeStamp = daysAgo(30), limit = 14).first()
-            .filter { it.artist.isYouTubeArtist && it.artist.name.lowercase() !in avoidArtists }
+            .filter { it.artist.isYouTubeArtist && rules.growsFrom(it.id) && it.artist.name.lowercase() !in avoidArtists }
             .sortedByDescending { it.timeListened ?: 0 }
             .ifEmpty {
                 // nothing played yet: the artists saved to the library stand in
                 database.artists(ArtistSortType.CREATE_DATE, true).first()
-                    .filter { it.artist.isYouTubeArtist && it.artist.name.lowercase() !in avoidArtists }
+                    .filter { it.artist.isYouTubeArtist && rules.growsFrom(it.id) && it.artist.name.lowercase() !in avoidArtists }
                     .take(14)
             }
-        return TasteProfile(scores.keys, avoidSongs, avoidArtists, seeds, topArtists)
+        return TasteProfile(scores.keys, avoidSongs, avoidArtists, seeds, topArtists, rules)
     }
 
     suspend fun becauseYouLike(profile: TasteProfile, seeds: List<Song>): List<RecommendationRowSection> = coroutineScope {
@@ -126,7 +129,7 @@ class HomeRecommender(
                 gate.withPermit {
                     val endpoint = YouTube.next(WatchEndpoint(videoId = seed.id)).getOrNull()?.relatedEndpoint ?: return@withPermit null
                     val page = YouTube.related(endpoint).getOrNull() ?: return@withPermit null
-                    val songs = TasteMath.pick(page.songs.filter { it.id != seed.id }, profile.heard, profile.avoidSongs, profile.avoidArtists, limit = 10, perArtist = 2)
+                    val songs = TasteMath.pick(page.songs.filter { it.id != seed.id }, profile.heard, profile.avoidSongs, profile.avoidArtists, limit = 10, perArtist = 2, rules = profile.rules)
                     RecommendationRowSection(
                         kind = RecRowKind.BecauseYouLike,
                         subject = seed.title,
@@ -147,7 +150,7 @@ class HomeRecommender(
                 val queue = gate.withPermit { YouTube.next(radio).getOrNull()?.items }.orEmpty()
                 val name = seed.artist.name
                 val others = queue.filter { song -> song.artists.none { it.id == seed.id || it.name.equals(name, ignoreCase = true) } }
-                val songs = TasteMath.pick(others, profile.heard, profile.avoidSongs, profile.avoidArtists, limit = 12, perArtist = 1)
+                val songs = TasteMath.pick(others, profile.heard, profile.avoidSongs, profile.avoidArtists, limit = 12, perArtist = 1, rules = profile.rules)
                 // "featured on" comes before "playlists by", both all playlists
                 val playlists = page.sections
                     .firstOrNull { s -> s.items.isNotEmpty() && s.items.all { it is PlaylistItem } }
@@ -190,7 +193,7 @@ class HomeRecommender(
                     val shelves = page.items.map { it.items }
                     val songs = TasteMath.pick(
                         shelves.flatten().filterIsInstance<SongItem>().take(40).shuffled(),
-                        profile.heard, profile.avoidSongs, profile.avoidArtists, limit = 9, perArtist = 2,
+                        profile.heard, profile.avoidSongs, profile.avoidArtists, limit = 9, perArtist = 2, rules = profile.rules,
                     )
                     // some regions' genre pages are all playlists, so the row is filled with more of them
                     val playlists = if (songs.size >= 4) {
@@ -220,7 +223,7 @@ class HomeRecommender(
             page.sections.filter { s -> s.items.isNotEmpty() && s.items.all { it is AlbumItem } }.flatMap { it.items.take(2) }
         }
             .filterIsInstance<AlbumItem>()
-            .filter { (it.year ?: 0) >= since }
+            .filter { (it.year ?: 0) >= since && profile.rules.allows(it) }
             .distinctBy { it.id }
             .sortedByDescending { it.year }
             .take(12)
@@ -230,6 +233,8 @@ class HomeRecommender(
 }
 
 object TasteMath {
+    private const val MIN_ROW_SONGS = 6
+
     // a play today counts 1, two weeks ago about a third, three months ago next to nothing
     fun decay(ageDays: Double): Double = exp(-ageDays / 14.0)
 
@@ -255,10 +260,12 @@ object TasteMath {
         limit: Int,
         perArtist: Int,
         random: Random = Random.Default,
+        rules: HomeRules = HomeRules.None,
     ): List<SongItem> {
         val usable = songs
-            .filter { s -> !s.isVideoSong && s.id !in avoidSongs && s.artists.none { it.name.lowercase() in avoidArtists } }
+            .filter { s -> !s.isVideoSong && rules.allows(s) && s.id !in avoidSongs && s.artists.none { it.name.lowercase() in avoidArtists } }
             .distinctBy { it.id }
+            .let { rules.fresh(it, MIN_ROW_SONGS) }
         val (known, unknown) = usable.partition { it.id in heard }
         val familiar = (limit / 4).coerceAtLeast(1)
         val chosen = unknown.take(limit * 2).shuffled(random).take(limit - minOf(familiar, known.size)) + known.shuffled(random).take(familiar)
