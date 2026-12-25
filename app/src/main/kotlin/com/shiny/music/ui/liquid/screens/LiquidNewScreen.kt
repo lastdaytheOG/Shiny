@@ -119,7 +119,7 @@ fun LiquidNewScreen(
     val reduceMotion = rememberReducedMotion() || !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
     val listState = rememberListState(discover.scroll)
     val pullState = rememberPullToRefreshState()
-    val ui = rememberDiscoverUi(discover, actions, reduceMotion, listState)
+    val ui = rememberDiscoverUi(discover, actions, reduceMotion)
     var chartSelection by rememberSaveable { mutableStateOf(DiscoverChartSelection.Songs) }
     var showRegionSheet by remember { mutableStateOf(false) }
     var chartsCountry by rememberPreference(HomeChartsCountryKey, HomeCharts.AUTO)

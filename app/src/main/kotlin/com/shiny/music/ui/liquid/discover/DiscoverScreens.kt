@@ -177,7 +177,7 @@ fun DiscoverSongsScreen(navController: NavController, viewModel: DiscoverViewMod
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = PageMargin)
-                    .padding(bottom = 12.dp),
+                    .padding(top = 10.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(ShelfGap),
             ) {
                 LiquidButton(
@@ -221,6 +221,7 @@ fun DiscoverAlbumsScreen(navController: NavController, viewModel: DiscoverViewMo
             item(key = "missing") { SlotMissing(charts.albums, viewModel::refresh) }
             return@DiscoverCollectionPage
         }
+        item(key = "albums_head", contentType = "head") { Spacer(Modifier.height(10.dp)) }
         items(albums.chunked(2), key = { "albums_${it.first().id}" }, contentType = { "album_pair" }) { pair ->
             Row(
                 Modifier
@@ -264,7 +265,6 @@ fun DiscoverArtistsScreen(navController: NavController, viewModel: DiscoverViewM
                 rankColumn = column,
                 photo = photos[artist.key]?.thumbnail,
                 busy = busy == viewModel.artistKey(artist),
-                showSeparator = index < artists.lastIndex,
                 onClick = { viewModel.openArtist(artist) },
             )
         }
@@ -279,7 +279,6 @@ private fun ArtistRow(
     rankColumn: Dp,
     photo: String?,
     busy: Boolean,
-    showSeparator: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = Liquid.colors
@@ -320,21 +319,13 @@ private fun ArtistRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = pluralStringResource(R.plurals.discover_artist_songs, artist.songCount, artist.songCount) +
+                    text = pluralStringResource(R.plurals.discover_artist_songs_short, artist.songCount, artist.songCount) +
                         " · " + stringResource(R.string.discover_artist_peak, artist.bestPosition),
                     style = LiquidTypography.footnote,
                     color = colors.secondaryLabel,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (artist.featuredOn > 0) {
-                    Text(
-                        text = pluralStringResource(R.plurals.discover_artist_featured, artist.featuredOn, artist.featuredOn),
-                        style = LiquidTypography.caption1,
-                        color = colors.tertiaryLabel,
-                        maxLines = 1,
-                    )
-                }
             }
             Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                 if (busy) {
@@ -343,9 +334,6 @@ private fun ArtistRow(
                     Icon(Icons.Rounded.ChevronRight, null, tint = colors.tertiaryLabel, modifier = Modifier.size(22.dp))
                 }
             }
-        }
-        if (showSeparator) {
-            Hairline(Modifier.align(Alignment.BottomStart), startIndent = PageMargin + rankColumn + 56.dp + 13.dp)
         }
     }
 }

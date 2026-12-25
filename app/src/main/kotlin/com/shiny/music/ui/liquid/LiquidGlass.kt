@@ -331,11 +331,11 @@ fun ScrollEdgeEffect(
         }
         block
     }
-    val veil = if (Liquid.colors.scene != null) 0.45f else 1f
-    val edgeSurfaceDraw = remember(background, veil) {
+    val scenic = Liquid.colors.scene != null
+    val edgeSurfaceDraw = remember(background, scenic) {
         val brush = Brush.verticalGradient(
-            0f to background.copy(alpha = 0.86f * veil),
-            0.55f to background.copy(alpha = 0.5f * veil),
+            0f to background.copy(alpha = 0.86f),
+            (if (scenic) 0.74f else 0.55f) to background.copy(alpha = if (scenic) 0.80f else 0.5f),
             1f to background.copy(alpha = 0.0f),
         )
         val block: DrawScope.() -> Unit = { drawRect(brush) }

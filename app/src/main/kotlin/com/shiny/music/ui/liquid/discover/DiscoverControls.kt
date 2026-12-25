@@ -1,5 +1,10 @@
 package com.shiny.music.ui.liquid.discover
 
+import com.shiny.music.ui.theme.pressScale
+import com.shiny.music.ui.liquid.artworkRadius
+import com.shiny.music.ui.liquid.ShelfGap
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -67,19 +72,16 @@ internal enum class DiscoverChartSelection {
 
 @Composable
 internal fun DiscoverChartLoading(selection: DiscoverChartSelection) {
-    when (selection) {
-        DiscoverChartSelection.Songs -> Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            repeat(3) {
+    if (selection == DiscoverChartSelection.Songs) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChartHeroSkeleton()
+            repeat(5) {
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(ChartRowHeight)
-                        .padding(horizontal = PageMargin),
+                    Modifier.fillMaxWidth().height(ChartRowHeight).padding(horizontal = PageMargin),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SkeletonBlock(Modifier.size(width = 26.dp, height = 16.dp), RoundedCornerShape(4.dp))
-                    Spacer(Modifier.width(10.dp))
-                    SkeletonBlock(Modifier.size(ChartArtwork), RoundedCornerShape(8.dp))
+                    Spacer(Modifier.width(rankWidth(10)))
+                    SkeletonBlock(Modifier.size(ChartArtwork), RoundedCornerShape(artworkRadius(ChartArtwork)))
                     Spacer(Modifier.width(13.dp))
                     Column {
                         SkeletonBlock(Modifier.size(width = 168.dp, height = 14.dp), RoundedCornerShape(4.dp))
@@ -89,37 +91,21 @@ internal fun DiscoverChartLoading(selection: DiscoverChartSelection) {
                 }
             }
         }
-
-        DiscoverChartSelection.Artists -> Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = PageMargin, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            repeat(3) {
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    SkeletonBlock(Modifier.fillMaxWidth().widthIn(max = 96.dp).aspectRatio(1f), CircleShape)
-                    Spacer(Modifier.height(10.dp))
-                    SkeletonBlock(Modifier.width(76.dp).height(13.dp), RoundedCornerShape(4.dp))
-                    Spacer(Modifier.height(6.dp))
-                    SkeletonBlock(Modifier.width(54.dp).height(11.dp), RoundedCornerShape(4.dp))
-                }
-            }
-        }
-
-        DiscoverChartSelection.Albums -> Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = PageMargin, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            repeat(2) {
-                Column(Modifier.weight(1f)) {
-                    SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(10.dp))
-                    Spacer(Modifier.height(8.dp))
-                    SkeletonBlock(Modifier.width(118.dp).height(14.dp), RoundedCornerShape(4.dp))
-                    Spacer(Modifier.height(6.dp))
-                    SkeletonBlock(Modifier.width(84.dp).height(12.dp), RoundedCornerShape(4.dp))
+        return
+    }
+    val artists = selection == DiscoverChartSelection.Artists
+    val gap = if (artists) 20.dp else ShelfGap
+    Column(Modifier.fillMaxWidth().padding(horizontal = PageMargin), verticalArrangement = Arrangement.spacedBy(if (artists) 24.dp else 22.dp)) {
+        repeat(2) {
+            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                repeat(2) {
+                    Column(Modifier.weight(1f), horizontalAlignment = if (artists) Alignment.CenterHorizontally else Alignment.Start) {
+                        SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(1f), if (artists) CircleShape else RoundedCornerShape(artworkRadius(160.dp)))
+                        Spacer(Modifier.height(10.dp))
+                        SkeletonBlock(Modifier.width(104.dp).height(13.dp), RoundedCornerShape(4.dp))
+                        Spacer(Modifier.height(7.dp))
+                        SkeletonBlock(Modifier.width(72.dp).height(11.dp), RoundedCornerShape(4.dp))
+                    }
                 }
             }
         }
@@ -143,15 +129,26 @@ internal fun DiscoverChartControls(
                 .padding(horizontal = PageMargin),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(R.string.discover_trending),
-                style = DiscoverSectionStyle,
-                color = colors.label,
-                maxLines = 1,
-                modifier = Modifier
-                    .weight(1f)
-                    .semantics { heading() },
-            )
+            val seeAll = stringResource(R.string.liquid_see_all)
+            val press = remember { MutableInteractionSource() }
+            Box(Modifier.weight(1f)) {
+                Row(
+                    Modifier
+                        .heightIn(min = 44.dp)
+                        .pressScale(press, 0.97f)
+                        .combinedClickable(interactionSource = press, indication = null, role = Role.Button, onClickLabel = seeAll, onClick = onSeeAll),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.discover_trending),
+                        style = DiscoverSectionStyle,
+                        color = colors.label,
+                        maxLines = 1,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Icon(Icons.Rounded.ChevronRight, null, tint = colors.secondaryLabel, modifier = Modifier.padding(start = 2.dp).size(26.dp))
+                }
+            }
             Spacer(Modifier.width(12.dp))
             RegionButton(
                 label = region?.let { ChartRegions.name(it.storefront) },
@@ -160,36 +157,12 @@ internal fun DiscoverChartControls(
             )
         }
 
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = PageMargin, end = PageMargin, top = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            ChartTypeTabs(
-                selection = selection,
-                reduceMotion = reduceMotion,
-                onSelectionChange = onSelectionChange,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = stringResource(R.string.liquid_see_all),
-                style = LiquidTypography.subheadline.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.label,
-                maxLines = 1,
-                modifier = Modifier
-                    .heightIn(min = 44.dp)
-                    .clip(CircleShape)
-                    .combinedClickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Button,
-                        onClick = onSeeAll,
-                    )
-                    .padding(horizontal = 4.dp, vertical = 10.dp),
-            )
-        }
+        ChartTypeTabs(
+            selection = selection,
+            reduceMotion = reduceMotion,
+            onSelectionChange = onSelectionChange,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PageMargin).padding(top = 10.dp),
+        )
     }
 }
 
@@ -197,14 +170,16 @@ internal fun DiscoverChartControls(
 @Composable
 private fun RegionButton(label: String?, enabled: Boolean, onClick: () -> Unit) {
     val colors = Liquid.colors
+    val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier
+            .pressScale(interaction, 0.95f)
             .widthIn(max = 148.dp)
             .heightIn(min = 36.dp)
             .clip(CircleShape)
             .background(colors.tertiaryFill)
             .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 enabled = enabled,
                 role = Role.Button,

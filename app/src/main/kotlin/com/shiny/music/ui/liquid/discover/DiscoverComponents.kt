@@ -1,5 +1,12 @@
 package com.shiny.music.ui.liquid.discover
 
+import com.shiny.music.ui.liquid.rememberArtworkTones
+import com.shiny.music.ui.liquid.NeutralTones
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -20,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -98,7 +106,9 @@ internal val DiscoverEyebrowStyle = LiquidTypography.caption1.copy(fontWeight = 
 
 internal val ChartArtwork = 52.dp
 internal val ChartRowHeight = ChartArtwork + 14.dp
-private val HeroArtwork = 92.dp
+private val HeroArtwork = 140.dp
+private val HeroShape = RoundedCornerShape(26.dp)
+private val HeroTitleStyle = LiquidTypography.title2.copy(fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
 private val AlbumTitleStyle = LiquidTypography.subheadline.copy(lineHeight = 19.sp, fontWeight = FontWeight.Medium)
 
 internal fun rankWidth(highest: Int): Dp = when {
@@ -212,56 +222,76 @@ internal fun DiscoverHeader(
     }
 }
 
+private fun Color.shadedTo(top: Float): Color {
+    var tone = this
+    var steps = 0
+    while (tone.luminance() > top && steps++ < 40) tone = lerp(tone, Color.Black, 0.06f)
+    return tone
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ChartHero(
     entry: ChartEntry,
     playing: Boolean,
     busy: Boolean,
-    drift: (() -> Float)?,
     onPlay: () -> Unit,
     onMore: () -> Unit,
 ) {
-    val cover = remember(entry.artwork) { AppleArtwork.square(entry.artwork, 900) }
+    val px = with(LocalDensity.current) { HeroArtwork.roundToPx() }
+    val cover = remember(entry.artwork, px) { AppleArtwork.square(entry.artwork, (px * 1.5f).toInt()) }
+    val tones = rememberArtworkTones(cover, NeutralTones)
+    val wash = remember(tones) {
+        Brush.linearGradient(listOf(tones.vivid.shadedTo(0.13f), lerp(tones.vivid, tones.deep, 0.7f).shadedTo(0.05f)))
+    }
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(26.dp)
-    Box(
-        Modifier.padding(horizontal = PageMargin).fillMaxWidth().aspectRatio(1.38f)
-            .pressScale(interaction, 0.98f).clip(shape)
-            .background(Liquid.colors.raised(Color(0xFF222226)))
-            .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button,
-                onClick = onPlay, onLongClick = onMore),
+    val action = stringResource(if (playing) R.string.pause else R.string.liquid_play)
+    Row(
+        Modifier
+            .padding(horizontal = PageMargin)
+            .fillMaxWidth()
+            .pressScale(interaction, 0.98f)
+            .clip(HeroShape)
+            .background(wash)
+            .border(0.5.dp, Color.White.copy(alpha = 0.12f), HeroShape)
+            .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button, onClickLabel = action, onClick = onPlay, onLongClick = onMore)
+            .padding(14.dp)
+            .height(IntrinsicSize.Min),
     ) {
-        Artwork(
-            model = cover, shape = androidx.compose.ui.graphics.RectangleShape, hairline = false,
-            modifier = Modifier.fillMaxSize().graphicsLayer {
-                val t = drift?.invoke() ?: 0f
-                scaleX = 1f + 0.06f * t
-                scaleY = scaleX
-                translationY = size.height * 0.025f * t
-            },
-        )
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = 0.32f), 0.32f to Color.Transparent,
-            0.72f to Color.Black.copy(alpha = 0.52f), 1f to Color.Black.copy(alpha = 0.88f),
-        )))
-        Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(44.dp).clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.42f)).combinedClickable(role = Role.Button, onClick = onMore),
-            contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.MoreHoriz, stringResource(R.string.more_options), tint = Color.White)
-        }
-        Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                DiscoverEyebrow(stringResource(R.string.discover_number_one), Color.White)
-                Spacer(Modifier.height(4.dp))
-                Text(entry.title, style = DiscoverSectionStyle, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(entry.artist, style = LiquidTypography.subheadline, color = Color.White.copy(alpha = 0.85f),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Box(Modifier.size(50.dp).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
-                if (busy) ActivityIndicator(size = 20.dp)
-                else Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    stringResource(if (playing) R.string.pause else R.string.liquid_play), tint = Color.Black, modifier = Modifier.size(28.dp))
+        Artwork(model = cover, shape = RoundedCornerShape(artworkRadius(HeroArtwork)), modifier = Modifier.size(HeroArtwork))
+        Column(
+            Modifier.weight(1f).fillMaxHeight().heightIn(min = HeroArtwork).padding(start = 14.dp),
+        ) {
+            DiscoverEyebrow(stringResource(R.string.discover_number_one), Color.White.copy(alpha = 0.8f), Modifier.padding(top = 2.dp))
+            Spacer(Modifier.height(4.dp))
+            Text(entry.title, style = HeroTitleStyle, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                entry.artist, style = LiquidTypography.subheadline, color = Color.White.copy(alpha = 0.8f),
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+            )
+            Spacer(Modifier.weight(1f).heightIn(min = 10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.height(40.dp).clip(CircleShape).background(Color.White).padding(start = 10.dp, end = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        if (busy) ActivityIndicator(color = Color.Black, size = 18.dp)
+                        else Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(24.dp))
+                    }
+                    Text(
+                        action, style = LiquidTypography.subheadline.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.Black, maxLines = 1, modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+                Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f))
+                        .combinedClickable(role = Role.Button, onClick = onMore),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.MoreHoriz, stringResource(R.string.more_options), tint = Color.White, modifier = Modifier.size(22.dp))
+                }
             }
         }
     }
@@ -270,43 +300,9 @@ internal fun ChartHero(
 @Composable
 internal fun ChartHeroSkeleton() {
     SkeletonBlock(
-        Modifier
-            .padding(horizontal = PageMargin)
-            .padding(top = 8.dp)
-            .fillMaxWidth()
-            .height(296.dp),
-        shape = PanelShape,
+        Modifier.padding(horizontal = PageMargin).fillMaxWidth().height(HeroArtwork + 28.dp),
+        shape = HeroShape,
     )
-}
-
-@Composable
-internal fun ChartGridSkeleton() {
-    Column(Modifier.fillMaxWidth()) {
-        SkeletonBlock(
-            Modifier
-                .padding(start = PageMargin, top = 34.dp, bottom = 12.dp)
-                .size(width = 150.dp, height = 24.dp),
-            shape = RoundedCornerShape(6.dp),
-        )
-        repeat(4) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(ChartRowHeight)
-                    .padding(horizontal = PageMargin),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Spacer(Modifier.width(rankWidth(20)))
-                SkeletonBlock(Modifier.size(ChartArtwork), RoundedCornerShape(artworkRadius(ChartArtwork)))
-                Spacer(Modifier.width(13.dp))
-                Column {
-                    SkeletonBlock(Modifier.size(width = 170.dp, height = 14.dp), RoundedCornerShape(4.dp))
-                    Spacer(Modifier.height(6.dp))
-                    SkeletonBlock(Modifier.size(width = 110.dp, height = 12.dp), RoundedCornerShape(4.dp))
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -463,7 +459,7 @@ internal fun AlbumTile(
             Text(
                 text = entry.position.toString(),
                 style = AlbumTitleStyle.copy(fontFeatureSettings = "tnum"),
-                color = colors.tertiaryLabel,
+                color = colors.secondaryLabel,
                 maxLines = 1,
                 modifier = Modifier.padding(end = 6.dp),
             )

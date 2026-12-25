@@ -1,5 +1,7 @@
 package com.shiny.music.ui.liquid.discover
 
+import com.shiny.music.ui.liquid.LiquidButton
+import com.shiny.music.ui.liquid.Liquid
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -7,15 +9,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
-import androidx.compose.foundation.gestures.snapping.SnapPosition
 import com.shiny.music.ui.liquid.PageMargin
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.runtime.Composable
@@ -40,11 +36,8 @@ internal class DiscoverUi(
     val viewModel: DiscoverViewModel,
     val actions: LiquidActions,
     val reduceMotion: Boolean,
-    val listState: LazyListState? = null,
 ) {
     fun navigate(route: String) = actions.navController.navigate(route)
-
-    val heroDrift: (() -> Float)? = listState?.takeUnless { reduceMotion }?.let { state -> { heroDrift(state) } }
 }
 
 @Composable
@@ -52,19 +45,9 @@ internal fun rememberDiscoverUi(
     viewModel: DiscoverViewModel,
     actions: LiquidActions,
     reduceMotion: Boolean,
-    listState: LazyListState? = null,
-): DiscoverUi = remember(viewModel, actions, reduceMotion, listState) { DiscoverUi(viewModel, actions, reduceMotion, listState) }
+): DiscoverUi = remember(viewModel, actions, reduceMotion) { DiscoverUi(viewModel, actions, reduceMotion) }
 
 private const val HERO_KEY = "dc_hero"
-
-private fun heroDrift(state: LazyListState): Float {
-    val items = state.layoutInfo.visibleItemsInfo
-    for (i in items.indices) {
-        val item = items[i]
-        if (item.key == HERO_KEY) return (-item.offset.toFloat() / item.size).coerceIn(0f, 1f)
-    }
-    return if (state.firstVisibleItemIndex > 1) 1f else 0f
-}
 
 internal const val DISCOVER_SONGS = "discover/songs"
 internal const val DISCOVER_ALBUMS = "discover/albums"
@@ -159,7 +142,7 @@ internal fun LazyListScope.discoverCharts(
                             val waiting = busy == vm.songKey(entry)
                             val play: () -> Unit = { if (active) ui.actions.togglePlayPause() else vm.playSong(entry, songs, title) }
                             if (index == 0) {
-                                ChartHero(entry, active && isPlaying, waiting, ui.heroDrift, play) { vm.songMenu(entry) }
+                                ChartHero(entry, active && isPlaying, waiting, play) { vm.songMenu(entry) }
                             } else {
                                 ChartSongRow(entry, active, isPlaying, waiting, play, { vm.songMenu(entry) },
                                     showSeparator = false, artworkSize = 52.dp, highestRank = 10)
@@ -186,21 +169,29 @@ internal fun LazyListScope.discoverCharts(
                     }
                 }
                 DiscoverChartSelection.Albums -> {
-                    val state = rememberLazyListState()
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val width = minOf(maxWidth * 0.73f, 324.dp)
-                        LazyRow(
-                            state = state, contentPadding = PaddingValues(horizontal = PageMargin),
-                            horizontalArrangement = Arrangement.spacedBy(ShelfGap),
-                            flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start),
-                        ) {
-                            items(charts.albums.entries.take(10), key = { it.id }) { entry ->
-                                AlbumTile(entry, busy == vm.albumKey(entry), { vm.openAlbum(entry) }, width)
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = PageMargin)) {
+                        val columns = if (maxWidth >= 540.dp) 4 else 2
+                        val width = (maxWidth - ShelfGap * (columns - 1)) / columns
+                        Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                            charts.albums.entries.take(10).chunked(columns).forEach { group ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(ShelfGap)) {
+                                    group.forEach { entry ->
+                                        AlbumTile(entry, busy == vm.albumKey(entry), { vm.openAlbum(entry) }, width)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+    item(key = "dc_see_all", contentType = "dc_see_all") {
+        LiquidButton(
+            text = stringResource(R.string.liquid_see_all),
+            onClick = { onSeeAll(selection) },
+            contentColor = Liquid.colors.label,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PageMargin).padding(top = 22.dp),
+        )
     }
 }
