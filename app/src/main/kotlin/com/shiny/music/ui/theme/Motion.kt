@@ -1,5 +1,6 @@
 package com.shiny.music.ui.theme
 
+import com.shiny.music.ui.liquid.customize.CustomizeLook
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.PressInteraction
@@ -131,4 +132,17 @@ internal fun rememberPressProgress(source: InteractionSource, reduced: Boolean):
         }
     }
     return progress
+}
+
+@Composable
+fun Modifier.dialogEntrance(): Modifier {
+    if (rememberReducedMotion() || !CustomizeLook.animations) return this
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = 520f)) }
+    return graphicsLayer {
+        val p = appear.value
+        scaleX = 1.12f - 0.12f * p
+        scaleY = scaleX
+        alpha = p.coerceIn(0f, 1f)
+    }
 }
