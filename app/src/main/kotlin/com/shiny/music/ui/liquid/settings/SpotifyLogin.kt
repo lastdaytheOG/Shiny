@@ -360,7 +360,7 @@ fun SpotifyLoginPage(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
-                        .background(if (colors.isDark) Color(0xFF1C1C1E) else Color.White)
+                        .background(if (colors.isDark) colors.raised(Color(0xFF1C1C1E)) else Color.White)
                         .windowInsetsPadding(WindowInsets.navigationBars)
                         .padding(horizontal = 22.dp, vertical = 22.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),

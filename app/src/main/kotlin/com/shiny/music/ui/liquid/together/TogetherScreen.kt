@@ -1141,7 +1141,7 @@ private fun RequestRow(name: String, onLetIn: () -> Unit, onDecline: () -> Unit)
 private fun InviteDialog(code: String, link: String, onDismiss: () -> Unit) {
     val colors = Liquid.colors
     val context = LocalContext.current
-    val surface = if (colors.isDark) Color(0xFF1C1C1E) else Color.White
+    val surface = if (colors.isDark) colors.raised(Color(0xFF1C1C1E)) else Color.White
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier

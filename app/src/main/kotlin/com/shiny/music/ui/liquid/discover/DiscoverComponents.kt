@@ -598,7 +598,7 @@ internal fun BoxScope.DiscoverNoticeHost(
             DiscoverNotice.Kind.Alternative -> null
         }
         val searchable = current.kind == DiscoverNotice.Kind.NoMatch || current.kind == DiscoverNotice.Kind.Choices
-        val surface = if (colors.isDark) Color(0xFF252527) else Color(0xFFF7F7F8)
+        val surface = if (colors.isDark) colors.raised(Color(0xFF252527)) else Color(0xFFF7F7F8)
         Column(
             Modifier
                 .fillMaxWidth()

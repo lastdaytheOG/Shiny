@@ -873,7 +873,7 @@ private fun SpiralAmbientBackdrop(artworkOf: () -> String?) {
     val tones by produceState(artwork?.let(::cachedArtworkTones), artwork) {
         if (artwork != null) value = cachedArtworkTones(artwork) ?: loadArtworkTones(context, artwork)
     }
-    val baseBg = if (colors.isDark) Color(0xFF141519) else colors.background
+    val baseBg = if (colors.isDark && !colors.themed) Color(0xFF141519) else colors.background
     val washTarget = tones?.let {
         lerp(baseBg, it.vivid, if (colors.isDark) 0.16f else 0.09f)
     } ?: baseBg

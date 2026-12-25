@@ -456,7 +456,7 @@ private fun ScanSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (colors.isDark) Color(0xFF1C1C1E) else colors.groupedBackground,
+        containerColor = if (colors.isDark) colors.raised(Color(0xFF1C1C1E)) else colors.groupedBackground,
         shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
         dragHandle = {
             Box(
@@ -626,7 +626,7 @@ private fun GroupBox(content: @Composable () -> Unit) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
-            .background(if (Liquid.colors.isDark) Color(0xFF2C2C2E) else Liquid.colors.secondaryGroupedBackground),
+            .background(if (Liquid.colors.isDark) Liquid.colors.raised(Color(0xFF2C2C2E)) else Liquid.colors.secondaryGroupedBackground),
     ) { content() }
 }
 

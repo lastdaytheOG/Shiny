@@ -18,6 +18,9 @@ import com.shiny.music.ui.liquid.ShinyRoseDark
 import com.shiny.music.ui.liquid.ShinyRoseLight
 import com.shiny.music.ui.liquid.appearance.AppearanceColor
 import com.shiny.music.ui.liquid.appearance.ProvideShinyAppearance
+import com.shiny.music.ui.liquid.customize.LocalUserColors
+import com.shiny.music.ui.liquid.customize.ThemeLook
+import com.shiny.music.ui.liquid.customize.colors
 import com.shiny.music.ui.liquid.liquidAmoledColors
 import com.shiny.music.ui.liquid.liquidDarkColors
 import com.shiny.music.ui.liquid.liquidLightColors
@@ -93,6 +96,7 @@ fun ShinyTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     pureBlack: Boolean = false,
     themeColor: Color = DefaultThemeColor,
+    look: ThemeLook? = null,
     content: @Composable () -> Unit,
 ) {
     val accent = when {
@@ -102,19 +106,20 @@ fun ShinyTheme(
         else -> themeColor
     }
     val amoled = darkTheme && pureBlack
-    val liquid = remember(darkTheme, amoled, accent) {
+    val userLiquid = remember(darkTheme, amoled, accent) {
         when {
             amoled -> liquidAmoledColors(accent)
             darkTheme -> liquidDarkColors(accent)
             else -> liquidLightColors(accent)
         }
     }
+    val liquid = remember(userLiquid, look, accent) { look?.colors(accent) ?: userLiquid }
     val colorScheme = remember(liquid, amoled) {
-        liquidMaterialColorScheme(liquid).pureBlack(amoled)
+        liquidMaterialColorScheme(liquid).pureBlack(amoled && look == null)
     }
 
-    CompositionLocalProvider(LocalLiquidColors provides liquid) {
-        ProvideShinyAppearance(amoled = amoled) {
+    CompositionLocalProvider(LocalLiquidColors provides liquid, LocalUserColors provides userLiquid) {
+        ProvideShinyAppearance(amoled = look?.amoled ?: amoled, look = look) {
             MaterialTheme(
                 colorScheme = colorScheme,
                 typography = rememberLiquidTypography(),

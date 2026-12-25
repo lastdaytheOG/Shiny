@@ -300,7 +300,7 @@ private fun Bubble(
     onReply: () -> Unit,
 ) {
     val colors = Liquid.colors
-    val bubbleColor = if (isMe) colors.accent else if (colors.isDark) Color(0xFF26262A) else Color(0xFFE9E9EB)
+    val bubbleColor = if (isMe) colors.accent else if (colors.isDark) colors.raised(Color(0xFF26262A)) else Color(0xFFE9E9EB)
     val textColor = if (isMe) Color.White else colors.label
     val big = 20.dp
     val small = 6.dp

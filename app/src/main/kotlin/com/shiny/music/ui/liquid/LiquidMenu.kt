@@ -135,7 +135,7 @@ internal fun LiquidMenuPopup(
         )
     }
     val colors = Liquid.colors
-    val surface = if (colors.isDark) Color(0xFF252527) else Color(0xFFF7F7F8)
+    val surface = if (colors.isDark) colors.raised(Color(0xFF252527)) else Color(0xFFF7F7F8)
     val instant = com.shiny.music.ui.liquid.appearance.rememberReducedMotion() ||
         !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
 
@@ -258,7 +258,7 @@ fun LiquidAlert(
     destructive: Boolean = false,
 ) {
     val colors = Liquid.colors
-    val surface = if (colors.isDark) Color(0xFF2C2C2E) else Color(0xFFF9F9F9)
+    val surface = if (colors.isDark) colors.raised(Color(0xFF2C2C2E)) else Color(0xFFF9F9F9)
     val instant = com.shiny.music.ui.liquid.appearance.rememberReducedMotion() ||
         !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
     val appear = remember { androidx.compose.animation.core.Animatable(if (instant) 1f else 0f) }

@@ -78,6 +78,7 @@ import com.shiny.music.ui.liquid.appearance.mix
 import com.shiny.music.ui.liquid.appearance.resetAppearance
 import com.shiny.music.ui.liquid.appearance.surfaceMaterialOf
 import com.shiny.music.ui.liquid.appearance.switches
+import com.shiny.music.ui.liquid.customize.CustomizeLook
 import com.shiny.music.ui.theme.DefaultThemeColor
 import com.shiny.music.utils.dataStore
 import com.shiny.music.utils.rememberEnumPreference
@@ -141,6 +142,7 @@ fun AppearanceSettingsScreen(navController: NavController) {
     val experience = experienceOf(ExperienceMix(atmosphere, glow, motion, transitions))
     val accent = accentModeOf(followArtwork, tint)
     val material = surfaceMaterialOf(glass, finish)
+    val themeLook = CustomizeLook.themeLook
     var lastCustomTint by rememberSaveable { mutableIntStateOf(CustomSwatches.first().toArgb()) }
 
     /** Several preferences in one write, so the page never shows a half-applied choice. */
@@ -185,7 +187,18 @@ fun AppearanceSettingsScreen(navController: NavController) {
             }
         }
 
-        item(key = "experience") {
+        if (themeLook != null) item(key = "app_theme") {
+            SettingsSection(title = "Theme") {
+                SettingsNavRow(
+                    title = "App theme",
+                    value = CustomizeLook.theme.title,
+                    divider = false,
+                    onClick = { navController.navigate("settings/customize") },
+                )
+            }
+        }
+
+        if (themeLook == null) item(key = "experience") {
             SettingsSection {
                 SettingsSegmentedRow(
                     title = "Experience",
@@ -207,7 +220,7 @@ fun AppearanceSettingsScreen(navController: NavController) {
             }
         }
 
-        item(key = "theme") {
+        if (themeLook == null) item(key = "theme") {
             SettingsSection(title = "Theme") {
                 SettingsToggleRow(
                     title = "AMOLED black",
@@ -219,7 +232,7 @@ fun AppearanceSettingsScreen(navController: NavController) {
             }
         }
 
-        item(key = "accent") {
+        if (themeLook?.accent == null) item(key = "accent") {
             SettingsSection(title = "Accent") {
                 SettingsSegmentedRow(
                     title = "Accent colour",
@@ -266,15 +279,16 @@ fun AppearanceSettingsScreen(navController: NavController) {
                         logAppearance("Artwork presentation = $choice")
                         artworkPresentation = choice
                     },
+                    divider = themeLook == null,
                 )
-                SettingsChoiceRow(
+                if (themeLook == null) SettingsChoiceRow(
                     title = "Atmosphere",
                     options = Atmosphere.entries,
                     selected = atmosphere,
                     label = { it.name },
                     onSelect = { atmosphere = it },
                 )
-                SettingsSegmentedRow(
+                if (themeLook == null) SettingsSegmentedRow(
                     title = "Artwork glow",
                     options = ArtworkGlow.entries,
                     selected = glow,
@@ -285,7 +299,7 @@ fun AppearanceSettingsScreen(navController: NavController) {
             }
         }
 
-        item(key = "material") {
+        if (themeLook == null) item(key = "material") {
             SettingsSection(title = "Surfaces") {
                 if (GlassSupported) {
                     SettingsChoiceRow(

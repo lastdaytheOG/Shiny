@@ -898,7 +898,7 @@ fun SettingsSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modi
         animationSpec = if (reduceMotion) snap() else AppMotion.Control,
         label = "switch",
     )
-    val trackOff = if (colors.isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA)
+    val trackOff = if (colors.isDark) colors.raised(Color(0xFF2C2C2E)) else Color(0xFFE5E5EA)
     val trackOn = colors.accent
     val rimOff = if (colors.isDark) Color(0xFF48484A) else Color(0xFFD1D1D6)
     val thumbOff = if (colors.isDark) Color(0xFFAEAEB2) else Color.White

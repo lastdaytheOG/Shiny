@@ -123,6 +123,20 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.datastore.preferences.core.edit
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.ui.graphics.toArgb
+import com.shiny.music.ui.liquid.customize.AppTheme
+import com.shiny.music.ui.liquid.customize.CustomTheme
+import com.shiny.music.ui.liquid.customize.LocalUserColors
+import com.shiny.music.ui.liquid.customize.ThemeGround
+import com.shiny.music.ui.liquid.customize.ThemeLook
+import com.shiny.music.ui.liquid.customize.ThemePrefs
+import com.shiny.music.ui.liquid.customize.colors
+import com.shiny.music.ui.liquid.customize.look
+import com.shiny.music.ui.liquid.appearance.Atmosphere
+import com.shiny.music.ui.liquid.appearance.SurfaceMaterial
 import androidx.navigation.NavController
 import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.constants.LiquidGlassGlobalEnabledKey
@@ -192,6 +206,7 @@ private val NavPreviewIcon = Color(0xFFD9D9D9)
 private val SwipeSubtitleStyle = TextStyle(fontFamily = InterText, fontWeight = FontWeight.Medium, fontSize = 13.sp)
 
 private enum class CustomiseSection(val title: String, val words: String) {
+    Theme("Themes", "theme themes amoled black liquid glass minimal futuristic custom colours colors background accent material"),
     Rounding("Cover rounding", "cover rounding corner radius square rounded art"),
     Playlist("Playlist styles", "playlist styles flow classic minimal header"),
     Player("Player styles", "player styles shiny turntable poster timeline lyrics video bedside clock editor customize"),
@@ -214,6 +229,7 @@ private enum class CustomiseSection(val title: String, val words: String) {
 }
 
 private val CustomiseSectionGroups = listOf(
+    "Look" to listOf(CustomiseSection.Theme),
     "Layouts" to listOf(CustomiseSection.Player, CustomiseSection.Home, CustomiseSection.Playlist, CustomiseSection.SongList),
     "Artwork & effects" to listOf(CustomiseSection.Rounding, CustomiseSection.Blur, CustomiseSection.ElementBlur),
     "Motion" to listOf(CustomiseSection.Animation, CustomiseSection.Lyrics),
@@ -317,12 +333,13 @@ private fun CustomiseIndex(query: String, onQueryChange: (String) -> Unit, onSel
             entries.forEach { section ->
                 if (section != CustomiseSection.Player || query.isNotBlank()) {
                     val value = when (section) {
+                        CustomiseSection.Theme -> CustomizeLook.theme.title
                         CustomiseSection.Player -> player.title
                         CustomiseSection.Home -> CustomizeLook.homeStyle.title
                         CustomiseSection.Playlist -> CustomizeLook.playlistStyle.title
                         CustomiseSection.SongList -> CustomizeLook.songListStyle.title
                         CustomiseSection.Rounding -> "${(CustomizeLook.coverScale * CustomizePrefs.CoverRoundingDefault).roundToInt()} px"
-                        CustomiseSection.Blur -> if (glass && blurSupported) "${(CustomizeLook.blurScale * CustomizePrefs.BlurStrengthDefault).roundToInt()} px" else "Off"
+                        CustomiseSection.Blur -> if (glass && blurSupported && !CustomizeLook.themeIsSolid) "${(CustomizeLook.blurScale * CustomizePrefs.BlurStrengthDefault).roundToInt()} px" else "Off"
                         CustomiseSection.ElementBlur -> if (blurSupported && CustomizeLook.elementBlur) "On" else "Off"
                         CustomiseSection.Animation -> if (CustomizeLook.animations) animationSpeedLabel(CustomizeLook.speed) else "Off"
                         CustomiseSection.Lyrics -> CustomizeLook.lyricsStyle.title
@@ -371,6 +388,7 @@ private fun PlayerStyleFeature(style: PlayerStyle, onClick: () -> Unit) {
 private fun CustomiseSectionContent(section: CustomiseSection) {
     val pagerBleed = Modifier.bleedHorizontally(PageMargin)
     when (section) {
+        CustomiseSection.Theme -> ThemeSection(pagerBleed)
         CustomiseSection.Rounding -> {
             val (rounding, setRounding) = rememberPreference(CustomizePrefs.CoverRounding, CustomizePrefs.CoverRoundingDefault)
             CoverRoundingSection(rounding, setRounding)
@@ -426,6 +444,104 @@ private fun Modifier.bleedHorizontally(amount: Dp): Modifier = layout { measurab
     val extra = (amount * 2).roundToPx()
     val placeable = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + extra, maxWidth = constraints.maxWidth + extra))
     layout(constraints.maxWidth, placeable.height) { placeable.place(-amount.roundToPx(), 0) }
+}
+
+@Composable
+private fun ThemeSection(pagerModifier: Modifier) {
+    val (theme, setTheme) = rememberEnumPreference(ThemePrefs.Theme, AppTheme.Shiny)
+    val custom = CustomizeLook.customTheme
+    Column(Modifier.fillMaxWidth()) {
+        StylePagerSection(AppTheme.entries, theme, { it.title }, setTheme, pagerModifier, phone = true) {
+            ThemePreview(it.look(custom))
+        }
+        if (theme == AppTheme.Custom) CustomThemeEditor(custom)
+    }
+}
+
+@Composable
+private fun CustomThemeEditor(custom: CustomTheme) {
+    val (_, setAccent) = rememberPreference(ThemePrefs.CustomAccent, custom.accent)
+    val (_, setGround) = rememberEnumPreference(ThemePrefs.CustomGround, custom.ground)
+    val (_, setMaterial) = rememberEnumPreference(ThemePrefs.CustomMaterial, custom.material)
+    val (_, setAtmosphere) = rememberEnumPreference(ThemePrefs.CustomAtmosphere, custom.atmosphere)
+    val bleed = Modifier.bleedHorizontally(PageMargin)
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Text("Accent", style = LiquidTypography.headline, color = Liquid.colors.label)
+        SwatchRow(bleed) {
+            TintSwatches.forEachIndexed { index, swatch ->
+                Box(Modifier.semantics { contentDescription = "Accent ${index + 1}" }) {
+                    TintSwatch(swatch, selected = custom.accent == swatch.toArgb()) { setAccent(swatch.toArgb()) }
+                }
+            }
+        }
+        Text("Background", style = LiquidTypography.headline, color = Liquid.colors.label, modifier = Modifier.padding(top = 16.dp))
+        SwatchRow(bleed) {
+            ThemeGround.entries.forEach { ground ->
+                Box(Modifier.border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape).semantics { contentDescription = ground.title }) {
+                    TintSwatch(ground.ground, selected = custom.ground == ground) { setGround(ground) }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SettingsChoiceRow(
+                title = "Material", options = SurfaceMaterial.entries, selected = custom.material,
+                label = { it.name }, onSelect = setMaterial, modifier = bleed, divider = false,
+            )
+        }
+        SettingsChoiceRow(
+            title = "Player atmosphere", options = Atmosphere.entries, selected = custom.atmosphere,
+            label = { it.name }, onSelect = setAtmosphere, modifier = bleed, divider = false,
+        )
+    }
+}
+
+@Composable
+private fun SwatchRow(modifier: Modifier, content: @Composable () -> Unit) {
+    Row(
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PageMargin, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) { content() }
+}
+
+@Composable
+private fun ThemePreview(look: ThemeLook?) {
+    val user = LocalUserColors.current
+    val colors = remember(look, user) { look?.colors(user.accent) ?: user }
+    val tile = RoundedCornerShape(18.dp)
+    Box(Modifier.fillMaxSize().background(colors.background)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).padding(top = 60.dp)) {
+            Text("Library", style = LiquidTypography.largeTitle, color = colors.label)
+            Spacer(Modifier.height(20.dp))
+            PreviewArtwork(Modifier.fillMaxWidth().height(230.dp).clip(tile), RoundedCornerShape(0.dp))
+            Spacer(Modifier.height(18.dp))
+            Column(
+                Modifier.fillMaxWidth().clip(tile).background(colors.secondaryBackground)
+                    .border(1.dp, colors.panelRim, tile).padding(horizontal = 18.dp),
+            ) {
+                listOf("Playlists", "Artists", "Albums").forEach { name ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(22.dp).clip(CircleShape).background(colors.accent))
+                        Text(name, style = LiquidTypography.headline, color = colors.label, modifier = Modifier.padding(start = 14.dp).weight(1f))
+                        Icon(Icons.Rounded.ChevronRight, null, tint = colors.tertiaryLabel, modifier = Modifier.size(22.dp))
+                    }
+                }
+            }
+        }
+        Row(
+            Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 26.dp).fillMaxWidth().height(68.dp)
+                .clip(Pill).background(if (look?.material == SurfaceMaterial.Solid) colors.tertiaryBackground else colors.tertiaryBackground.copy(alpha = 0.8f))
+                .border(1.dp, colors.glassRim, Pill).padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PreviewArtwork(Modifier.size(44.dp).clip(CircleShape), RoundedCornerShape(0.dp))
+            Text(LocalPreviewTitle.current, style = LiquidTypography.headline, color = colors.label, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp).weight(1f))
+            Box(Modifier.size(40.dp).clip(CircleShape).background(colors.accent), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.PlayArrow, null, tint = colors.onAccent, modifier = Modifier.size(24.dp))
+            }
+        }
+    }
 }
 
 @Composable
@@ -656,7 +772,8 @@ private fun BlurSection() {
     val (progressive, setProgressive) = rememberPreference(CustomizePrefs.ProgressiveBlur, true)
     val (quality, setQuality) = rememberEnumPreference(CustomizePrefs.BlurQuality, BlurQuality.High)
     val (strength, setStrength) = rememberPreference(CustomizePrefs.BlurStrength, CustomizePrefs.BlurStrengthDefault)
-    val effectiveGlass = supported && glass
+    val solidTheme = CustomizeLook.themeIsSolid
+    val effectiveGlass = supported && glass && !solidTheme
     val haptic = LocalHapticFeedback.current
     var dragging by remember { mutableStateOf<Float?>(null) }
     val shownStrength = dragging ?: strength
@@ -664,7 +781,8 @@ private fun BlurSection() {
     val min = CustomizePrefs.BlurStrengthMin
     val max = CustomizePrefs.BlurStrengthMax
     Column(Modifier.fillMaxWidth()) {
-        EffectPreview("Background blur", effectiveGlass, setGlass, supported, virtualWidth = 256.dp) {
+        EffectPreview("Background blur", effectiveGlass, setGlass, supported && !solidTheme, virtualWidth = 256.dp,
+            blockedNote = if (supported) "Off in the ${CustomizeLook.theme.title} theme" else "Requires Android 12 or newer") {
             com.shiny.music.ui.liquid.customize.BlurPreview(
                 on = effectiveGlass,
                 progressive = progressive,
@@ -749,6 +867,7 @@ private fun EffectPreview(
     onCheckedChange: (Boolean) -> Unit,
     supported: Boolean = true,
     virtualWidth: Dp = 130.dp,
+    blockedNote: String = "Requires Android 12 or newer",
     preview: @Composable () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -760,7 +879,7 @@ private fun EffectPreview(
         Spacer(Modifier.height(20.dp))
         SettingsToggleRow(
             title = label, checked = checked, onCheckedChange = onCheckedChange, enabled = supported,
-            subtitle = if (supported) null else "Requires Android 12 or newer",
+            subtitle = if (supported) null else blockedNote,
             divider = false, modifier = Modifier.bleedHorizontally(PageMargin),
         )
     }

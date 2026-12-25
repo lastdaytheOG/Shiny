@@ -58,7 +58,7 @@ fun UpdateSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = if (colors.isDark) Color(0xFF1C1C1E) else colors.groupedBackground,
+        containerColor = if (colors.isDark) colors.raised(Color(0xFF1C1C1E)) else colors.groupedBackground,
         shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
         dragHandle = {
             Box(

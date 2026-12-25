@@ -700,9 +700,8 @@ class MainActivity : ComponentActivity() {
         }
 
         val pureBlackEnabled by rememberPreference(PureBlackKey, defaultValue = false)
-        val pureBlack = remember(pureBlackEnabled, useDarkTheme) {
-            pureBlackEnabled && useDarkTheme
-        }
+        val themeLook = com.shiny.music.ui.liquid.customize.CustomizeLook.themeLook
+        val pureBlack = themeLook?.amoled ?: (pureBlackEnabled && useDarkTheme)
 
         val (selectedThemeColorInt) = rememberPreference(SelectedThemeColorKey, defaultValue = DefaultThemeColor.toArgb())
         val selectedThemeColor = Color(selectedThemeColorInt)
@@ -740,6 +739,7 @@ class MainActivity : ComponentActivity() {
             darkTheme = useDarkTheme,
             pureBlack = pureBlack,
             themeColor = themeColor,
+            look = themeLook,
         ) {
 
         val windowSurface = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface
@@ -1110,7 +1110,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val (liquidGlassGlobalEnabled) = rememberPreference(LiquidGlassGlobalEnabledKey, defaultValue = true)
+                val (glassPreference) = rememberPreference(LiquidGlassGlobalEnabledKey, defaultValue = true)
+                val liquidGlassGlobalEnabled = glassPreference && !com.shiny.music.ui.liquid.customize.CustomizeLook.themeIsSolid
                 val glassEffectConfig = remember(liquidGlassGlobalEnabled, useFloatingNavBar) {
                     GlassEffectConfig(
                         globalEnabled = liquidGlassGlobalEnabled && useFloatingNavBar,

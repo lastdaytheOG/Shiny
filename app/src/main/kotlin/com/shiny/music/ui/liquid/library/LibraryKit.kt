@@ -99,7 +99,19 @@ class LibraryPalette(
 fun libraryPalette(): LibraryPalette {
     val colors = Liquid.colors
     return remember(colors) {
-        if (colors.isDark) {
+        if (colors.themed) {
+            LibraryPalette(
+                tile = colors.secondaryBackground,
+                tileHigh = colors.tertiaryBackground,
+                track = colors.secondaryBackground,
+                chip = colors.tertiaryBackground,
+                thumb = colors.gray3,
+                field = colors.secondaryBackground,
+                rule = colors.opaqueSeparator,
+                count = Color(0xFF9A9AA0),
+                placeholder = Color(0xFF85858B),
+            )
+        } else if (colors.isDark) {
             LibraryPalette(
                 tile = Color(0xFF121214),
                 tileHigh = Color(0xFF1C1C1F),

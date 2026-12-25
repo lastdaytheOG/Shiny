@@ -82,7 +82,10 @@ data class LiquidColors(
     val panelRim: Color,
     /** Hairline between rows inside a panel: quieter than [separator], which sits on a ground. */
     val panelSeparator: Color,
-)
+    val themed: Boolean = false,
+) {
+    fun raised(neutral: Color): Color = if (themed) tertiaryBackground else neutral
+}
 
 /** Shiny Rose — the single interactive tint. iOS systemPink family, not Apple Music red. */
 val ShinyRoseLight = Color(0xFFFF2D55)
@@ -324,9 +327,9 @@ fun liquidMaterialColorScheme(c: LiquidColors): ColorScheme {
             surfaceBright = c.gray5,
             surfaceDim = c.background,
             surfaceContainerLowest = c.background,
-            surfaceContainerLow = Color(0xFF111113),
+            surfaceContainerLow = if (c.themed) c.sheetBackground else Color(0xFF111113),
             surfaceContainer = c.gray6,
-            surfaceContainerHigh = Color(0xFF242426),
+            surfaceContainerHigh = if (c.themed) c.gray5 else Color(0xFF242426),
             surfaceContainerHighest = c.gray5,
         )
     } else {

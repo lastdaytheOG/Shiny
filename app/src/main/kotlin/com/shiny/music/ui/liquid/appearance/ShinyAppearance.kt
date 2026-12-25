@@ -22,6 +22,8 @@ import com.shiny.music.constants.PureBlackKey
 import com.shiny.music.constants.SelectedThemeColorKey
 import com.shiny.music.ui.liquid.LiquidPrefs
 import com.shiny.music.ui.liquid.customize.PlayerStylePrefs
+import com.shiny.music.ui.liquid.customize.ThemeLook
+import com.shiny.music.ui.liquid.customize.ThemePrefs
 import com.shiny.music.utils.dataStore
 import com.shiny.music.utils.rememberEnumPreference
 import kotlinx.coroutines.Dispatchers
@@ -67,14 +69,18 @@ private const val LogTag = "Appearance"
 @Composable
 fun ProvideShinyAppearance(
     amoled: Boolean,
+    look: ThemeLook? = null,
     content: @Composable () -> Unit,
 ) {
-    val atmosphere by rememberEnumPreference(LiquidPrefs.Atmosphere, Atmosphere.Balanced)
-    val glow by rememberEnumPreference(LiquidPrefs.ArtworkGlow, ArtworkGlow.Off)
+    val userAtmosphere by rememberEnumPreference(LiquidPrefs.Atmosphere, Atmosphere.Balanced)
+    val userGlow by rememberEnumPreference(LiquidPrefs.ArtworkGlow, ArtworkGlow.Off)
     val artwork by rememberEnumPreference(LiquidPrefs.ArtworkPresentation, ArtworkPresentation.Card)
-    val finish by rememberEnumPreference(LiquidPrefs.GlassFinish, GlassFinish.Adaptive)
+    val userFinish by rememberEnumPreference(LiquidPrefs.GlassFinish, GlassFinish.Adaptive)
     val transitions by rememberEnumPreference(LiquidPrefs.PageTransitions, PageTransitions.Slide)
     val playerLook by rememberEnumPreference(LiquidPrefs.PlayerLook, PlayerLook.Shiny)
+    val atmosphere = look?.atmosphere ?: userAtmosphere
+    val glow = look?.glow ?: userGlow
+    val finish = if (look != null) look.material.finish ?: userFinish else userFinish
 
     val appearance = remember(atmosphere, glow, artwork, finish, transitions, amoled, playerLook) {
         ShinyAppearance(
@@ -127,6 +133,11 @@ private val AppearanceKeys: List<Preferences.Key<*>> = listOf(
     LiquidPrefs.PlayerLook,
     PlayerStylePrefs.Style,
     LiquidPrefs.PageTransitions,
+    ThemePrefs.Theme,
+    ThemePrefs.CustomAccent,
+    ThemePrefs.CustomGround,
+    ThemePrefs.CustomMaterial,
+    ThemePrefs.CustomAtmosphere,
     LiquidPrefs.PlayerMotion,
     LiquidPrefs.ArtworkBreathe,
     LiquidPrefs.LivingArtwork,

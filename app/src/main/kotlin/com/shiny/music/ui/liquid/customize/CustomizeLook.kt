@@ -27,6 +27,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.shiny.music.R
 import com.shiny.music.constants.SwipeToSongKey
+import com.shiny.music.ui.liquid.appearance.SurfaceMaterial
 import com.shiny.music.utils.PreferencesSnapshot
 import com.shiny.music.extensions.toEnum
 
@@ -133,6 +134,23 @@ object CustomizeLook {
             .coerceIn(CustomizePrefs.BlurStrengthMin, CustomizePrefs.BlurStrengthMax) / CustomizePrefs.BlurStrengthDefault
     }
     private val elementBlurState = derivedStateOf { PreferencesSnapshot.read(CustomizePrefs.ElementBlur, true) }
+
+    private val themeState = derivedStateOf { PreferencesSnapshot.readString(ThemePrefs.Theme).toEnum(AppTheme.Shiny) }
+    private val customThemeState = derivedStateOf {
+        val standard = CustomTheme()
+        CustomTheme(
+            accent = PreferencesSnapshot.read(ThemePrefs.CustomAccent, standard.accent),
+            ground = PreferencesSnapshot.readString(ThemePrefs.CustomGround).toEnum(standard.ground),
+            material = PreferencesSnapshot.readString(ThemePrefs.CustomMaterial).toEnum(standard.material),
+            atmosphere = PreferencesSnapshot.readString(ThemePrefs.CustomAtmosphere).toEnum(standard.atmosphere),
+        )
+    }
+    private val themeLookState = derivedStateOf { themeState.value.look(customThemeState.value) }
+
+    val theme: AppTheme get() = themeState.value
+    val customTheme: CustomTheme get() = customThemeState.value
+    val themeLook: ThemeLook? get() = themeLookState.value
+    val themeIsSolid: Boolean get() = themeLook?.material == SurfaceMaterial.Solid
 
     val animations: Boolean get() = animationsState.value
     val speed: Float get() = speedState.value

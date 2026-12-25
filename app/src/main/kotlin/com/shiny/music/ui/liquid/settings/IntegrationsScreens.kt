@@ -123,7 +123,7 @@ private fun IntegrationRow(name: String, line: String, tile: @Composable () -> U
             .heightIn(min = 64.dp)
             .pressScale(interaction, 0.98f)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (colors.isDark) Color(0xFF232323) else settingsCard())
+            .background(if (colors.isDark) colors.raised(Color(0xFF232323)) else settingsCard())
             .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -245,7 +245,7 @@ private fun Field(value: String, onChange: (String) -> Unit, hint: String, secre
             .fillMaxWidth()
             .height(56.dp)
             .clip(CircleShape)
-            .background(if (colors.isDark) Color(0xFF1C1C1E) else colors.quaternaryFill)
+            .background(if (colors.isDark) colors.raised(Color(0xFF1C1C1E)) else colors.quaternaryFill)
             .padding(horizontal = 20.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
