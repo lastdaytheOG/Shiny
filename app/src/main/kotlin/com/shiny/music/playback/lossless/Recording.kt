@@ -17,12 +17,10 @@ internal data class Recording(
         val delta = abs(seconds - other.seconds)
         if (seconds <= 0 || other.seconds <= 0 || delta > 2) return null
         if (isrc != null && other.isrc != null) return delta.takeIf { isrc == other.isrc }
-        if (title.isBlank() || !sharesArtist(other)) return null
+        if (!sameTitle(other) || !sharesArtist(other)) return null
         val sameAlbum = album.isNotBlank() && album == other.album
-        if (title != other.title) {
-            if (!sameAlbum || title.replace(" ", "") != other.title.replace(" ", "")) return null
-        }
-        return 10 + delta + (if (remaster != other.remaster) 1 else 0) + when {
+        val spelling = if (joinedUp(title) == joinedUp(other.title)) 0 else 4
+        return 10 + delta + spelling + (if (remaster != other.remaster) 1 else 0) + when {
             sameAlbum -> 0
             album.isBlank() || other.album.isBlank() -> 3
             else -> 6
@@ -30,20 +28,32 @@ internal data class Recording(
     }
 
     fun matchesTitleArtist(other: Recording): Boolean =
-        title.isNotBlank() && title == other.title && sharesArtist(other)
+        sameTitle(other) && sharesArtist(other)
+
+    private fun sameTitle(other: Recording): Boolean =
+        title.isNotBlank() && (joinedUp(title) == joinedUp(other.title) || titleKey.let { it.length >= 4 && it == other.titleKey })
+
+    internal val titleKey: String get() = sounds(title)
 
     private fun sharesArtist(other: Recording): Boolean {
-        val names = artists.filter(String::isNotBlank)
-        if (names.any { it in other.artists }) return true
-        val members = names.flatMap(::members).toSet()
-        return other.artists.filter(String::isNotBlank).flatMap(::members).any { it in members }
+        val names = credited()
+        return other.credited().any { it in names }
     }
+
+    private fun credited(): Set<String> = artists.filter(String::isNotBlank)
+        .flatMap { listOf(it) + members(it) }.mapTo(HashSet(), ::joinedUp)
 
     companion object {
         private val punctuation = Regex("""[^\p{L}\p{M}\p{N}]+""")
-        private val credits = Regex("""(?i)\s*(?:,|;|~|•|·|\sfeat\.?\s|\sft\.?\s)\s*""")
-        private val tags = Regex("""(?i)[(\[]\s*(?:from\s+["“'‘][^)\]]+|(?:official\s+)?(?:audio|music video|video|lyrics?|lyric[s]? video|audio song|video song)|hd|4k|(?:feat|ft)\.?\s+[^)\]]+)\s*[)\]]""")
-        private val suffix = Regex("""(?i)(?:\s+(?:feat|ft)\.?\s+.+|\s*[-|–—]\s*(?:t[- ]?series|zee music company|sony music(?: india)?|saregama(?: music)?|tips (?:music|official)|yrf|official (?:audio|video|lyric video)))\s*$""")
+        private val credits = Regex("""(?i)\s*(?:,|;|~|•|·|\||\s/\s|\sfeat\.?\s|\sft\.?\s|\sfeaturing\s)\s*""")
+        private val softH = Regex("(?<=[bcdgjkpt])h")
+        private val bracket = Regex("""\s*[(\[]([^)\]]*)[)\]]""")
+        private val otherVersion = Regex("\\b(?:live|remix|remixes|acoustic|unplugged|instrumental|karaoke|session|sessions|concert|tour|demo|demos)\\b")
+        private val channel = Regex("""(?i)\s+-\s+topic\s*$""")
+        private const val origin = """from\s+(?![^)\]]*\b(?:live|session|sessions|concert|unplugged|tour|remix)\b)[^)\]]+"""
+        private const val edition = """(?:explicit(?:\s+ver(?:sion|\.)?)?|album version|original mix|bonus track|original (?:motion picture |film |movie )?soundtrack)"""
+        private val tags = Regex("""(?i)[(\[]\s*(?:from\s+["“'‘][^)\]]+|(?:official\s+)?(?:audio|music video|video|lyrics?|lyric[s]? video|audio song|video song)|hd|4k|(?:feat|ft)\.?\s+[^)\]]+|featuring\s+[^)\]]+|$origin|$edition)\s*[)\]]""")
+        private val suffix = Regex("""(?i)(?:\s+(?:feat|ft)\.?\s+.+|\s*[-|–—]\s*(?:t[- ]?series|zee music company|sony music(?: india)?|saregama(?: music)?|tips (?:music|official)|yrf|official (?:audio|video|lyric video)|from\s+["“'‘].+|$edition))\s*$""")
         private val remasters = Regex("""(?i)\s*(?:[(\[]\s*(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:in\s+)?\d{4}|\s+version)*\s*[)\]]|[-–—]\s*(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:in\s+)?\d{4}|\s+version)*\s*$)""")
         private val apostrophes = Regex("['’‘ʼ`´]")
         private val accents = Regex("[\u0300-\u036F]")
@@ -61,17 +71,28 @@ internal data class Recording(
             return Normalizer.normalize(latin, Normalizer.Form.NFKC).replace(punctuation, " ").trim()
         }
 
+        private fun sounds(title: String) = joinedUp(title).replace("aa", "a").replace("ee", "i").replace("oo", "u")
+            .replace("w", "v").replace(softH, "")
+
+        private fun withoutAlbum(title: String, album: String): String {
+            val name = normalize(clean(album))
+            if (' ' !in name || otherVersion.containsMatchIn(name)) return title
+            return title.replace(bracket) { if (normalize(it.groupValues[1]) == name) " " else it.value }.trim().ifEmpty { title }
+        }
+
+        private fun joinedUp(name: String) = name.removePrefix("the ").replace(" ", "")
+
         private fun members(name: String): List<String> {
             val parts = name.split(joined)
-            return if (parts.size == 1 || parts.any(bandSuffix::matches)) listOf(name) else parts
+            return if (parts.drop(1).any(bandSuffix::matches)) parts.drop(1) else parts
         }
 
         fun of(song: MediaMetadata) = of(song.title, song.artists.joinToString(";") { it.name },
             song.duration, song.album?.title.orEmpty(), song.isrc)
 
         fun of(title: String, artist: String, seconds: Int, album: String = "", isrc: String? = null): Recording {
-            val artists = credits.split(artist).map(::normalize).filter(String::isNotEmpty).distinct()
-            return Recording(normalize(clean(title)), artists.firstOrNull().orEmpty(), seconds, artists.drop(1),
+            val artists = credits.split(artist).map { normalize(it.replace(channel, "")) }.filter(String::isNotEmpty).distinct()
+            return Recording(normalize(clean(withoutAlbum(title, album))), artists.firstOrNull().orEmpty(), seconds, artists.drop(1),
                 normalize(clean(album)), isrc?.trim()?.uppercase()?.replace("-", "")?.takeIf(code::matches),
                 remasters.containsMatchIn(title))
         }

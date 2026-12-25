@@ -41,8 +41,16 @@ internal class ServerSource(private val config: ProviderSettings, directory: Fil
             .addQueryParameter("v", "1.16.1").addQueryParameter("c", "Shiny").addQueryParameter("f", "json")
     }
 
-    internal fun query(song: MediaMetadata): HttpUrl {
+    private fun phrases(song: MediaMetadata): List<String> {
         val title = Recording.clean(song.title)
+        return when (config.type) {
+            SourceType.Subsonic -> (listOf(title) + searchPhrases(song)).distinct().take(4)
+            SourceType.Jellyfin -> listOf(title, title.withoutBrackets()).distinct()
+            else -> listOf(title)
+        }
+    }
+
+    internal fun query(song: MediaMetadata, title: String = Recording.clean(song.title)): HttpUrl {
         return when (config.type) {
             SourceType.Subsonic -> subsonic("search3").addQueryParameter("query", title)
                 .addQueryParameter("artistCount", "0").addQueryParameter("albumCount", "0")
@@ -102,6 +110,8 @@ internal class ServerSource(private val config: ProviderSettings, directory: Fil
         }.sortedBy { it.second }.map { it.first }.distinct()
     }
 
+    override fun remembers(target: Recording): Boolean = config.type != SourceType.Api && verified.read(target) != null
+
     override suspend fun lookup(song: MediaMetadata, allowed: () -> Boolean): PreparedFlac? {
         val target = Recording.of(song)
         val proxy = config.proxySpec()
@@ -115,18 +125,15 @@ internal class ServerSource(private val config: ProviderSettings, directory: Fil
                 verified.write(target, null)
             }
         }
-        if (!allowed()) return null
-        val rows = candidates(FlacHttp.json(query(song), headers = headers, origin = root, proxy = proxy).jsonObject, target)
-        for ((index, id) in rows.take(2).withIndex()) {
+        var rows = emptyList<String>()
+        for (phrase in phrases(song)) {
             if (!allowed()) return null
-            try {
-                val audio = open(id)
-                if (config.type != SourceType.Api) verified.write(target, id)
-                return audio
-            } catch (e: IOException) {
-                if (index == 1 || rows.size == 1) throw e
-            }
+            rows = candidates(FlacHttp.json(query(song, phrase), headers = headers, origin = root, proxy = proxy).jsonObject, target)
+            if (rows.isNotEmpty()) break
         }
-        return null
+        if (rows.isEmpty() || !allowed()) return null
+        val (id, audio) = firstWorking(rows.take(3), 1_200) { open(it) }
+        if (config.type != SourceType.Api) verified.write(target, id)
+        return audio
     }
 }

@@ -282,8 +282,8 @@ private fun JsonObject.losslessFormatHint(): String =
 
 private fun String.isPossibleLosslessFormat(acceptAlac: Boolean): Boolean {
     if (isBlank()) return true
-    if (contains("flac")) return true
-    return acceptAlac && (contains("alac") || contains("lossless") || endsWith("m4a") || contains("audio/mp4"))
+    if (contains("flac") || contains("lossless") || contains("hi-res") || contains("hires")) return true
+    return acceptAlac && (contains("alac") || endsWith("m4a") || contains("audio/mp4"))
 }
 
 private fun JsonObject.advertisedQualityScore(format: String): Long {
@@ -366,11 +366,11 @@ internal class AddonSource(
 
     internal fun matchingCandidates(payload: JsonElement, target: Recording, allowAlac: Boolean = true): List<AddonCandidate> {
         val rows = extractAddonRows(payload)
-        return rows.asSequence().take(40).mapNotNull { entry ->
+        return rows.asSequence().take(100).mapNotNull { entry ->
             val row = entry as? JsonObject ?: return@mapNotNull null
             val format = row.losslessFormatHint()
             if (!format.isPossibleLosslessFormat(allowAlac)) return@mapNotNull null
-            val seconds = row.extractDurationSeconds() ?: return@mapNotNull null
+            val seconds = row.extractDurationSeconds()
             val id = row.string("id").ifBlank { row.string("trackId") }.trim()
             val direct = row.string("streamUrl")
                 .ifBlank { row.string("stream_url") }
@@ -378,7 +378,12 @@ internal class AddonSource(
                 .trim()
                 .takeIf(String::isNotEmpty)
             if (id.isBlank() && direct == null) return@mapNotNull null
-            val score = target.score(row.addonRecording(seconds)) ?: return@mapNotNull null
+            val score = if (seconds != null) {
+                target.score(row.addonRecording(seconds)) ?: return@mapNotNull null
+            } else {
+                if (!target.matchesTitleArtist(row.addonRecording(0))) return@mapNotNull null
+                50
+            }
             AddonCandidate(id = id, directUrl = direct, advertisedScore = row.advertisedQualityScore(format)) to score
         }.sortedWith(compareBy<Pair<AddonCandidate, Int>> { it.second }.thenByDescending { it.first.advertisedScore })
             .map { it.first }
@@ -387,13 +392,13 @@ internal class AddonSource(
             .toList()
     }
 
+    override fun remembers(target: Recording): Boolean = verified.read(target) != null
+
     override suspend fun lookup(song: MediaMetadata, allowed: () -> Boolean): PreparedFlac? =
         lookup(song, allowed, QualityCeiling.Uncapped)
 
     override suspend fun lookup(song: MediaMetadata, allowed: () -> Boolean, ceiling: QualityCeiling): PreparedFlac? {
         if (!usable || !allowed()) return null
-        val title = Recording.clean(song.title)
-        val artist = song.artists.firstOrNull { it.name.isNotBlank() }?.name.orEmpty()
         val target = Recording.of(song)
         val allowAlac = acceptAlac()
         val cached = verified.read(target)
@@ -405,7 +410,8 @@ internal class AddonSource(
         val saved = backup?.candidates?.firstOrNull() ?: cached?.let { AddonCandidate(it) }
         if (saved != null) {
             try {
-                return open(saved, song.duration, effectiveCeiling, allowAlac).also { remember(target, saved) }
+                val audio = withTimeoutOrNull(SAVED_OPEN_MS) { open(saved, song.duration, effectiveCeiling, allowAlac) }
+                if (audio != null) return audio.also { remember(target, saved) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -414,7 +420,7 @@ internal class AddonSource(
             }
             if (!allowed()) return null
         }
-        val candidates = findCandidates(title, artist, target, allowAlac, allowed)
+        val candidates = findCandidates(searchPhrases(song), target, allowAlac, allowed)
         if (candidates.isEmpty()) {
             (savedFailure as? QualityAboveCeiling)?.let { throw it }
             return null
@@ -422,19 +428,17 @@ internal class AddonSource(
         synchronized(recent) {
             recent[target] = Recent(candidates.drop(1) + candidates.first(), System.nanoTime() + 120_000_000_000L)
         }
-        var lastError: Exception? = null
-        for (candidate in candidates.take(2)) {
-            if (!allowed()) return null
+        if (!allowed()) return null
+        val (candidate, audio) = firstWorking(candidates, HEDGE_MS) {
             try {
-                return open(candidate, song.duration, effectiveCeiling, allowAlac).also { remember(target, candidate) }
-            } catch (e: CancellationException) {
+                open(it, song.duration, effectiveCeiling, allowAlac)
+            } catch (e: InvalidFlac) {
+                synchronized(recent) { recent.remove(target) }
                 throw e
-            } catch (e: Exception) {
-                if (e is InvalidFlac) synchronized(recent) { recent.remove(target) }
-                lastError = e
             }
         }
-        throw checkNotNull(lastError)
+        remember(target, candidate)
+        return audio
     }
 
     private fun remember(target: Recording, candidate: AddonCandidate) {
@@ -458,16 +462,24 @@ internal class AddonSource(
         )
 
     private suspend fun findCandidates(
-        title: String,
-        artist: String,
+        phrases: List<String>,
+        target: Recording,
+        allowAlac: Boolean,
+        allowed: () -> Boolean,
+    ): List<AddonCandidate> {
+        for (pair in phrases.chunked(2)) {
+            val found = findCandidatesIn(pair, target, allowAlac, allowed)
+            if (found.isNotEmpty()) return found
+        }
+        return emptyList()
+    }
+
+    private suspend fun findCandidatesIn(
+        queries: List<String>,
         target: Recording,
         allowAlac: Boolean,
         allowed: () -> Boolean,
     ): List<AddonCandidate> = coroutineScope {
-        val queries = listOfNotNull(
-            "$title $artist".trim().takeIf { artist.isNotBlank() },
-            title,
-        ).distinct()
         if (queries.size == 1) {
             return@coroutineScope if (allowed()) search(queries.first(), target, allowAlac) else emptyList()
         }
@@ -475,7 +487,7 @@ internal class AddonSource(
         val primaryDone = CompletableDeferred<Unit>()
         val jobs = queries.mapIndexed { index, query ->
             launch {
-                if (index == 1) withTimeoutOrNull(800L) { primaryDone.await() }
+                if (index == 1) withTimeoutOrNull(PHRASE_HEDGE_MS) { primaryDone.await() }
                 val result: Result<List<AddonCandidate>> = try {
                     Result.success(if (allowed()) search(query, target, allowAlac) else emptyList())
                 } catch (e: CancellationException) {
@@ -512,6 +524,12 @@ internal class AddonSource(
             proxy = config.proxySpec(),
         ) { root.accepts(it, config.allowInsecureLocal) }
         return matchingCandidates(payload, target, allowAlac)
+    }
+
+    private companion object {
+        const val SAVED_OPEN_MS = 4_000L
+        const val HEDGE_MS = 1_200L
+        const val PHRASE_HEDGE_MS = 300L
     }
 }
 

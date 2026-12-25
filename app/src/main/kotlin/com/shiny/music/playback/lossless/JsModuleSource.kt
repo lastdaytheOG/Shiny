@@ -669,8 +669,8 @@ private fun JsonObject.moduleFormatHint(): String =
 
 private fun String.moduleIsPossibleLossless(acceptAlac: Boolean): Boolean {
     if (isBlank()) return true
-    if (contains("flac")) return true
-    return acceptAlac && (contains("alac") || contains("lossless") || endsWith("m4a") || contains("audio/mp4"))
+    if (contains("flac") || contains("lossless") || contains("hi-res") || contains("hires")) return true
+    return acceptAlac && (contains("alac") || endsWith("m4a") || contains("audio/mp4"))
 }
 
 private fun JsonObject.moduleDurationSeconds(): Int? {
@@ -733,6 +733,8 @@ internal class JsModuleSource(
         return if (ceiling.maxBits <= 16 && ceiling.maxRate <= 48_000) "LOSSLESS" else "HI_RES"
     }
 
+    override fun remembers(target: Recording): Boolean = verified.read(target) != null
+
     override suspend fun lookup(song: MediaMetadata, allowed: () -> Boolean): PreparedFlac? =
         lookup(song, allowed, QualityCeiling.Uncapped)
 
@@ -755,7 +757,12 @@ internal class JsModuleSource(
             }
             if (!allowed()) return null
         }
-        val candidates = search(script, song, target, allowAlac)
+        var candidates = emptyList<String>()
+        for (phrase in searchPhrases(song)) {
+            if (!allowed()) return null
+            candidates = search(script, phrase, target, allowAlac)
+            if (candidates.isNotEmpty()) break
+        }
         var lastError: Exception? = null
         for (id in candidates) {
             if (!allowed()) return null
@@ -771,19 +778,17 @@ internal class JsModuleSource(
         return null
     }
 
-    private suspend fun search(script: String, song: MediaMetadata, target: Recording, allowAlac: Boolean): List<String> {
-        val title = Recording.clean(song.title)
-        val artist = song.artists.firstOrNull { it.name.isNotBlank() }?.name.orEmpty()
+    private suspend fun search(script: String, phrase: String, target: Recording, allowAlac: Boolean): List<String> {
         val result = JsModuleSandbox.invokeSearch(
             script = script,
-            query = "$title $artist".trim().ifBlank { title },
-            limit = 20,
+            query = phrase,
+            limit = 30,
             settings = config.addonSettings,
             allowInsecureLocal = config.allowInsecureLocal,
             proxy = config.proxySpec(),
             timeoutMs = maxOf(config.seconds * 1000L, 16_000L),
         )
-        return result.extractModuleRows().asSequence().take(30).mapNotNull { el ->
+        return result.extractModuleRows().asSequence().take(60).mapNotNull { el ->
             val row = el as? JsonObject ?: return@mapNotNull null
             if (!row.moduleFormatHint().moduleIsPossibleLossless(allowAlac)) return@mapNotNull null
             val id = row.string("id").trim()
@@ -796,7 +801,7 @@ internal class JsModuleSource(
                 50
             }
             id to score
-        }.sortedBy { it.second }.map { it.first }.distinct().take(2).toList()
+        }.sortedBy { it.second }.map { it.first }.distinct().take(3).toList()
     }
 
     private suspend fun open(
