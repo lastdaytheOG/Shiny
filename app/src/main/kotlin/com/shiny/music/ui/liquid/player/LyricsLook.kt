@@ -1,5 +1,10 @@
 package com.shiny.music.ui.liquid.player
 
+import java.io.File
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
@@ -18,11 +23,17 @@ enum class LyricsTextSize(val title: String, val scale: Float) {
     Large("Large", 1.2f),
 }
 
-enum class LyricsTextFont(val title: String, val family: FontFamily?) {
+@OptIn(ExperimentalTextApi::class)
+private fun systemFont(vararg names: String): FontFamily? {
+    val file = names.map { File("/system/fonts", it) }.firstOrNull { it.canRead() } ?: return null
+    return FontFamily(Font(file, FontWeight.Bold, variationSettings = FontVariation.Settings(FontVariation.weight(700))))
+}
+
+enum class LyricsTextFont(val title: String, val family: FontFamily?, val scale: Float = 1f) {
     Default("Default", null),
-    Serif("Serif", FontFamily.Serif),
-    Monospace("Monospace", FontFamily.Monospace),
-    Script("Script", FontFamily.Cursive),
+    Serif("Serif", systemFont("NotoSerif-Bold.ttf", "NotoSerif-Regular.ttf") ?: FontFamily.Serif),
+    Monospace("Monospace", systemFont("DroidSansMono.ttf") ?: FontFamily.Monospace),
+    Script("Script", systemFont("DancingScript-Regular.ttf") ?: FontFamily.Cursive, 1.16f),
 }
 
 enum class LyricsTextInk(val title: String, val color: Color) {
@@ -47,7 +58,8 @@ data class LyricsLook(
 
     fun apply(base: TextStyle): TextStyle = base.copy(
         fontFamily = font.family ?: base.fontFamily,
-        fontSize = if (base.fontSize != TextUnit.Unspecified) base.fontSize * size.scale else base.fontSize,
+        fontSize = if (base.fontSize != TextUnit.Unspecified) base.fontSize * size.scale * font.scale else base.fontSize,
+        letterSpacing = if (font.family == null) base.letterSpacing else TextUnit.Unspecified,
         color = inkColor(),
     )
 }

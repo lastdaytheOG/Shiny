@@ -576,6 +576,8 @@
     <string name="queue_widget_description">Music player with queue preview</string>
     <string name="turntable_widget_description">Circular music widget with play and like controls</string>
     <string name="widget_music_player">Music Player</string>
+    <string name="widget_lyrics">Lyrics</string>
+    <string name="lyrics_widget_description">The line being sung, with the next one below</string>
     <string name="widget_turntable">Turntable</string>
 
     <!-- Player Client Settings -->

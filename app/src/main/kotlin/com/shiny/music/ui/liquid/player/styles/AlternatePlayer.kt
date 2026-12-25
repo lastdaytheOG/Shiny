@@ -174,6 +174,7 @@ internal fun AlternatePlayer(style: PlayerStyle, sheet: BottomSheetState, navCon
                         contentPadding = padding,
                         nestedScrollConnection = paneNestedScroll,
                         horizontalPadding = 8.dp,
+                        fullBleed = true,
                     )
                     StyleMode.Queue -> LiquidQueuePane(
                         contentPadding = padding,

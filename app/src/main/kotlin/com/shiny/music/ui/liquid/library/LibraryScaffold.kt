@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.library
 
+import com.shiny.music.ui.liquid.customize.pageGround
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -175,7 +176,7 @@ fun LibraryScaffold(
     Box(
         modifier
             .fillMaxSize()
-            .background(background),
+            .pageGround(background),
     ) {
         CompositionLocalProvider(LocalLiquidBackdrop provides null) {
             LazyColumn(

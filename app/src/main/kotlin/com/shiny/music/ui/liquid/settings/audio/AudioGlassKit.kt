@@ -1,5 +1,7 @@
 package com.shiny.music.ui.liquid.settings.audio
 
+import com.shiny.music.ui.liquid.Liquid
+import com.shiny.music.ui.liquid.customize.pageGround
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -160,13 +162,14 @@ internal fun AudioGlassPage(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val backdrop = rememberLayerBackdrop()
+    val ground = if (Liquid.colors.themed) Liquid.colors.background else Color.Black
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(ground)) {
         Box(
             Modifier
                 .fillMaxSize()
                 .layerBackdrop(backdrop)
-                .background(Color.Black),
+                .pageGround(ground),
         )
 
         CompositionLocalProvider(LocalAudioGlassBackdrop provides backdrop) {
@@ -754,7 +757,7 @@ internal fun PresetNameDialog(
     var text by remember(initial) { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF16181D),
+        containerColor = Liquid.colors.raised(Color(0xFF16181D)),
         titleContentColor = Color.White,
         textContentColor = Color.White.copy(alpha = 0.85f),
         title = { Text(title, fontFamily = InterText, fontWeight = FontWeight.Bold) },

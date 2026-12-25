@@ -45,6 +45,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -135,6 +137,7 @@ fun LiquidScrubber(
     }
     val totalSeconds by remember(durationProvider) { derivedStateOf { durationProvider() / 1000L } }
     var glide by remember { mutableStateOf<Float?>(null) }
+    val lyricBars = if (preview || !LyricsFx.shapedBar) null else rememberLyricBars(totalSeconds * 1000L)
 
     Column(modifier) {
         if (!preview && enabled && totalSeconds in 45L..1200L) {
@@ -176,6 +179,23 @@ fun LiquidScrubber(
                 val top = (size.height - h) / 2f
                 val d = durationProvider().coerceAtLeast(1L)
                 val f = scrubFraction ?: glide ?: if (d <= 1L) 0f else (positionProvider().toFloat() / d).coerceIn(0f, 1f)
+                if (lyricBars != null) {
+                    val slot = size.width / lyricBars.size
+                    val bar = slot * 0.56f
+                    val floor = 3.dp.toPx()
+                    val played = Color.White.copy(alpha = 0.78f + 0.22f * s)
+                    val track = if (soft) SoftInk.track else NowPlayingInk.track
+                    lyricBars.forEachIndexed { i, value ->
+                        val tall = floor + (size.height - floor) * value * (0.82f + 0.18f * s)
+                        val x = i * slot + (slot - bar) / 2f
+                        val y = (size.height - tall) / 2f
+                        val radius = CornerRadius(bar / 2f)
+                        drawRoundRect(track, Offset(x, y), Size(bar, tall), radius)
+                        val lit = (size.width * f - x).coerceIn(0f, bar)
+                        if (lit > 0f) clipRect(x, 0f, x + lit, size.height) { drawRoundRect(played, Offset(x, y), Size(bar, tall), radius) }
+                    }
+                    return@Canvas
+                }
                 drawRoundRect(
                     color = if (soft) SoftInk.track else NowPlayingInk.track,
                     topLeft = Offset(0f, top),
@@ -240,6 +260,21 @@ fun LiquidScrubber(
             )
         }
     }
+}
+
+@Composable
+private fun rememberLyricBars(durationMs: Long): FloatArray? {
+    val lyrics = com.shiny.music.LocalPlayerConnection.current?.currentLyrics?.collectAsState(initial = null)?.value?.lyrics
+    return androidx.compose.runtime.produceState<FloatArray?>(null, lyrics, durationMs) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val raw = lyrics?.trim()
+            if (raw == null || !raw.startsWith("[")) null
+            else runCatching {
+                val entries = com.shiny.music.lyrics.LyricsUtils.parseLyrics(raw).filter { it.text.isNotBlank() }.sortedBy { it.time }
+                lyricProfile(buildTimeline(entries), durationMs, 64)
+            }.getOrNull()
+        }
+    }.value
 }
 
 private val TimeStyle = LiquidTypography.caption1.copy(

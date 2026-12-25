@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.screens
 
+import com.shiny.music.ui.liquid.customize.pageGround
 import com.shiny.music.ui.liquid.NavPeek
 import com.shiny.music.ui.liquid.listRowMotion
 import com.shiny.music.ui.liquid.rememberListRowMotion
@@ -117,7 +118,7 @@ fun LiquidOnlinePlaylistScreen(
             if (peek != null) LiquidCollectionPlaceholder(peek, onBack = { navController.navigateUp() })
             else LiquidLoadingPage(onBack = { navController.navigateUp() })
         } else {
-            Box(Modifier.fillMaxSize().background(Liquid.colors.background)) {
+            Box(Modifier.fillMaxSize().pageGround()) {
                 EmptyState(
                     icon = Icons.Rounded.LinkOff,
                     title = "Couldn't load playlist",
@@ -372,7 +373,7 @@ private fun SharedPlaylistUnavailable(gone: Boolean, onRetry: () -> Unit, onBack
     Box(
         Modifier
             .fillMaxSize()
-            .background(colors.background)
+            .pageGround(colors.background)
     ) {
         EmptyState(
             icon = Icons.Rounded.LinkOff,

@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.home
 
+import com.shiny.music.ui.liquid.customize.meltIntoScene
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -604,77 +605,79 @@ internal fun HeroArtSlide(
         )
     }
 
-    Box(Modifier.fillMaxSize().background(background)) {
-        if (card.isJumpBackIn && card.collage.isNotEmpty()) {
-            HeroCollageSlide(covers = card.collage, modifier = Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(scrim))
-        } else if (immersive) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .onSizeChanged { mediaPx = it },
-            ) {
-                AsyncImage(
-                    model = card.art,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                if (motion != null && motion.preferredAnimationUrl != null && !videoUnavailable && mediaPx.width > 0 && mediaPx.height > 0) {
-                    CanvasArtworkPlayer(
-                        primaryUrl = motion.animated,
-                        fallbackUrl = motion.videoUrl,
-                        sharpFor = mediaPx,
-                        isPlaying = motionAllowed,
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().meltIntoScene().background(background)) {
+            if (card.isJumpBackIn && card.collage.isNotEmpty()) {
+                HeroCollageSlide(covers = card.collage, modifier = Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(scrim))
+            } else if (immersive) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .onSizeChanged { mediaPx = it },
+                ) {
+                    AsyncImage(
+                        model = card.art,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
-                        onUnavailable = { videoUnavailable = true },
+                    )
+                    if (motion != null && motion.preferredAnimationUrl != null && !videoUnavailable && mediaPx.width > 0 && mediaPx.height > 0) {
+                        CanvasArtworkPlayer(
+                            primaryUrl = motion.animated,
+                            fallbackUrl = motion.videoUrl,
+                            sharpFor = mediaPx,
+                            isPlaying = motionAllowed,
+                            modifier = Modifier.fillMaxSize(),
+                            onUnavailable = { videoUnavailable = true },
+                        )
+                    }
+                }
+                Box(Modifier.fillMaxSize().background(scrim))
+            } else {
+                val posterTones = rememberArtworkTones(card.art?.resize(240, 240), NeutralTones)
+                val monoScale = if (posterTones.isMonochrome) 0.50f else 1f
+                Canvas(Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val maxDim = maxOf(w, h)
+                    val c1 = Offset(w * 0.25f, h * 0.28f)
+                    val r1 = maxDim * 0.78f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to posterTones.vivid.copy(alpha = 0.46f * monoScale),
+                            0.55f to posterTones.vivid.copy(alpha = 0.18f * monoScale),
+                            1f to Color.Transparent,
+                            center = c1,
+                            radius = r1,
+                        ),
+                        radius = r1,
+                        center = c1,
+                    )
+                    val c2 = Offset(w * 0.78f, h * 0.40f)
+                    val r2 = maxDim * 0.66f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to posterTones.accent.copy(alpha = 0.34f * monoScale),
+                            0.55f to posterTones.accent.copy(alpha = 0.12f * monoScale),
+                            1f to Color.Transparent,
+                            center = c2,
+                            radius = r2,
+                        ),
+                        radius = r2,
+                        center = c2,
+                    )
+                    drawRect(scrim)
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 35.dp)) {
+                    val artSize = maxWidth * 0.66f
+                    AsyncImage(
+                        model = card.art,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.align(Alignment.TopCenter).size(artSize).clip(RoundedCornerShape(28.dp).withCoverRounding()),
                     )
                 }
-            }
-            Box(Modifier.fillMaxSize().background(scrim))
-        } else {
-            val posterTones = rememberArtworkTones(card.art?.resize(240, 240), NeutralTones)
-            val monoScale = if (posterTones.isMonochrome) 0.50f else 1f
-            Canvas(Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val maxDim = maxOf(w, h)
-                val c1 = Offset(w * 0.25f, h * 0.28f)
-                val r1 = maxDim * 0.78f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0f to posterTones.vivid.copy(alpha = 0.46f * monoScale),
-                        0.55f to posterTones.vivid.copy(alpha = 0.18f * monoScale),
-                        1f to Color.Transparent,
-                        center = c1,
-                        radius = r1,
-                    ),
-                    radius = r1,
-                    center = c1,
-                )
-                val c2 = Offset(w * 0.78f, h * 0.40f)
-                val r2 = maxDim * 0.66f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0f to posterTones.accent.copy(alpha = 0.34f * monoScale),
-                        0.55f to posterTones.accent.copy(alpha = 0.12f * monoScale),
-                        1f to Color.Transparent,
-                        center = c2,
-                        radius = r2,
-                    ),
-                    radius = r2,
-                    center = c2,
-                )
-                drawRect(scrim)
-            }
-            BoxWithConstraints(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 35.dp)) {
-                val artSize = maxWidth * 0.66f
-                AsyncImage(
-                    model = card.art,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.align(Alignment.TopCenter).size(artSize).clip(RoundedCornerShape(28.dp).withCoverRounding()),
-                )
             }
         }
         HeroInfo(
@@ -885,6 +888,7 @@ internal fun ShowcaseHeroSkeleton() {
         Modifier
             .fillMaxWidth()
             .height(height)
+            .meltIntoScene()
             .background(
                 Brush.verticalGradient(
                     0f to Color.White.copy(alpha = 0.06f),

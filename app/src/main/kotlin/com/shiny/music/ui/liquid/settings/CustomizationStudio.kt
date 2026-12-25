@@ -23,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
@@ -126,7 +127,15 @@ import androidx.datastore.preferences.core.edit
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import com.shiny.music.ui.liquid.customize.ThemeFade
+import com.shiny.music.ui.liquid.customize.ThemeBackdrop
+import com.shiny.music.ui.liquid.customize.ThemeCorners
+import com.shiny.music.ui.liquid.customize.accentOfHue
+import com.shiny.music.ui.liquid.customize.groundOfHue
+import com.shiny.music.ui.liquid.customize.hueOf
+import com.shiny.music.ui.liquid.customize.pageGround
 import com.shiny.music.ui.liquid.customize.AppTheme
 import com.shiny.music.ui.liquid.customize.CustomTheme
 import com.shiny.music.ui.liquid.customize.LocalUserColors
@@ -137,6 +146,20 @@ import com.shiny.music.ui.liquid.customize.colors
 import com.shiny.music.ui.liquid.customize.look
 import com.shiny.music.ui.liquid.appearance.Atmosphere
 import com.shiny.music.ui.liquid.appearance.SurfaceMaterial
+import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.datastore.preferences.core.Preferences
+import com.shiny.music.ui.liquid.player.LyricsFxPrefs
+import com.shiny.music.ui.liquid.player.LyricsLayout
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
+import com.shiny.music.ui.liquid.player.LyricsBackground
 import androidx.navigation.NavController
 import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.constants.LiquidGlassGlobalEnabledKey
@@ -215,7 +238,7 @@ private enum class CustomiseSection(val title: String, val words: String) {
     Blur("Blur", "blur glass frosted progressive flat quality low high strength px"),
     ElementBlur("Element blur", "element blur lyrics lines cover zoom titles menus page swipes"),
     Animation("Animations", "animation speed motion transitions off faster slower"),
-    Lyrics("Lyrics animation", "lyrics animation style shiny rise calm plain glow wave"),
+    Lyrics("Lyrics", "lyrics single line cards spring breathing syllable parallax duet singer voice colour tap word seek bar scenes share image lock screen widget text size font animation style shiny rise calm plain glow wave"),
     TopBar("Player status bar", "top bar status bar player clock battery icons hide"),
     BottomBar("Player navigation bar", "bottom bar navigation bar nav buttons gesture handle back home recents player hide"),
     Gesture("Gestures", "gesture swipe left right slide songs player close down");
@@ -338,7 +361,7 @@ private fun CustomiseIndex(query: String, onQueryChange: (String) -> Unit, onSel
                         CustomiseSection.Home -> CustomizeLook.homeStyle.title
                         CustomiseSection.Playlist -> CustomizeLook.playlistStyle.title
                         CustomiseSection.SongList -> CustomizeLook.songListStyle.title
-                        CustomiseSection.Rounding -> "${(CustomizeLook.coverScale * CustomizePrefs.CoverRoundingDefault).roundToInt()} px"
+                        CustomiseSection.Rounding -> "${(CustomizeLook.coverScale / (CustomizeLook.themeLook?.corners ?: 1f) * CustomizePrefs.CoverRoundingDefault).roundToInt()} px"
                         CustomiseSection.Blur -> if (glass && blurSupported && !CustomizeLook.themeIsSolid) "${(CustomizeLook.blurScale * CustomizePrefs.BlurStrengthDefault).roundToInt()} px" else "Off"
                         CustomiseSection.ElementBlur -> if (blurSupported && CustomizeLook.elementBlur) "On" else "Off"
                         CustomiseSection.Animation -> if (CustomizeLook.animations) animationSpeedLabel(CustomizeLook.speed) else "Off"
@@ -427,6 +450,7 @@ private fun CustomiseSectionContent(section: CustomiseSection) {
                 LyricsLivePreview(it)
             }
             LyricsTextOptions()
+            LyricsEffectOptions()
         }
         CustomiseSection.TopBar -> {
             val (on, setOn) = rememberPreference(CustomizePrefs.PlayerStatusBar, true)
@@ -449,96 +473,224 @@ private fun Modifier.bleedHorizontally(amount: Dp): Modifier = layout { measurab
 @Composable
 private fun ThemeSection(pagerModifier: Modifier) {
     val (theme, setTheme) = rememberEnumPreference(ThemePrefs.Theme, AppTheme.Shiny)
-    val custom = CustomizeLook.customTheme
+    val stored = CustomizeLook.customTheme
+    var draft by remember { mutableStateOf<CustomTheme?>(null) }
+    LaunchedEffect(stored) { draft = null }
+    val custom = draft ?: stored
+    val tracks = rememberHomePreviewTracks()
+    val activity = androidx.activity.compose.LocalActivity.current
     Column(Modifier.fillMaxWidth()) {
-        StylePagerSection(AppTheme.entries, theme, { it.title }, setTheme, pagerModifier, phone = true) {
-            ThemePreview(it.look(custom))
+        StylePagerSection(
+            AppTheme.entries, theme, { it.title }, { next -> ThemeFade.run(activity) { setTheme(next) } }, pagerModifier, phone = true,
+        ) {
+            ThemePreview(it.look(custom), tracks)
         }
-        if (theme == AppTheme.Custom) CustomThemeEditor(custom)
+        AnimatedVisibility(theme == AppTheme.Custom) { CustomThemeEditor(custom, onDraft = { draft = it }) }
+    }
+}
+
+private suspend fun android.content.Context.writeCustomTheme(theme: CustomTheme) {
+    dataStore.edit {
+        it[ThemePrefs.CustomAccent] = theme.accent
+        it[ThemePrefs.CustomGround] = theme.ground.name
+        it[ThemePrefs.CustomMaterial] = theme.material.name
+        it[ThemePrefs.CustomAtmosphere] = theme.atmosphere.name
+        it[ThemePrefs.CustomGroundColor] = theme.groundColor
+        it[ThemePrefs.CustomBackdrop] = theme.backdrop.name
+        it[ThemePrefs.CustomCorners] = theme.corners.name
     }
 }
 
 @Composable
-private fun CustomThemeEditor(custom: CustomTheme) {
-    val (_, setAccent) = rememberPreference(ThemePrefs.CustomAccent, custom.accent)
-    val (_, setGround) = rememberEnumPreference(ThemePrefs.CustomGround, custom.ground)
-    val (_, setMaterial) = rememberEnumPreference(ThemePrefs.CustomMaterial, custom.material)
-    val (_, setAtmosphere) = rememberEnumPreference(ThemePrefs.CustomAtmosphere, custom.atmosphere)
-    val bleed = Modifier.bleedHorizontally(PageMargin)
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        Text("Accent", style = LiquidTypography.headline, color = Liquid.colors.label)
-        SwatchRow(bleed) {
-            TintSwatches.forEachIndexed { index, swatch ->
-                Box(Modifier.semantics { contentDescription = "Accent ${index + 1}" }) {
-                    TintSwatch(swatch, selected = custom.accent == swatch.toArgb()) { setAccent(swatch.toArgb()) }
+private fun CustomThemeEditor(custom: CustomTheme, onDraft: (CustomTheme) -> Unit) {
+    val context = LocalContext.current
+    val activity = androidx.activity.compose.LocalActivity.current
+    val scope = rememberCoroutineScope()
+    val (savedText, setSaved) = rememberPreference(ThemePrefs.Saved, "")
+    val saved = remember(savedText) { CustomTheme.decodeAll(savedText) }
+    fun store(list: List<CustomTheme>) = setSaved(list.joinToString("\n") { it.encode() })
+    fun use(theme: CustomTheme) {
+        ThemeFade.run(activity) { scope.launch { context.writeCustomTheme(theme) } }
+    }
+    val kept = custom in saved
+    Column(Modifier.bleedHorizontally(PageMargin)) {
+        SettingsSection("My themes") {
+            if (saved.isNotEmpty()) SwatchRow {
+                saved.forEachIndexed { index, theme ->
+                    SavedThemeTile(theme, "Saved theme ${index + 1}", selected = theme == custom) { use(theme) }
                 }
             }
-        }
-        Text("Background", style = LiquidTypography.headline, color = Liquid.colors.label, modifier = Modifier.padding(top = 16.dp))
-        SwatchRow(bleed) {
-            ThemeGround.entries.forEach { ground ->
-                Box(Modifier.border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape).semantics { contentDescription = ground.title }) {
-                    TintSwatch(ground.ground, selected = custom.ground == ground) { setGround(ground) }
-                }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            SettingsChoiceRow(
-                title = "Material", options = SurfaceMaterial.entries, selected = custom.material,
-                label = { it.name }, onSelect = setMaterial, modifier = bleed, divider = false,
+            SettingsRow(
+                title = if (kept) "Remove this theme" else "Save this theme",
+                enabled = kept || saved.size < CustomTheme.SavedMax,
+                divider = false,
+                onClick = { store(if (kept) saved - custom else saved + custom) },
             )
         }
-        SettingsChoiceRow(
-            title = "Player atmosphere", options = Atmosphere.entries, selected = custom.atmosphere,
-            label = { it.name }, onSelect = setAtmosphere, modifier = bleed, divider = false,
-        )
+        SettingsSection("Accent") {
+            SwatchRow {
+                TintSwatches.forEachIndexed { index, swatch ->
+                    Box(Modifier.semantics { contentDescription = "Accent ${index + 1}" }) {
+                        val shown = if (index == 0) com.shiny.music.ui.liquid.ShinyRoseDark else swatch
+                        TintSwatch(shown, selected = custom.accent == swatch.toArgb()) { use(custom.copy(accent = swatch.toArgb())) }
+                    }
+                }
+            }
+            HueBar(
+                "Accent colour", hueOf(custom.tint), marked = TintSwatches.none { it.toArgb() == custom.accent }, colorAt = ::accentOfHue,
+                onDrag = { onDraft(custom.copy(accent = accentOfHue(it).toArgb())) },
+                onDone = { use(custom.copy(accent = accentOfHue(it).toArgb())) },
+            )
+        }
+        SettingsSection("Background") {
+            SwatchRow {
+                ThemeGround.entries.forEach { ground ->
+                    Box(Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape).semantics { contentDescription = ground.title }) {
+                        TintSwatch(ground.ground, selected = custom.groundColor == 0 && custom.ground == ground) {
+                            use(custom.copy(ground = ground, groundColor = 0))
+                        }
+                    }
+                }
+            }
+            HueBar(
+                "Background colour", hueOf(custom.page), marked = custom.groundColor != 0,
+                colorAt = { Color.hsv(it.coerceIn(0f, 359.9f), 0.62f, 0.42f) },
+                onDrag = { onDraft(custom.copy(groundColor = groundOfHue(it).toArgb())) },
+                onDone = { use(custom.copy(groundColor = groundOfHue(it).toArgb())) },
+            )
+            SettingsSegmentedRow(
+                title = "Pattern", options = ThemeBackdrop.entries, selected = custom.backdrop, label = { it.title },
+                onSelect = { use(custom.copy(backdrop = it)) }, divider = false,
+            )
+        }
+        SettingsSection("Surfaces") {
+            SettingsSegmentedRow(
+                title = "Corners", options = ThemeCorners.entries, selected = custom.corners, label = { it.title },
+                onSelect = { use(custom.copy(corners = it)) },
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                SettingsChoiceRow(
+                    title = "Material", options = SurfaceMaterial.entries, selected = custom.material,
+                    label = { it.name }, onSelect = { use(custom.copy(material = it)) },
+                )
+            }
+            SettingsChoiceRow(
+                title = "Player atmosphere", options = Atmosphere.entries, selected = custom.atmosphere,
+                label = { it.name }, onSelect = { use(custom.copy(atmosphere = it)) }, divider = false,
+            )
+        }
     }
 }
 
 @Composable
-private fun SwatchRow(modifier: Modifier, content: @Composable () -> Unit) {
+private fun SavedThemeTile(theme: CustomTheme, label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = Liquid.colors
+    val shape = RoundedCornerShape((16f * theme.corners.scale).coerceIn(6f, 24f).dp)
+    Box(
+        Modifier.size(width = 56.dp, height = 72.dp).clip(shape).background(theme.page)
+            .border(if (selected) 2.5.dp else 1.dp, if (selected) colors.label else colors.label.copy(alpha = 0.24f), shape)
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Box(Modifier.size(22.dp).clip(CircleShape).background(theme.tint)) }
+}
+
+@Composable
+private fun HueBar(label: String, hue: Float, marked: Boolean, colorAt: (Float) -> Color, onDrag: (Float) -> Unit, onDone: (Float) -> Unit) {
+    var held by remember { mutableStateOf<Float?>(null) }
+    val drag by rememberUpdatedState(onDrag)
+    val done by rememberUpdatedState(onDone)
+    val shown = held ?: hue
+    val stops = remember(colorAt) { List(13) { colorAt(it * 30f) } }
+    Canvas(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp).height(44.dp)
+            .semantics {
+                contentDescription = label
+                progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..359f)
+                setProgress { done(it.coerceIn(0f, 359f)); true }
+            }
+            .pointerInput(Unit) {
+                fun at(x: Float) = ((x - 14.dp.toPx()) / (size.width - 28.dp.toPx())).coerceIn(0f, 1f) * 359f
+                detectTapGestures { done(at(it.x)) }
+            }
+            .pointerInput(Unit) {
+                fun at(x: Float) = ((x - 14.dp.toPx()) / (size.width - 28.dp.toPx())).coerceIn(0f, 1f) * 359f
+                detectHorizontalDragGestures(
+                    onDragStart = { held = at(it.x) },
+                    onDragEnd = { held?.let(done); held = null },
+                    onDragCancel = { held?.let(done); held = null },
+                ) { change, _ ->
+                    change.consume()
+                    held = at(change.position.x).also(drag)
+                }
+            },
+    ) {
+        val inset = 14.dp.toPx()
+        val bar = 14.dp.toPx()
+        val top = (size.height - bar) / 2f
+        drawRoundRect(
+            Brush.horizontalGradient(stops, startX = inset, endX = size.width - inset),
+            Offset(0f, top), Size(size.width, bar), CornerRadius(bar / 2f),
+        )
+        if (marked || held != null) {
+            val center = Offset(inset + (size.width - inset * 2f) * shown / 359f, size.height / 2f)
+            drawCircle(Color.Black.copy(alpha = 0.25f), 15.dp.toPx(), center)
+            drawCircle(Color.White, 14.dp.toPx(), center)
+            drawCircle(colorAt(shown), 10.5.dp.toPx(), center)
+        }
+    }
+}
+
+@Composable
+private fun SwatchRow(content: @Composable () -> Unit) {
     Row(
-        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PageMargin, vertical = 10.dp),
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) { content() }
 }
 
 @Composable
-private fun ThemePreview(look: ThemeLook?) {
+private fun ThemePreview(look: ThemeLook?, tracks: List<MediaMetadata>) {
     val user = LocalUserColors.current
     val colors = remember(look, user) { look?.colors(user.accent) ?: user }
-    val tile = RoundedCornerShape(18.dp)
-    Box(Modifier.fillMaxSize().background(colors.background)) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).padding(top = 60.dp)) {
-            Text("Library", style = LiquidTypography.largeTitle, color = colors.label)
-            Spacer(Modifier.height(20.dp))
-            PreviewArtwork(Modifier.fillMaxWidth().height(230.dp).clip(tile), RoundedCornerShape(0.dp))
-            Spacer(Modifier.height(18.dp))
-            Column(
-                Modifier.fillMaxWidth().clip(tile).background(colors.secondaryBackground)
-                    .border(1.dp, colors.panelRim, tile).padding(horizontal = 18.dp),
-            ) {
-                listOf("Playlists", "Artists", "Albums").forEach { name ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(22.dp).clip(CircleShape).background(colors.accent))
-                        Text(name, style = LiquidTypography.headline, color = colors.label, modifier = Modifier.padding(start = 14.dp).weight(1f))
-                        Icon(Icons.Rounded.ChevronRight, null, tint = colors.tertiaryLabel, modifier = Modifier.size(22.dp))
-                    }
+    val solid = look?.material == SurfaceMaterial.Solid
+    val glass = colors.glassTint.copy(alpha = if (solid) 1f else 0.86f)
+    CompositionLocalProvider(com.shiny.music.ui.liquid.LocalLiquidColors provides colors) {
+        Box(Modifier.fillMaxSize().pageGround(colors.background)) {
+            HomeStylePreview(CustomizeLook.homeStyle, tracks, heroFraction = 0.44f)
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(210.dp)
+                    .background(Brush.verticalGradient(listOf(colors.background.copy(alpha = 0f), colors.background))),
+            )
+            Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 20.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(58.dp).clip(Pill).background(glass).border(1.dp, colors.glassRim, Pill).padding(horizontal = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PreviewArtwork(Modifier.size(40.dp).clip(CircleShape), RoundedCornerShape(0.dp))
+                    Text(LocalPreviewTitle.current, style = LiquidTypography.headline, color = colors.label, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp).weight(1f))
+                    Icon(Icons.Rounded.PlayArrow, null, tint = colors.label, modifier = Modifier.padding(end = 10.dp).size(28.dp))
                 }
-            }
-        }
-        Row(
-            Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 26.dp).fillMaxWidth().height(68.dp)
-                .clip(Pill).background(if (look?.material == SurfaceMaterial.Solid) colors.tertiaryBackground else colors.tertiaryBackground.copy(alpha = 0.8f))
-                .border(1.dp, colors.glassRim, Pill).padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PreviewArtwork(Modifier.size(44.dp).clip(CircleShape), RoundedCornerShape(0.dp))
-            Text(LocalPreviewTitle.current, style = LiquidTypography.headline, color = colors.label, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp).weight(1f))
-            Box(Modifier.size(40.dp).clip(CircleShape).background(colors.accent), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.PlayArrow, null, tint = colors.onAccent, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.weight(1f).height(62.dp).clip(Pill).background(glass).border(1.dp, colors.glassRim, Pill).padding(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        listOf(Icons.Rounded.Home, Icons.Rounded.GridView, Icons.Rounded.LibraryMusic).forEachIndexed { index, icon ->
+                            Box(
+                                Modifier.weight(1f).fillMaxSize().clip(Pill)
+                                    .background(if (index == 0) colors.label.copy(alpha = 0.12f) else Color.Transparent),
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(icon, null, tint = if (index == 0) colors.accent else if (colors.airy) colors.label.copy(alpha = 0.45f) else colors.label, modifier = Modifier.size(27.dp)) }
+                        }
+                    }
+                    Box(
+                        Modifier.size(62.dp).clip(CircleShape).background(glass).border(1.dp, colors.glassRim, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Rounded.Search, null, tint = colors.label, modifier = Modifier.size(27.dp)) }
+                }
             }
         }
     }
@@ -1495,8 +1647,68 @@ private fun LyricsTextOptions() {
 }
 
 @Composable
+private fun LyricsEffectOptions() {
+    val context = LocalContext.current
+    val bleed = Modifier.bleedHorizontally(PageMargin)
+    val (layout, setLayout) = rememberEnumPreference(LyricsFxPrefs.Layout, LyricsLayout.Page)
+    val (_, setLockScreen) = rememberPreference(LyricsFxPrefs.LockScreen, false)
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        setLockScreen(granted)
+        if (!granted) Toast.makeText(context, "Allow notifications to show lyrics on the lock screen", Toast.LENGTH_LONG).show()
+    }
+    val motionOn = CustomizeLook.animations && !rememberReducedMotion()
+    val (background, setBackground) = rememberEnumPreference(LyricsFxPrefs.Background, LyricsBackground.Player)
+    val wordSetting by rememberPreference(LiquidPrefs.WordByWord, true)
+    val words = wordSetting && CustomizeLook.lyricsStyle.words
+    Column(bleed) {
+        SettingsSection("Layout") {
+            SettingsSegmentedRow(
+                title = "Lines", options = LyricsLayout.entries, selected = layout, label = { it.title }, onSelect = setLayout,
+            )
+            SettingsSegmentedRow(
+                title = "Background", options = LyricsBackground.entries, selected = background, label = { it.title },
+                onSelect = setBackground, divider = false,
+            )
+        }
+        SettingsSection("Words", footer = if (words) null else "Greyed out options need words to light one by one.") {
+            LyricsEffectToggle("Spring", LyricsFxPrefs.Spring, enabled = words && motionOn)
+            LyricsEffectToggle("Syllable by syllable", LyricsFxPrefs.Syllables, enabled = words)
+            LyricsEffectToggle("Colour follows the voice", LyricsFxPrefs.Voice, enabled = words)
+            LyricsEffectToggle("Duet colours", LyricsFxPrefs.Duet)
+            LyricsEffectToggle("Breathing line", LyricsFxPrefs.Breathe, enabled = motionOn, divider = false)
+        }
+        SettingsSection("Controls") {
+            LyricsEffectToggle("Tap a word to jump", LyricsFxPrefs.TapWord)
+            LyricsEffectToggle("Hold a line to share", LyricsFxPrefs.HoldToShare)
+            LyricsEffectToggle("Lyric-shaped seek bar", LyricsFxPrefs.ShapedBar)
+            LyricsEffectToggle("Lock screen lyrics", LyricsFxPrefs.LockScreen, divider = false) { on ->
+                val needsPermission = on && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED
+                if (needsPermission) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) else setLockScreen(on)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsEffectToggle(
+    title: String,
+    key: Preferences.Key<Boolean>,
+    enabled: Boolean = true,
+    divider: Boolean = true,
+    onChange: ((Boolean) -> Unit)? = null,
+) {
+    val (on, setOn) = rememberPreference(key, false)
+    SettingsToggleRow(title, on && enabled, onChange ?: setOn, enabled = enabled, divider = divider)
+}
+
+@Composable
 private fun LyricsLivePreview(style: LyricsStyle) {
-    val ink = rememberLyricsLook(null).inkColor()
+    val artwork = com.shiny.music.ui.liquid.customize.LocalPreviewArtwork.current
+    val look = rememberLyricsLook(artwork)
+    val ink = look.inkColor()
+    val tones = com.shiny.music.ui.liquid.rememberArtworkTones(artwork, com.shiny.music.ui.liquid.NeutralTones)
     val instant = rememberReducedMotion() || !CustomizeLook.animations
     val clock = remember { Animatable(2.8f) }
     LaunchedEffect(style, instant) {
@@ -1507,17 +1719,19 @@ private fun LyricsLivePreview(style: LyricsStyle) {
     }
     val time = remember(clock) { { clock.value } }
     Column(
-        Modifier.fillMaxSize().padding(start = 10.dp, end = 8.dp, top = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(lerp(tones.vivid, Color.Black, 0.52f), lerp(tones.deep, Color.Black, 0.4f))))
+            .padding(horizontal = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterVertically),
     ) {
         PreviewLines.forEachIndexed { index, (start, end, text) ->
-            LyricPreviewLine(style, index, start, end, text, time, alignEnd = index == 2, ink = ink)
+            LyricPreviewLine(style, index, start, end, text, time, alignEnd = index == 2, ink = ink, look = look)
         }
     }
 }
 
 @Composable
-private fun LyricPreviewLine(style: LyricsStyle, index: Int, start: Float, end: Float, text: String, time: () -> Float, alignEnd: Boolean, ink: Color) {
+private fun LyricPreviewLine(style: LyricsStyle, index: Int, start: Float, end: Float, text: String, time: () -> Float, alignEnd: Boolean, ink: Color, look: com.shiny.music.ui.liquid.player.LyricsLook) {
     val words = remember(text) { text.split(' ') }
     val phase by remember(style.words, start, end, words.size) {
         derivedStateOf {
@@ -1552,11 +1766,11 @@ private fun LyricPreviewLine(style: LyricsStyle, index: Int, start: Float, end: 
     }
     Text(
         text = annotated,
-        fontFamily = InterDisplay,
+        fontFamily = look.font.family ?: InterDisplay,
         fontWeight = FontWeight.Bold,
-        fontSize = 12.sp,
-        lineHeight = 13.sp,
-        letterSpacing = (-0.03).em,
+        fontSize = 13.sp * look.size.scale * look.font.scale,
+        lineHeight = 15.sp * look.size.scale * look.font.scale,
+        letterSpacing = if (look.font.family == null) (-0.03).em else 0.em,
         textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
         modifier = Modifier
             .fillMaxWidth()

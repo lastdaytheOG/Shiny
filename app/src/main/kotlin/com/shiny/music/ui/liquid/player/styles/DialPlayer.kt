@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player.styles
 
+import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.player.titleMarquee
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -99,7 +100,7 @@ private val DialGround = Color(0xFF161618)
 internal fun DialPlayer(song: StyleSong) {
     val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val accent = song.tones.vivid
-    val ground = lerp(DialGround, song.tones.dark, 0.18f)
+    val ground = lerp(if (Liquid.colors.themed) Liquid.colors.background else DialGround, song.tones.dark, 0.18f)
 
     Box(
         Modifier

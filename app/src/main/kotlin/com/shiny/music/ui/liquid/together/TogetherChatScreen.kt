@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.together
 
+import com.shiny.music.ui.liquid.customize.pageGround
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -143,7 +144,7 @@ fun TogetherChatScreen(navController: NavController) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(colors.background)
+            .pageGround(colors.background)
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
     ) {
         CompositionLocalProvider(LocalLiquidBackdrop provides null) {

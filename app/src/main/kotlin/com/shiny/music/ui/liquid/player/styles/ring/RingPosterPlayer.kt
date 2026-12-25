@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player.styles.ring
 
+import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.player.titleMarquee
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
@@ -126,7 +127,7 @@ internal fun RingPosterPlayer(
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .background(Color(0xFF1A1A1C))
+                .background(Liquid.colors.raised(Color(0xFF1A1A1C)))
                 .then(
                     if (preview) {
                         Modifier

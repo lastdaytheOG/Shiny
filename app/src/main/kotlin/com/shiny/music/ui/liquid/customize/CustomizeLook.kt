@@ -118,7 +118,7 @@ object CustomizeLook {
     private val speedState = derivedStateOf { PreferencesSnapshot.read(CustomizePrefs.AnimationSpeed, 1f) }
     private val coverScaleState = derivedStateOf {
         PreferencesSnapshot.read(CustomizePrefs.CoverRounding, CustomizePrefs.CoverRoundingDefault)
-            .coerceIn(0f, CustomizePrefs.CoverRoundingMax) / CustomizePrefs.CoverRoundingDefault
+            .coerceIn(0f, CustomizePrefs.CoverRoundingMax) / CustomizePrefs.CoverRoundingDefault * (themeLookState.value?.corners ?: 1f)
     }
     private val swipeToSongState = derivedStateOf { PreferencesSnapshot.read(SwipeToSongKey, true) }
     private val swipeRightState = derivedStateOf { PreferencesSnapshot.readString(CustomizePrefs.SwipeRight).toEnum(DefaultSwipeRight) }
@@ -143,6 +143,9 @@ object CustomizeLook {
             ground = PreferencesSnapshot.readString(ThemePrefs.CustomGround).toEnum(standard.ground),
             material = PreferencesSnapshot.readString(ThemePrefs.CustomMaterial).toEnum(standard.material),
             atmosphere = PreferencesSnapshot.readString(ThemePrefs.CustomAtmosphere).toEnum(standard.atmosphere),
+            groundColor = PreferencesSnapshot.read(ThemePrefs.CustomGroundColor, 0),
+            backdrop = PreferencesSnapshot.readString(ThemePrefs.CustomBackdrop).toEnum(standard.backdrop),
+            corners = PreferencesSnapshot.readString(ThemePrefs.CustomCorners).toEnum(standard.corners),
         )
     }
     private val themeLookState = derivedStateOf { themeState.value.look(customThemeState.value) }

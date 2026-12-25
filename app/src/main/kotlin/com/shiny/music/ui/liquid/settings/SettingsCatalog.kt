@@ -66,7 +66,7 @@ fun settingsCatalog(): List<SettingsEntry> = listOf(
     SettingsEntry("Element blur", "Customise", "settings/customize", "element blur lyrics glow cover zoom titles menus page swipes"),
     SettingsEntry("Animations", "Customise", "settings/customize", "animation motion transitions off reduce disable"),
     SettingsEntry("Animation speed", "Customise", "settings/customize", "faster slower duration scale motion speed"),
-    SettingsEntry("Lyrics animation", "Customise", "settings/customize", "lyrics animation style shiny rise calm plain glow wave"),
+    SettingsEntry("Lyrics", "Customise", "settings/customize", "single line cards spring breathing syllable parallax duet voice colour tap word seek bar scenes share image lock screen widget lyrics animation style shiny rise calm plain glow wave"),
     SettingsEntry("Swipe songs in lists", "Customise", "settings/customize", "gesture slide song row enable disable toggle list"),
     SettingsEntry("Swipe right", "Customise", "settings/customize", "gesture slide song row library queue download play next playlist details"),
     SettingsEntry("Swipe left", "Customise", "settings/customize", "gesture slide song row library queue download play next playlist details"),

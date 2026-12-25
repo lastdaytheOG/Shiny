@@ -379,23 +379,25 @@ private fun TabCapsule(
                             Icon(
                                 imageVector = tab.icon,
                                 contentDescription = tab.label,
-                                tint = if (selected) colors.accent else colors.label,
+                                tint = if (selected) colors.accent else if (colors.airy) colors.label.copy(alpha = 0.45f) else colors.label,
                                 modifier = Modifier
                                     .size(25.dp)
                                     .graphicsLayer {
-                                        translationY = collapse() * (TabLabelGap.toPx() + LiquidTypography.tabLabel.lineHeight.toPx()) / 2f
+                                        translationY = if (colors.airy) 0f else collapse() * (TabLabelGap.toPx() + LiquidTypography.tabLabel.lineHeight.toPx()) / 2f
                                     },
                             )
-                            Spacer(Modifier.height(TabLabelGap))
-                            Text(
-                                text = tab.label,
-                                style = LiquidTypography.tabLabel,
-                                color = if (selected) colors.accent else colors.label,
-                                maxLines = 1,
-                                modifier = Modifier.graphicsLayer {
-                                    alpha = (1f - collapse() * 2.5f).coerceIn(0f, 1f)
-                                },
-                            )
+                            if (!colors.airy) {
+                                Spacer(Modifier.height(TabLabelGap))
+                                Text(
+                                    text = tab.label,
+                                    style = LiquidTypography.tabLabel,
+                                    color = if (selected) colors.accent else colors.label,
+                                    maxLines = 1,
+                                    modifier = Modifier.graphicsLayer {
+                                        alpha = (1f - collapse() * 2.5f).coerceIn(0f, 1f)
+                                    },
+                                )
+                            }
                         }
                     }
                 }

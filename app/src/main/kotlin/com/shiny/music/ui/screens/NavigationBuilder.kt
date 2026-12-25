@@ -2,6 +2,7 @@
 
 package com.shiny.music.ui.screens
 
+import com.shiny.music.ui.liquid.customize.pageGround
 import android.app.Activity
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -679,7 +680,7 @@ fun NavGraphBuilder.screen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(ground)
+                    .pageGround(ground)
             ) {
                 scope.content(entry)
             }

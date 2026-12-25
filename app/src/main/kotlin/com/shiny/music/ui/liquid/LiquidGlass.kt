@@ -145,7 +145,7 @@ fun Modifier.liquidGlass(
     if (!GlassSupported || backdrop == null || !glassOn) {
         val fallback = when (kind) {
             GlassKind.Clear -> Color.White.copy(alpha = if (colors.isDark) 0.16f else 0.3f)
-            else -> if (colors.isDark) colors.tertiaryBackground.copy(alpha = 0.94f) else Color(0xFFF9F9F9).copy(alpha = 0.95f)
+            else -> if (colors.isDark) if (colors.themed) colors.secondaryBackground else colors.tertiaryBackground.copy(alpha = 0.94f) else Color(0xFFF9F9F9).copy(alpha = 0.95f)
         }
         return this
             .background(fallback, shape)
@@ -265,11 +265,19 @@ fun Modifier.glassPressScale(press: GlassPress, amount: Float = 0.045f): Modifie
  * floats over a screen's own scrolling content.
  */
 @Composable
-fun rememberLiquidBackdrop(background: Color): LayerBackdrop =
-    rememberLayerBackdrop {
-        drawRect(background)
+fun rememberLiquidBackdrop(background: Color): LayerBackdrop {
+    val colors = Liquid.colors
+    val scene = colors.scene?.takeIf { background == colors.background }
+        ?: return rememberLayerBackdrop {
+            drawRect(background)
+            drawContent()
+        }
+    val painter = remember(scene, background) { com.shiny.music.ui.liquid.customize.ScenePainter(scene, background) }
+    return rememberLayerBackdrop {
+        painter.draw(this)
         drawContent()
     }
+}
 
 /**
  * iOS 26's "scroll edge effect": content passing under the status bar and floating
@@ -323,10 +331,11 @@ fun ScrollEdgeEffect(
         }
         block
     }
-    val edgeSurfaceDraw = remember(background) {
+    val veil = if (Liquid.colors.scene != null) 0.45f else 1f
+    val edgeSurfaceDraw = remember(background, veil) {
         val brush = Brush.verticalGradient(
-            0f to background.copy(alpha = 0.86f),
-            0.55f to background.copy(alpha = 0.5f),
+            0f to background.copy(alpha = 0.86f * veil),
+            0.55f to background.copy(alpha = 0.5f * veil),
             1f to background.copy(alpha = 0.0f),
         )
         val block: DrawScope.() -> Unit = { drawRect(brush) }

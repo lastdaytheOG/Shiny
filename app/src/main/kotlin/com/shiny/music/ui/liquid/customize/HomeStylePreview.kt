@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.customize
 
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -50,7 +51,7 @@ internal fun rememberHomePreviewTracks(): List<MediaMetadata> {
 private fun MediaMetadata.artistLine() = artists.joinToString { it.name }
 
 @Composable
-internal fun HomeStylePreview(style: HomeStyle, tracks: List<MediaMetadata>) {
+internal fun HomeStylePreview(style: HomeStyle, tracks: List<MediaMetadata>, heroFraction: Float = HeroHeightFraction) {
     val changed by rememberPreference(HomeLayoutPrefs.changed(style), emptySet())
     val rawOrder by rememberPreference(HomeLayoutPrefs.order(style), "")
     val order = remember(style, rawOrder) { HomeLayoutPrefs.decodeOrder(rawOrder, style) }
@@ -58,8 +59,8 @@ internal fun HomeStylePreview(style: HomeStyle, tracks: List<MediaMetadata>) {
     val track = tracks.first()
     val colors = Liquid.colors
     val hero = style == HomeStyle.Hero || style == HomeStyle.Poster
-    BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
-        val heroHeight = maxHeight * HeroHeightFraction
+    BoxWithConstraints(Modifier.fillMaxSize().pageGround(colors.background)) {
+        val heroHeight = maxHeight * heroFraction
         Column(Modifier.fillMaxSize().wrapContentHeight(align = Alignment.Top, unbounded = true)) {
             if (sections.firstOrNull() != HomePart.Top) Spacer(Modifier.height(statusBarHeight() + 40.dp))
             sections.take(3).forEachIndexed { index, part ->
@@ -74,7 +75,7 @@ internal fun HomeStylePreview(style: HomeStyle, tracks: List<MediaMetadata>) {
                                     art = track.thumbnailUrl?.resize(800, 800), mediaId = track.id, play = {},
                                 )
                             }
-                            Box(Modifier.fillMaxWidth().height(heroHeight)) {
+                            Box(Modifier.fillMaxWidth().height(heroHeight).then(if (colors.scene != null) Modifier else Modifier.hideSeam(colors.background))) {
                                 HeroArtSlide(card, playing = false, immersive = style == HomeStyle.Hero, motionAllowed = false, onPlay = {})
                             }
                         } else {
@@ -154,4 +155,10 @@ private fun PreviewShortcuts(order: List<HomePart>, tracks: List<MediaMetadata>)
         ShortcutCell(part.label(HomeStyle.HopIn), cover, icon, {}, modifier,
             plate = if (part == HomePart.LikedSongs) Liquid.colors.accent else null)
     }
+}
+
+private fun Modifier.hideSeam(color: androidx.compose.ui.graphics.Color): Modifier = drawWithContent {
+    drawContent()
+    val edge = 3.dp.toPx()
+    drawRect(color, androidx.compose.ui.geometry.Offset(0f, size.height - edge), androidx.compose.ui.geometry.Size(size.width, edge * 1.5f))
 }

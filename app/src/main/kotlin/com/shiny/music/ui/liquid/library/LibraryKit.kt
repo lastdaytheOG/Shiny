@@ -100,13 +100,14 @@ fun libraryPalette(): LibraryPalette {
     val colors = Liquid.colors
     return remember(colors) {
         if (colors.themed) {
+            val outlined = colors.background == Color.Black
             LibraryPalette(
-                tile = colors.secondaryBackground,
+                tile = if (outlined) colors.tertiaryBackground else colors.secondaryBackground,
                 tileHigh = colors.tertiaryBackground,
                 track = colors.secondaryBackground,
                 chip = colors.tertiaryBackground,
                 thumb = colors.gray3,
-                field = colors.secondaryBackground,
+                field = if (outlined) colors.tertiaryBackground else colors.secondaryBackground,
                 rule = colors.opaqueSeparator,
                 count = Color(0xFF9A9AA0),
                 placeholder = Color(0xFF85858B),

@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.home
 
+import com.shiny.music.ui.liquid.customize.pageGround
 import com.shiny.music.ui.liquid.rememberScrollAway
 
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -142,7 +143,7 @@ internal fun HomePage(
     Box(
         Modifier
             .fillMaxSize()
-            .background(colors.background),
+            .pageGround(colors.background),
     ) {
         behind()
         LazyColumn(
@@ -152,15 +153,16 @@ internal fun HomePage(
             content = content,
         )
         val ink = colors.background
+        val veil = if (colors.scene != null) 0.7f else 1f
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(topInset + 92.dp)
                 .drawWithCache {
                     val fade = Brush.verticalGradient(
-                        0f to ink.copy(alpha = 0.9f),
-                        0.3f to ink.copy(alpha = 0.6f),
-                        0.6f to ink.copy(alpha = 0.3f),
+                        0f to ink.copy(alpha = 0.9f * veil),
+                        0.3f to ink.copy(alpha = 0.6f * veil),
+                        0.6f to ink.copy(alpha = 0.3f * veil),
                         1f to Color.Transparent,
                     )
                     onDrawBehind { drawRect(brush = fade, alpha = progress) }

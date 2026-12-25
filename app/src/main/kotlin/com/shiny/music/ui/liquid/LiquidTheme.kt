@@ -83,6 +83,10 @@ data class LiquidColors(
     /** Hairline between rows inside a panel: quieter than [separator], which sits on a ground. */
     val panelSeparator: Color,
     val themed: Boolean = false,
+    val scene: com.shiny.music.ui.liquid.customize.ThemeScene? = null,
+    val cell: Color = secondaryGroupedBackground,
+    val airy: Boolean = false,
+    val corners: Float = 1f,
 ) {
     fun raised(neutral: Color): Color = if (themed) tertiaryBackground else neutral
 }

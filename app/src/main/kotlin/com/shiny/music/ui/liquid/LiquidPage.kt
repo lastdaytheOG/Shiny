@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid
 
+import com.shiny.music.ui.liquid.customize.pageGround
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -112,7 +113,7 @@ fun LargeTitlePage(
     Box(
         modifier
             .fillMaxSize()
-            .background(background)
+            .pageGround(background)
     ) {
         behind()
         CompositionLocalProvider(LocalLiquidBackdrop provides null) {

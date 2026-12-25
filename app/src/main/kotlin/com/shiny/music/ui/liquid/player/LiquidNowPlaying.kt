@@ -681,6 +681,8 @@ private fun NowPlaying(
         // turn made every frame redraw the backdrop each glass button refracts. The turn is
         // imperceptible behind the words; the cost was dropped frames (phone, 2026-09-30).
         val fieldPlaying = isPlaying && sheet.isExpanded && motionPref && !reducedMotion && mode != NowPlayingMode.Lyrics
+        val lyricsStage = remember { LyricsStage() }
+        val lyricsBackdrop = LyricsFx.effects.background != LyricsBackground.Player
         if (posterChosen) {
             // The poster's ground is part of the background the glass refracts, so a glass
             // button over the cover shows the cover's own blur and not some other picture.
@@ -700,6 +702,12 @@ private fun NowPlaying(
                             .drawBehind { with(posterStage) { drawPosterGround(posterGroundAlpha()) } }
                     )
                 }
+                if (lyricsBackdrop) LyricsStageBackdrop(lyricsStage, artUrl, visible = mode == NowPlayingMode.Lyrics)
+            }
+        } else if (lyricsBackdrop) {
+            Box(Modifier.fillMaxSize().layerBackdrop(playerBackdrop)) {
+                NowPlayingBackground(backdrop = artworkBackdrop, playing = fieldPlaying, modifier = Modifier.fillMaxSize())
+                LyricsStageBackdrop(lyricsStage, artUrl, visible = mode == NowPlayingMode.Lyrics)
             }
         } else {
             NowPlayingBackground(
@@ -764,6 +772,7 @@ private fun NowPlaying(
                             contentPadding = padding,
                             nestedScrollConnection = paneNestedScroll,
                             horizontalPadding = 8.dp,
+                            stage = lyricsStage,
                         )
                     },
                     queuePane = { padding ->
@@ -908,6 +917,7 @@ private fun NowPlaying(
                                     onSeek = { if (controlsEnabled) onSeek(it) },
                                     contentPadding = listPadding,
                                     nestedScrollConnection = paneNestedScroll,
+                                    stage = lyricsStage,
                                 )
 
                                 // The lyrics fade their own lines at the edges; the queue, which

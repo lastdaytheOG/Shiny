@@ -4863,6 +4863,7 @@ class MusicService :
                     duration = if (player.duration != C.TIME_UNSET) player.duration else 0,
                     currentPosition = player.currentPosition,
                     progressOnly = progressOnly,
+                    songId = song?.id,
                 )
             } catch (e: Exception) {
 

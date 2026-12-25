@@ -45,6 +45,12 @@ private const val Far = 100_000f
 
 private val RiseLift = 3.dp
 
+private val SpringLift = 9.dp
+
+internal class InkTouch {
+    var ink: LineInk? = null
+}
+
 /** How soft the glow round a sung word is. */
 private val GlowRadius = 5.dp
 
@@ -111,11 +117,34 @@ internal class LineInk private constructor(
 ) {
     private val unsung = sung.copy(alpha = UnsungAlpha)
     private val clear = sung.copy(alpha = 0f)
-    private val fill = Array(rows.size) { r ->
-        if (rowRtl[r]) RevealBrush(unsung, sung, feather) else RevealBrush(sung, unsung, feather)
+    private var lit = sung
+    private var fill = fillBrushes()
+    private var glowFill = glowBrushes()
+
+    private fun fillBrushes() = Array(rows.size) { r ->
+        if (rowRtl[r]) RevealBrush(unsung, lit, feather) else RevealBrush(lit, unsung, feather)
     }
-    private val glowFill = Array(rows.size) { r ->
-        if (rowRtl[r]) RevealBrush(clear, sung, feather) else RevealBrush(sung, clear, feather)
+
+    private fun glowBrushes() = Array(rows.size) { r ->
+        val none = if (lit == sung) clear else lit.copy(alpha = 0f)
+        if (rowRtl[r]) RevealBrush(none, lit, feather) else RevealBrush(lit, none, feather)
+    }
+
+    val baseColor: Color get() = sung
+
+    fun light(color: Color) {
+        if (color == lit) return
+        lit = color
+        fill = fillBrushes()
+        glowFill = glowBrushes()
+    }
+
+    fun pieceAt(x: Float, y: Float): Int {
+        var r = 0
+        while (r + 1 < rows.size && rowY[r + 1] <= y) r++
+        val at = x - rowX[r]
+        for (i in rowFirst[r] until rowEnd[r]) if (at >= clipLo[i] && at < clipHi[i]) return i
+        return rowFirst[r] - 1
     }
 
     /** The line as still white text; its layer dims it. */
@@ -124,24 +153,58 @@ internal class LineInk private constructor(
     }
 
     /** The line being sung at [t]: sung words white, the word being sung revealed, the rest dim. */
-    fun drawLive(scope: DrawScope, line: LyricLineTiming, t: Double, lift: Float = 0f) = with(scope) {
+    fun drawLive(scope: DrawScope, line: LyricLineTiming, t: Double, lift: Float = 0f, spring: Float = 0f) = with(scope) {
         val q = line.startedAt(t) - 1
         for (r in rows.indices) {
             val first = rowFirst[r]
             val end = rowEnd[r]
             translate(rowX[r], rowY[r]) {
                 when {
+                    spring > 0f && springing(line, first, end, t) -> drawRowSprung(r, first, end, q, line, t, lift, spring)
                     // A row no piece starts on continues the piece before it.
                     first == end -> {
                         val before = first - 1
                         val wasSung = before >= 0 && (before < q || (before == q && line.progress(q, t) >= 1f))
-                        translate(0f, if (wasSung) -lift else 0f) { drawText(rows[r], color = if (wasSung) sung else unsung) }
+                        translate(0f, if (wasSung) -lift else 0f) { drawText(rows[r], color = if (wasSung) lit else unsung) }
                     }
                     q < first -> drawText(rows[r], color = unsung)
-                    q >= end -> translate(0f, -lift) { drawText(rows[r], color = sung) }
+                    q >= end -> translate(0f, -lift) { drawText(rows[r], color = lit) }
                     else -> drawRowPartWay(r, first, end, q, line.progress(q, t), lift)
                 }
             }
+        }
+    }
+
+    private fun springing(line: LyricLineTiming, first: Int, end: Int, t: Double): Boolean {
+        for (i in first until end) if (line.springAt(i, t) != 0f) return true
+        return false
+    }
+
+    private fun DrawScope.drawRowSprung(
+        r: Int, first: Int, end: Int, q: Int, line: LyricLineTiming, t: Double, lift: Float, spring: Float,
+    ) {
+        val row = rows[r]
+        val rtl = rowRtl[r]
+        fun state(i: Int): Int = if (i < q || (i == q && line.progress(i, t) >= 1f)) 2 else if (i == q) 1 else 0
+        var i = first
+        while (i < end) {
+            val phase = state(i)
+            val bounce = line.springAt(i, t)
+            var last = i
+            if (phase != 1) while (last + 1 < end && state(last + 1) == phase && line.springAt(last + 1, t) == bounce) last++
+            val p = if (phase == 1) line.progress(i, t) else if (phase == 2) 1f else 0f
+            translate(0f, -lift * riseOf(p) - spring * bounce) {
+                clipRect(if (rtl) clipLo[last] else clipLo[i], -Far, if (rtl) clipHi[i] else clipHi[last], Far) {
+                    if (phase == 1 && p > 0f) {
+                        val brush = fill[r]
+                        brush.edge = revealEdge(i, rtl, p)
+                        drawText(row, brush, alpha = 1f)
+                    } else {
+                        drawText(row, color = if (phase == 2) lit else unsung)
+                    }
+                }
+            }
+            i = last + 1
         }
     }
 
@@ -152,14 +215,14 @@ internal class LineInk private constructor(
         val hi = clipHi[q]
         if (q > first) {
             translate(0f, -lift) {
-                if (rtl) clipRect(hi, -Far, Far, Far) { drawText(row, color = sung) }
-                else clipRect(-Far, -Far, lo, Far) { drawText(row, color = sung) }
+                if (rtl) clipRect(hi, -Far, Far, Far) { drawText(row, color = lit) }
+                else clipRect(-Far, -Far, lo, Far) { drawText(row, color = lit) }
             }
         }
         translate(0f, -lift * riseOf(p)) {
             clipRect(lo, -Far, hi, Far) {
                 when {
-                    p >= 1f -> drawText(row, color = sung)
+                    p >= 1f -> drawText(row, color = lit)
                     p <= 0f -> drawText(row, color = unsung)
                     else -> {
                         val brush = fill[r]
@@ -194,17 +257,17 @@ internal class LineInk private constructor(
      * The glow's source: the lit part of each glowing word at its glow strength, for the
      * caller to blur. Nothing round letters not yet sung.
      */
-    fun drawGlow(scope: DrawScope, line: LyricLineTiming, t: Double, lift: Float = 0f) = with(scope) {
+    fun drawGlow(scope: DrawScope, line: LyricLineTiming, t: Double, lift: Float = 0f, spring: Float = 0f) = with(scope) {
         val started = line.startedAt(t)
         for (i in 0 until started) {
             val g = line.glow(i, t)
             if (g <= GlowFloor) continue
             val r = pieceRow[i]
             val p = line.progress(i, t)
-            translate(rowX[r], rowY[r] - lift * riseOf(p)) {
+            translate(rowX[r], rowY[r] - lift * riseOf(p) - (if (spring > 0f) spring * line.springAt(i, t) else 0f)) {
                 clipRect(clipLo[i], -Far, clipHi[i], Far) {
                     if (p >= 1f) {
-                        drawText(rows[r], color = sung.copy(alpha = g))
+                        drawText(rows[r], color = lit.copy(alpha = g))
                     } else {
                         val brush = glowFill[r]
                         brush.edge = revealEdge(i, rowRtl[r], p)
@@ -348,7 +411,10 @@ internal fun Modifier.lyricInk(
     style: TextStyle,
     glow: Boolean,
     rise: Boolean = false,
-): Modifier = this then LyricInkElement(line, index, motion, measurer, style, glow, rise)
+    spring: Boolean = false,
+    voice: LyricsVoice? = null,
+    touch: InkTouch? = null,
+): Modifier = this then LyricInkElement(line, index, motion, measurer, style, glow, rise, spring, voice, touch)
 
 private data class LyricInkElement(
     val line: LyricLineTiming,
@@ -358,10 +424,13 @@ private data class LyricInkElement(
     val style: TextStyle,
     val glow: Boolean,
     val rise: Boolean,
+    val spring: Boolean,
+    val voice: LyricsVoice?,
+    val touch: InkTouch?,
 ) : ModifierNodeElement<LyricInkNode>() {
-    override fun create() = LyricInkNode(line, index, motion, measurer, style, glow, rise)
+    override fun create() = LyricInkNode(line, index, motion, measurer, style, glow, rise, spring, voice, touch)
 
-    override fun update(node: LyricInkNode) = node.update(line, index, motion, measurer, style, glow, rise)
+    override fun update(node: LyricInkNode) = node.update(line, index, motion, measurer, style, glow, rise, spring, voice, touch)
 }
 
 private class LyricInkNode(
@@ -372,6 +441,9 @@ private class LyricInkNode(
     private var style: TextStyle,
     private var glow: Boolean,
     private var rise: Boolean,
+    private var spring: Boolean,
+    private var voice: LyricsVoice?,
+    private var touch: InkTouch?,
 ) : Modifier.Node(), LayoutModifierNode, DrawModifierNode {
 
     private var ink: LineInk? = null
@@ -382,6 +454,7 @@ private class LyricInkNode(
     private var past: State<Boolean> = pastState()
 
     private var glowLift = 0f
+    private var glowSpring = 0f
 
     private var glowLayer: GraphicsLayer? = null
     private var glowEffect: RenderEffect? = null
@@ -394,7 +467,7 @@ private class LyricInkNode(
         val current = ink
         if (current != null) {
             val m = glowMargin.toFloat()
-            translate(m, m) { current.drawGlow(this, line, glowTime, glowLift) }
+            translate(m, m) { current.drawGlow(this, line, glowTime, glowLift, glowSpring) }
         }
     }
 
@@ -418,10 +491,14 @@ private class LyricInkNode(
         style: TextStyle,
         glow: Boolean,
         rise: Boolean,
+        spring: Boolean,
+        voice: LyricsVoice?,
+        touch: InkTouch?,
     ) {
         val relayout = line !== this.line || measurer !== this.measurer || style != this.style
         val reread = index != this.index || motion !== this.motion
-        val redraw = relayout || reread || glow != this.glow || rise != this.rise
+        val redraw = relayout || reread || glow != this.glow || rise != this.rise ||
+            spring != this.spring || voice !== this.voice
         this.line = line
         this.index = index
         this.motion = motion
@@ -429,6 +506,10 @@ private class LyricInkNode(
         this.style = style
         this.glow = glow
         this.rise = rise
+        this.spring = spring
+        this.voice = voice
+        this.touch = touch
+        touch?.ink = ink
         if (reread) {
             live = liveState()
             past = pastState()
@@ -446,6 +527,7 @@ private class LyricInkNode(
         if (current == null || current.width != width) {
             current = LineInk.build(measurer, line, style, width)
             ink = current
+            touch?.ink = current
             invalidateDraw()
         }
         val placeable = measurable.measure(Constraints.fixed(width, current.height))
@@ -460,11 +542,14 @@ private class LyricInkNode(
                 current.drawStatic(this, if (rise && past.value) lift else 0f)
             } else {
                 val t = motion.time
+                val bounce = if (spring) SpringLift.toPx() else 0f
+                current.light(voice?.ink(current.baseColor, line, t) ?: current.baseColor)
                 if (glow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && current.hasGlow(line, t)) {
                     glowLift = lift
+                    glowSpring = bounce
                     drawGlowLayer(current, t)
                 }
-                current.drawLive(this, line, t, lift)
+                current.drawLive(this, line, t, lift, bounce)
             }
         }
         drawContent()

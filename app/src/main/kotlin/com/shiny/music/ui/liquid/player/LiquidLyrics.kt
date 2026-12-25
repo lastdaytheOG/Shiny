@@ -78,6 +78,7 @@ import com.shiny.music.db.entities.LyricsEntity
 import com.shiny.music.lyrics.LyricsEntry
 import com.shiny.music.lyrics.LyricsUtils
 import com.shiny.music.models.MediaMetadata
+import com.shiny.music.ui.liquid.share.shareLyric
 import com.shiny.music.ui.liquid.ActivityIndicator
 import com.shiny.music.ui.liquid.GlassCapsule
 import com.shiny.music.ui.liquid.GlassKind
@@ -119,6 +120,8 @@ fun LiquidLyricsPane(
      */
     fadeTop: Float = 0.10f,
     fadeBottom: Float = 0.12f,
+    stage: LyricsStage? = null,
+    fullBleed: Boolean = false,
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val lyricsEntity by playerConnection.currentLyrics.collectAsState()
@@ -175,12 +178,15 @@ fun LiquidLyricsPane(
                         positionProvider = positionProvider,
                         songOffsetMs = songOffsetMs,
                         look = look,
+                        metadata = metadata,
                         onSeek = onSeek,
                         contentPadding = contentPadding,
                         nestedScrollConnection = nestedScrollConnection,
                         horizontalPadding = horizontalPadding,
                         fadeTop = fadeTop,
                         fadeBottom = fadeBottom,
+                        stage = stage,
+                        fullBleed = fullBleed,
                     )
                 }
             }
@@ -236,12 +242,15 @@ private fun LyricsList(
     positionProvider: () -> Long,
     songOffsetMs: Long,
     look: LyricsLook,
+    metadata: MediaMetadata?,
     onSeek: (Long) -> Unit,
     contentPadding: PaddingValues,
     nestedScrollConnection: NestedScrollConnection,
     horizontalPadding: Dp,
     fadeTop: Float,
     fadeBottom: Float,
+    stage: LyricsStage?,
+    fullBleed: Boolean,
 ) {
     val listState = rememberLazyListState()
     // The page's soft top and bottom edges, as each line's own opacity: read in the line's
@@ -291,7 +300,24 @@ private fun LyricsList(
         com.shiny.music.ui.liquid.customize.LyricsStyle.Shiny,
     )
     val wordPref = wordSetting && lyricsStyle.words
-    val resolvedTimeline = timeline ?: remember(lines) { buildTimeline(lines) }
+    val instant = com.shiny.music.ui.liquid.appearance.rememberReducedMotion() ||
+        !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
+    val chosenEffects = LyricsFx.effects
+    val effects = remember(chosenEffects, instant) { if (instant) chosenEffects.still() else chosenEffects }
+    val wholeTimeline = timeline ?: remember(lines) { buildTimeline(lines) }
+    val resolvedTimeline = remember(wholeTimeline, effects.syllables) {
+        if (effects.syllables) wholeTimeline.withSyllables() else wholeTimeline
+    }
+    val voice = remember(effects.voice) { if (effects.voice) LyricsVoice() else null }
+    voice?.tuneTo(look.artwork)
+    if (effects.voice) {
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            com.shiny.music.playback.VoiceMeter.enabled = true
+            onDispose { com.shiny.music.playback.VoiceMeter.enabled = false }
+        }
+    }
+    val context = LocalContext.current
+    val shareScope = rememberCoroutineScope()
     // Resolved on every frame rather than once: crossfade swaps the service's player for a
     // new instance, and a clock holding the old one would read a player that has stopped.
     val playerProvider: () -> Player? = remember(playerConnection) {
@@ -329,6 +355,30 @@ private fun LyricsList(
         { index -> onSeek((resolvedTimeline.lines[index].start - songOffsetMs).coerceAtLeast(0L)) }
     }
 
+    if (stage != null) {
+        androidx.compose.runtime.DisposableEffect(stage, motion) {
+            stage.motion = motion
+            onDispose { if (stage.motion === motion) stage.motion = null }
+        }
+    }
+    val kit = remember(motion, measurer, glow, lyricsStyle, look, effects, voice, onSeekLine, metadata) {
+        LyricsKit(
+            motion = motion,
+            measurer = measurer,
+            glow = glow,
+            rise = lyricsStyle.rise,
+            look = look,
+            fx = effects,
+            voice = voice,
+            singers = if (effects.duet) singersOf(resolvedTimeline) else emptyList(),
+            onSeekLine = onSeekLine,
+            onSeekTime = { onSeek((it - songOffsetMs).coerceAtLeast(0L)) },
+            onShare = if (!effects.holdToShare) null else { index ->
+                shareScope.launch { context.shareLyric(resolvedTimeline.lines[index].text, metadata) }
+            },
+        )
+    }
+
     val touchSlop = LocalViewConfiguration.current.touchSlop
     LaunchedEffect(listState, following) {
         // Only a finger counts as the user taking over; the page's own glide does not.
@@ -356,6 +406,30 @@ private fun LyricsList(
     LaunchedEffect(listState, motion, following) { followSungLine(listState, motion, following) }
 
     Box(Modifier.fillMaxSize()) {
+        if (fullBleed) LyricsBackdrop(motion, metadata?.thumbnailUrl)
+        if (effects.layout == LyricsLayout.Single) {
+            SingleLineLyrics(kit, contentPadding, horizontalPadding)
+            return@Box
+        }
+        if (effects.layout == LyricsLayout.Cards) {
+            CardLyrics(kit, following, contentPadding, horizontalPadding) { above, place ->
+                ResyncCapsule(following, above, place)
+            }
+            return@Box
+        }
+        val sungAbove by remember(listState, motion) {
+            derivedStateOf {
+                val current = motion.line
+                val info = listState.layoutInfo
+                val visible = info.visibleItemsInfo
+                val item = visible.firstOrNull { it.index == current }
+                when {
+                    current < 0 || visible.isEmpty() -> true
+                    item != null -> item.offset < (info.viewportEndOffset - info.viewportStartOffset) * 0.24f
+                    else -> current < visible.first().index
+                }
+            }
+        }
         LazyColumn(
             state = listState,
             contentPadding = contentPadding,
@@ -368,23 +442,19 @@ private fun LyricsList(
                     line = resolvedTimeline.lines[index],
                     index = index,
                     motion = motion,
-                    measurer = measurer,
-                    glow = glow,
-                    rise = lyricsStyle.rise,
+                    kit = kit,
                     cascade = lyricsStyle.cascade,
                     look = look,
                     browse = browse,
                     romanization = romanization,
                     horizontalPadding = horizontalPadding,
                     edgeFade = edgeFade,
-                    onSeekLine = onSeekLine,
                 )
             }
         }
         ResyncCapsule(
             following = following,
-            listState = listState,
-            motion = motion,
+            above = { sungAbove },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 14.dp),
@@ -396,8 +466,7 @@ private fun LyricsList(
 @Composable
 private fun ResyncCapsule(
     following: MutableState<Boolean>,
-    listState: LazyListState,
-    motion: LyricsMotion,
+    above: () -> Boolean,
     modifier: Modifier,
 ) {
     AnimatedVisibility(
@@ -409,8 +478,7 @@ private fun ResyncCapsule(
         modifier = modifier,
     ) {
         ResyncButton(
-            listState = listState,
-            currentIndex = { motion.line },
+            above = above,
             onClick = { following.value = true },
         )
     }
@@ -424,25 +492,10 @@ private fun ResyncCapsule(
  */
 @Composable
 private fun ResyncButton(
-    listState: LazyListState,
-    currentIndex: () -> Int,
+    above: () -> Boolean,
     onClick: () -> Unit,
 ) {
-    // Where the sung line sits against the point the page holds it at (a quarter down).
-    // Derived, so the scroll frames only recompose this when the answer flips.
-    val lineAbove by remember(listState) {
-        derivedStateOf {
-            val current = currentIndex()
-            val info = listState.layoutInfo
-            val visible = info.visibleItemsInfo
-            val item = visible.firstOrNull { it.index == current }
-            when {
-                current < 0 || visible.isEmpty() -> true
-                item != null -> item.offset < (info.viewportEndOffset - info.viewportStartOffset) * 0.24f
-                else -> current < visible.first().index
-            }
-        }
-    }
+    val lineAbove = above()
     val rotation by animateFloatAsState(
         targetValue = if (lineAbove) 180f else 0f,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 300f),
@@ -483,26 +536,22 @@ private fun SyncedLyricLine(
     line: LyricLineTiming,
     index: Int,
     motion: LyricsMotion,
-    measurer: TextMeasurer,
-    glow: Boolean,
-    rise: Boolean,
+    kit: LyricsKit,
     cascade: Boolean,
     look: LyricsLook,
     browse: State<Float>,
     romanization: RomanizationSettings,
     horizontalPadding: Dp,
     edgeFade: (Int) -> Float,
-    onSeekLine: (Int) -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val lyricStyle = remember(look) { look.apply(LiquidTypography.lyrics) }
+    val lyricStyle = remember(kit, index) { kit.styleFor(index, LiquidTypography.lyrics) }
     val romanized by produceState<String?>(initialValue = null, line.text, romanization) {
         value = romanization.romanize(line.text)
     }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = { onSeekLine(index) })
+            .lyricTap(kit, index)
             .padding(horizontal = horizontalPadding, vertical = 11.dp)
             .graphicsLayer {
                 val cursor = motion.cursor
@@ -514,13 +563,10 @@ private fun SyncedLyricLine(
                 // Alpha applied to each drawing rather than to a buffer: the line is plain
                 // text, so the look is the same and no offscreen pass is made per line.
                 compositingStrategy = CompositingStrategy.ModulateAlpha
-            },
+            }
+            .breathing(kit, index),
     ) {
-        Spacer(
-            Modifier
-                .lyricInk(line, index, motion, measurer, lyricStyle, glow, rise)
-                .clearAndSetSemantics { contentDescription = line.text },
-        )
+        InkLine(kit, index, lyricStyle)
         val sub = romanized
         if (!sub.isNullOrBlank() && sub != line.text) {
             Text(

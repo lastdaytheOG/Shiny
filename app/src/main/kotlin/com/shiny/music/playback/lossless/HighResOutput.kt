@@ -20,6 +20,7 @@ import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import com.shiny.music.playback.VoiceMeter
 import java.nio.ByteBuffer
 
 internal fun losslessBits(format: Format): Int = when (format.sampleMimeType) {
@@ -125,6 +126,7 @@ internal class HighResAudioSink(
             if (!active.isEnded) return false
             start(it)
         }
+        VoiceMeter.buffer(this, buffer, presentationTimeUs, current?.format)
         if (active !== precise) return active.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         val processed = output ?: effects.process(buffer, presentationTimeUs).also { output = it }
         if (processed.hasRemaining() && !precise.handleBuffer(processed, effects.outputTimeUs, encodedAccessUnitCount)) return false
@@ -135,6 +137,7 @@ internal class HighResAudioSink(
 
     override fun play() {
         playing = true
+        VoiceMeter.own(this)
         active.play()
     }
 
@@ -145,6 +148,7 @@ internal class HighResAudioSink(
 
     override fun flush() {
         output = null
+        VoiceMeter.flushed(this)
         both { flush() }
         effects.flush()
         pending?.let(::start)
@@ -176,7 +180,10 @@ internal class HighResAudioSink(
     override fun getSkipSilenceEnabled() = skipSilence
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
         val position = active.getCurrentPositionUs(sourceEnded)
-        return if (active !== precise || position == AudioSink.CURRENT_POSITION_NOT_SET) position else effects.mediaTimeUs(position)
+        if (position == AudioSink.CURRENT_POSITION_NOT_SET) return position
+        val media = if (active !== precise) position else effects.mediaTimeUs(position)
+        VoiceMeter.position(this, media)
+        return media
     }
 
     override fun handleDiscontinuity() = active.handleDiscontinuity()
@@ -195,7 +202,10 @@ internal class HighResAudioSink(
     override fun setPreferredDevice(audioDeviceInfo: AudioDeviceInfo?) = both { setPreferredDevice(audioDeviceInfo) }
     override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) = both { setOutputStreamOffsetUs(outputStreamOffsetUs) }
     override fun setVolume(volume: Float) = both { setVolume(volume) }
-    override fun release() = both { release() }
+    override fun release() {
+        VoiceMeter.release(this)
+        both { release() }
+    }
 
     private fun Format.isFloat() = sampleMimeType == MimeTypes.AUDIO_RAW && pcmEncoding == C.ENCODING_PCM_FLOAT
 }

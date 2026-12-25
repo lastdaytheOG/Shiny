@@ -15,7 +15,14 @@ import org.junit.Test
 
 class ThemesTest {
     private val looks = AppTheme.entries.mapNotNull { it.look() } +
-        ThemeGround.entries.mapNotNull { AppTheme.Custom.look(CustomTheme(ground = it)) }
+        ThemeGround.entries.mapNotNull { AppTheme.Custom.look(CustomTheme(ground = it)) } +
+        (0..345 step 15).mapNotNull {
+            AppTheme.Custom.look(
+                CustomTheme(
+                    accent = accentOfHue(it.toFloat()).toArgb(), groundColor = groundOfHue(it.toFloat()).toArgb(), backdrop = ThemeBackdrop.Glow,
+                ),
+            )
+        }
 
     @Test
     fun `Shiny lays nothing over the current look`() {
@@ -38,6 +45,33 @@ class ThemesTest {
             }
             assertTrue(AppearanceColor.contrast(colors.onAccent.toArgb(), colors.accent.toArgb()) >= 4.5)
         }
+    }
+
+    @Test
+    fun `text stays readable where the background glows brightest`() {
+        looks.mapNotNull { look -> look.scene?.let { look to it } }.forEach { (look, scene) ->
+            val colors = look.colors(ShinyRoseDark)
+            listOf(scene.first, scene.second, scene.third).forEach { glow ->
+                val page = glow.copy(alpha = glowPeak(glow) * 0.62f).compositeOver(colors.background)
+                val cell = colors.cell.compositeOver(page)
+                listOf(page, cell).forEach { surface ->
+                    val ratio = AppearanceColor.contrast(colors.secondaryLabel.compositeOver(surface).toArgb(), surface.toArgb())
+                    assertTrue("$look $glow $ratio", ratio >= 4.5)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `saved themes come back as they were`() {
+        val mine = CustomTheme(
+            accent = accentOfHue(200f).toArgb(), ground = ThemeGround.Plum, groundColor = groundOfHue(120f).toArgb(),
+            backdrop = ThemeBackdrop.Horizon, corners = ThemeCorners.Round,
+        )
+        val text = listOf(mine, CustomTheme()).joinToString("\n") { it.encode() }
+        assertEquals(listOf(mine, CustomTheme()), CustomTheme.decodeAll(text))
+        assertEquals(listOf(mine), CustomTheme.decodeAll("broken\n" + mine.encode()))
+        assertEquals(emptyList<CustomTheme>(), CustomTheme.decodeAll(null))
     }
 
     @Test

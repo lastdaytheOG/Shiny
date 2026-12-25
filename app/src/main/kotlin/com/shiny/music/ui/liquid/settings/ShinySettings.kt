@@ -105,7 +105,17 @@ private val RowMinHeight = 56.dp
 
 internal val SettingsCardMargin = 20.dp
 private val SettingsCardShape = RoundedCornerShape(20.dp)
+
+@Composable
+private fun settingsCardShape(): RoundedCornerShape {
+    val scale = Liquid.colors.corners
+    return if (scale == 1f) SettingsCardShape else remember(scale) { RoundedCornerShape((20f * scale).coerceIn(8f, 28f).dp) }
+}
 private val RowInset = 18.dp
+
+@Composable
+private fun rowInset(): Dp = if (Liquid.colors.airy) 0.dp else RowInset
+
 private val GlyphBoxSize = 32.dp
 
 @Composable
@@ -115,9 +125,18 @@ internal fun settingsGround(): Color = if (Liquid.colors.isDark) Liquid.colors.g
 internal fun settingsCard(): Color = if (Liquid.colors.isDark) Liquid.colors.secondaryGroupedBackground else Color.White
 
 @Composable
+internal fun settingsCell(): Color = if (Liquid.colors.isDark) Liquid.colors.cell else Color.White
+
+@Composable
 internal fun settingsCardRim(): Brush? {
-    val rim = Liquid.colors.panelRim
+    val colors = Liquid.colors
+    val rim = colors.panelRim
     if (rim.alpha == 0f) return null
+    val scene = colors.scene
+    if (scene?.kind == com.shiny.music.ui.liquid.customize.ThemeBackdrop.Horizon) return remember(scene) {
+        Brush.linearGradient(listOf(scene.first.copy(alpha = 0.70f), scene.first.copy(alpha = 0.14f), scene.second.copy(alpha = 0.60f)))
+    }
+    if (colors.themed && colors.cell == Color.Black) return remember(rim) { androidx.compose.ui.graphics.SolidColor(rim) }
     return remember(rim) {
         Brush.verticalGradient(
             0f to rim.copy(alpha = rim.alpha * 0.85f),
@@ -209,11 +228,13 @@ fun SettingsSection(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val rim = settingsCardRim()
+    val cardShape = settingsCardShape()
+    val airy = Liquid.colors.airy
     Column(modifier = modifier.fillMaxWidth()) {
         if (title != null) {
             SettingsSectionLabel(
                 title = title,
-                modifier = Modifier.padding(start = SettingsCardMargin + 6.dp, end = SettingsGutter, top = 22.dp, bottom = 8.dp),
+                modifier = Modifier.padding(start = SettingsCardMargin + (if (airy) 0.dp else 6.dp), end = SettingsGutter, top = if (airy) 36.dp else 22.dp, bottom = if (airy) 4.dp else 8.dp),
             )
         } else {
             Spacer(Modifier.height(16.dp))
@@ -222,9 +243,9 @@ fun SettingsSection(
             Modifier
                 .padding(horizontal = SettingsCardMargin)
                 .fillMaxWidth()
-                .clip(SettingsCardShape)
-                .background(settingsCard())
-                .then(if (rim != null) Modifier.border(0.5.dp, rim, SettingsCardShape) else Modifier)
+                .clip(cardShape)
+                .background(settingsCell())
+                .then(if (rim != null) Modifier.border(if (Liquid.colors.themed) 1.dp else 0.5.dp, rim, cardShape) else Modifier)
                 .padding(vertical = 2.dp),
             content = content,
         )
@@ -300,7 +321,7 @@ fun SettingsRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = RowMinHeight)
-                .padding(horizontal = RowInset, vertical = 11.dp),
+                .padding(horizontal = rowInset(), vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (glyph != null) {
@@ -308,8 +329,8 @@ fun SettingsRow(
                     Modifier
                         .size(GlyphBoxSize)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (colors.isDark) colors.tertiaryFill else colors.quaternaryFill),
-                    contentAlignment = Alignment.Center,
+                        .background(if (colors.airy) Color.Transparent else if (colors.isDark) colors.tertiaryFill else colors.quaternaryFill),
+                    contentAlignment = if (colors.airy) Alignment.CenterStart else Alignment.Center,
                 ) {
                     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides colors.label) { glyph() }
                 }
@@ -365,11 +386,11 @@ fun SettingsRow(
             }
         }
         if (divider) {
-            val indent = if (glyph != null) RowInset + GlyphBoxSize + 14.dp else RowInset
+            val indent = if (glyph != null) rowInset() + GlyphBoxSize + 14.dp else rowInset()
             Hairline(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(end = RowInset),
+                    .padding(end = rowInset()),
                 startIndent = indent,
                 color = colors.panelSeparator,
             )
@@ -536,7 +557,7 @@ fun SettingsSliderRow(
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = RowInset)
+                .padding(horizontal = rowInset())
                 .padding(top = 12.dp, bottom = 14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -576,8 +597,8 @@ fun SettingsSliderRow(
             Hairline(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(end = RowInset),
-                startIndent = RowInset,
+                    .padding(end = rowInset()),
+                startIndent = rowInset(),
                 color = colors.panelSeparator,
             )
         }
@@ -753,7 +774,7 @@ fun SettingsNote(text: String, modifier: Modifier = Modifier) {
         text = text,
         style = LiquidTypography.footnote,
         color = Liquid.colors.secondaryLabel,
-        modifier = modifier.padding(horizontal = RowInset, vertical = 8.dp),
+        modifier = modifier.padding(horizontal = rowInset(), vertical = 8.dp),
     )
 }
 
@@ -792,7 +813,7 @@ fun <T> SettingsSegmentedRow(
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = RowInset)
+                .padding(horizontal = rowInset())
                 .padding(top = 12.dp, bottom = 14.dp),
         ) {
             Text(text = title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = colors.label)
@@ -877,8 +898,8 @@ fun <T> SettingsSegmentedRow(
             Hairline(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(end = RowInset),
-                startIndent = RowInset,
+                    .padding(end = rowInset()),
+                startIndent = rowInset(),
                 color = colors.panelSeparator,
             )
         }

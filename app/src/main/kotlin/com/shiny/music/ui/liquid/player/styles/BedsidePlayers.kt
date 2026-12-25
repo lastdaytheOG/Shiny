@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player.styles
 
+import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.player.titleMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -141,7 +142,7 @@ internal fun BedsidePlayer(song: StyleSong, expanded: Boolean) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(if (Liquid.colors.themed) Liquid.colors.background else Color.Black)
             .then(
                 if (preview) {
                     Modifier.padding(top = 18.dp, bottom = 14.dp)
@@ -211,7 +212,7 @@ internal fun BedsideTilesPlayer(song: StyleSong, expanded: Boolean) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(if (Liquid.colors.themed) Liquid.colors.background else Color.Black)
             .then(
                 if (preview) {
                     Modifier.padding(top = 18.dp, bottom = 14.dp)
@@ -224,8 +225,8 @@ internal fun BedsideTilesPlayer(song: StyleSong, expanded: Boolean) {
     ) {
         StyleTopBar(onClose = song.actions.close, onMore = song.actions.more, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
         val tiles: @Composable (Modifier, Modifier) -> Unit = { first, second ->
-            MusicTile(song, ink = DayInk, modifier = first.clip(RoundedCornerShape(28.dp)).background(TileFill))
-            Box(second.clip(RoundedCornerShape(28.dp)).background(TileFill)) {
+            MusicTile(song, ink = DayInk, modifier = first.clip(RoundedCornerShape(28.dp)).background(Liquid.colors.raised(TileFill)))
+            Box(second.clip(RoundedCornerShape(28.dp)).background(Liquid.colors.raised(TileFill))) {
                 if (clockTile) {
                     ClockTile(tick = expanded, modifier = Modifier.fillMaxSize())
                 } else {

@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.home
 
+import com.shiny.music.ui.liquid.customize.meltIntoScene
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,11 +66,12 @@ internal fun HopInTop(title: String, section: ShortcutsSection, glowFrom: String
 internal fun CompactTop(glowFrom: String?, content: @Composable () -> Unit) {
     val tones = rememberArtworkTones(glowFrom?.resize(120, 120), ArtworkTones(Color.Transparent, Color.Transparent, Color.Transparent, isMonochrome = true))
     val ground = Liquid.colors.background
+    val scenic = Liquid.colors.scene != null
     val vivid = tones.vivid
     val accent = tones.accent
     val monoScale = if (tones.isMonochrome) 0.55f else 1f
     Box(Modifier.fillMaxWidth()) {
-        Canvas(Modifier.matchParentSize()) {
+        Canvas(Modifier.matchParentSize().meltIntoScene()) {
             val w = size.width
             val h = size.height
             val maxDim = maxOf(w, h)
@@ -102,7 +104,7 @@ internal fun CompactTop(glowFrom: String?, content: @Composable () -> Unit) {
             drawRect(
                 Brush.verticalGradient(
                     0.55f to Color.Transparent,
-                    1f to ground,
+                    1f to if (scenic) Color.Transparent else ground,
                 )
             )
         }

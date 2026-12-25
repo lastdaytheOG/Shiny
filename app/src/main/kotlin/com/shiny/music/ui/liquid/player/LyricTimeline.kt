@@ -59,8 +59,18 @@ internal class LyricLineTiming(
     /** Where each piece is in [text]: `from` inclusive, `to` exclusive; empty if unmatched. */
     val pieceFrom: IntArray,
     val pieceTo: IntArray,
+    val agent: String? = null,
 ) {
     val pieceCount: Int get() = pieceStart.size
+
+    val wordFirst: IntArray = IntArray(pieceStart.size).also { first ->
+        val apart = containsCjk(text)
+        for (i in first.indices) {
+            first[i] = if (!apart && i > 0 && pieceFrom[i] == pieceTo[i - 1] && pieceTo[i] > pieceFrom[i]) first[i - 1] else i
+        }
+    }
+
+    fun springAt(i: Int, t: Double): Float = wordSpring(t - pieceStart[wordFirst[i]])
 
     /** When the singing of the line ends. */
     val end: Long = pieceEnd.maxOrNull() ?: start
@@ -339,6 +349,7 @@ internal fun buildTimeline(lines: List<LyricsEntry>): LyricTimeline = LyricTimel
             pieceEnd = ends.toLongArray(),
             pieceFrom = from,
             pieceTo = to,
+            agent = line.agent,
         )
     },
 )

@@ -44,6 +44,8 @@ class ShinyWidgetManager @Inject constructor(
             .build()
     }
 
+    private val lyricsTicker by lazy { LyricsTicker(context, database) }
+
     // Cache for album art to avoid reloading
     private var cachedArtworkUri: String? = null
     private var cachedAlbumArt: Bitmap? = null
@@ -58,7 +60,9 @@ class ShinyWidgetManager @Inject constructor(
         duration: Long = 0,
         currentPosition: Long = 0,
         progressOnly: Boolean = false,
+        songId: String? = null,
     ) {
+        lyricsTicker.update(songId, title, artist, currentPosition, isPlaying)
         val appWidgetManager = AppWidgetManager.getInstance(context)
         val widgetIds = appWidgetManager.getAppWidgetIds(ComponentName(context, MusicWidgetReceiver::class.java))
         val turntableWidgetIds = if (progressOnly) IntArray(0)
