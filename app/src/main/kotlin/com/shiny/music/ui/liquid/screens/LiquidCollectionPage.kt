@@ -1,5 +1,7 @@
 package com.shiny.music.ui.liquid.screens
 
+import androidx.compose.ui.graphics.RectangleShape
+import com.shiny.music.ui.liquid.listRowMotion
 import androidx.compose.ui.unit.sp
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -363,6 +365,7 @@ private fun CollectionHeader(
                 Modifier
                     .align(Alignment.CenterHorizontally)
                     .size(coverSize)
+                    .albumFlightTarget(coverShape, exact = true)
                     .shadow(28.dp, coverShape, ambientColor = Color.Black, spotColor = Color.Black)
                     .clip(coverShape),
             ) {
@@ -374,7 +377,7 @@ private fun CollectionHeader(
                         shape = coverShape,
                         scaleCorners = false,
                         placeholder = placeholder ?: androidx.compose.material.icons.Icons.Rounded.PlayArrow,
-                        modifier = Modifier.fillMaxSize().albumFlightTarget(),
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
@@ -510,7 +513,7 @@ private fun FlowHeader(
                         hairline = false,
                         scaleCorners = false,
                         placeholder = placeholder ?: Icons.Rounded.PlayArrow,
-                        modifier = Modifier.fillMaxSize().albumFlightTarget(),
+                        modifier = Modifier.fillMaxSize().albumFlightTarget(RectangleShape, exact = false),
                     )
                 }
                 Box(
@@ -749,11 +752,11 @@ fun CollageCover(urls: List<String>, modifier: Modifier = Modifier) {
 }
 
 /** The small print under a track list: date, length, and the like. */
-fun LazyListScope.collectionFooter(lines: List<String>, ink: CollectionInk) {
+fun LazyListScope.collectionFooter(lines: List<String>, ink: CollectionInk, moves: Boolean = false) {
     if (lines.isEmpty()) return
     item(key = "collection_footer") {
         Column(
-            Modifier
+            (if (moves) listRowMotion() else Modifier)
                 .fillMaxWidth()
                 .padding(horizontal = PageMargin, vertical = 18.dp),
         ) {

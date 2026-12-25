@@ -1401,6 +1401,7 @@ class MainActivity : ComponentActivity() {
 
                     PlayerArtworkFlight()
                     com.shiny.music.ui.liquid.screens.SearchFlightOverlay()
+                    com.shiny.music.ui.liquid.screens.CoverFlights(navController)
 
                     BottomSheetMenu(
                         state = LocalMenuState.current,

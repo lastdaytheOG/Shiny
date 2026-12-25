@@ -1,5 +1,8 @@
 package com.shiny.music.ui.liquid.screens
 
+import com.shiny.music.ui.liquid.NavPeek
+import com.shiny.music.ui.liquid.listRowMotion
+import com.shiny.music.ui.liquid.rememberListRowMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -110,7 +113,9 @@ fun LiquidOnlinePlaylistScreen(
     val current = playlist
     if (current == null) {
         if (playlistError == null) {
-            LiquidLoadingPage(onBack = { navController.navigateUp() })
+            val peek = remember(viewModel.playlistId) { NavPeek.get(viewModel.playlistId) }
+            if (peek != null) LiquidCollectionPlaceholder(peek, onBack = { navController.navigateUp() })
+            else LiquidLoadingPage(onBack = { navController.navigateUp() })
         } else {
             Box(Modifier.fillMaxSize().background(Liquid.colors.background)) {
                 EmptyState(
@@ -408,6 +413,7 @@ fun LiquidLocalPlaylistScreen(
     val suggestions by viewModel.suggestions.collectAsState()
     val sortType by rememberEnumPreference(PlaylistSongSortTypeKey, PlaylistSongSortType.CUSTOM)
     var editing by rememberSaveable { mutableStateOf(false) }
+    val rowMotion = rememberListRowMotion()
 
     val current = playlist
     if (current == null) {
@@ -502,6 +508,7 @@ fun LiquidLocalPlaylistScreen(
             contentType = { _, _ -> "playlist_song" },
         ) { index, row ->
             val openMenu = {
+                rowMotion.arm()
                 menuState.show {
                     SongMenu(
                         originalSong = row.song,
@@ -514,6 +521,7 @@ fun LiquidLocalPlaylistScreen(
             }
             val songRow: @Composable (trailing: (@Composable RowScope.() -> Unit)?) -> Unit = { trailing ->
                 SongRow(
+                    modifier = if (rowMotion.armed && !editing) listRowMotion() else Modifier,
                     songId = row.song.id,
                     swipe = androidx.compose.runtime.remember(row.song) { row.song.toMediaMetadata() },
                     title = row.song.title,
@@ -564,7 +572,7 @@ fun LiquidLocalPlaylistScreen(
             }
         }
 
-        collectionFooter(listOf(footerText), ink)
+        collectionFooter(listOf(footerText), ink, moves = rowMotion.armed)
 
         if (suggestions.isNotEmpty() && current.playlist.isEditable) {
             item(key = "suggestions_header") {
@@ -736,6 +744,7 @@ private fun SongCollection(
     val playerConnection = actions.playerConnection
     val isPlaying by playerConnection.isPlaying.collectAsState()
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
+    val rowMotion = rememberListRowMotion()
     val thumbs = remember(songs) { songs.mapNotNull { it.thumbnailUrl }.distinct().take(4) }
     val totalMinutes = songs.sumOf { it.song.duration } / 60
     val footerText = pluralStringResource(R.plurals.liquid_songs_minutes, songs.size, songs.size, totalMinutes)
@@ -768,6 +777,7 @@ private fun SongCollection(
         }
         itemsIndexed(songs, key = { _, s -> "sc_${s.id}" }) { index, song ->
             SongRow(
+                modifier = if (rowMotion.armed) listRowMotion() else Modifier,
                 songId = song.id,
                 swipe = androidx.compose.runtime.remember(song) { song.toMediaMetadata() },
                 title = song.title,
@@ -780,8 +790,14 @@ private fun SongCollection(
                     if (song.id == mediaMetadata?.id) playerConnection.togglePlayPause()
                     else actions.playSongs(title, songs, startIndex = index)
                 },
-                onLongClick = { actions.menu(song) },
-                onMore = { actions.menu(song) },
+                onLongClick = {
+                    rowMotion.arm()
+                    actions.menu(song)
+                },
+                onMore = {
+                    rowMotion.arm()
+                    actions.menu(song)
+                },
                 titleColor = ink.primary,
                 subtitleColor = ink.secondary,
                 separatorColor = ink.separator,
@@ -789,7 +805,7 @@ private fun SongCollection(
                 showSeparator = index != songs.lastIndex,
             )
         }
-        collectionFooter(listOf(footerText), ink)
+        collectionFooter(listOf(footerText), ink, moves = rowMotion.armed)
     }
 }
 

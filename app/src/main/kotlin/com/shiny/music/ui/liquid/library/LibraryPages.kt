@@ -1,5 +1,7 @@
 package com.shiny.music.ui.liquid.library
 
+import com.shiny.music.ui.liquid.shell.CoverOrigin
+import com.shiny.music.ui.liquid.shell.coverOrigin
 import com.shiny.music.models.toMediaMetadata
 
 import androidx.compose.animation.core.Animatable
@@ -261,13 +263,18 @@ fun LibraryTrackRow(
     val colors = Liquid.colors
     val haptics = LocalHapticFeedback.current
     com.shiny.music.ui.liquid.customize.SongSwipeBox(song = swipe, modifier = modifier.fillMaxWidth()) {
+    val origin = remember { CoverOrigin() }
+    val coverShape = if (round) CircleShape else RowCoverShape
     Row(
         Modifier
             .fillMaxWidth()
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = rememberRowHighlight(),
-                onClick = onClick,
+                onClick = {
+                    origin.mark(artwork.takeIf { leading == null }, coverShape.withCoverRounding())
+                    onClick()
+                },
                 onLongClick = onLongClick?.let { action ->
                     {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -283,10 +290,10 @@ fun LibraryTrackRow(
         } else {
             Artwork(
                 model = artwork,
-                shape = if (round) CircleShape else RowCoverShape,
+                shape = coverShape,
                 placeholder = placeholder,
                 hairline = false,
-                modifier = Modifier.size(RowCover),
+                modifier = Modifier.size(RowCover).coverOrigin(origin),
             )
         }
         Spacer(Modifier.width(16.dp))
@@ -391,13 +398,17 @@ private fun GridTile(
     val colors = Liquid.colors
     val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
+    val origin = remember { CoverOrigin() }
     Column(
         modifier
             .pressScale(interaction, 0.96f)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = onClick,
+                onClick = {
+                    origin.mark(artwork, TileShape.withCoverRounding())
+                    onClick()
+                },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onLongClick()
@@ -411,7 +422,8 @@ private fun GridTile(
             hairline = false,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1f),
+                .aspectRatio(1f)
+                .coverOrigin(origin),
         )
         Spacer(Modifier.height(8.dp))
         Text(

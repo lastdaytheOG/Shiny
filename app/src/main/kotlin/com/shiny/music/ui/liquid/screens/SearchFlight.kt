@@ -7,7 +7,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -15,38 +19,56 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.util.lerp
+import androidx.navigation.NavController
 import com.shiny.music.ui.liquid.Liquid
 import androidx.compose.ui.platform.LocalDensity
 import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.ui.liquid.Artwork
 import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
+import com.shiny.music.ui.liquid.customize.CustomizeLook
+import com.shiny.music.ui.liquid.shell.LiquidNav
+import com.shiny.music.ui.liquid.shell.TappedCovers
+import com.shiny.music.ui.liquid.shell.cornerPx
+import com.shiny.music.ui.liquid.shell.coverFlightFrame
+import com.shiny.music.ui.liquid.shell.opensCoverPage
 import com.shiny.music.ui.player.LocalPlayerExpansion
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal class SearchFlight {
     enum class Target { Player, Album, Field }
-    class Request(val id: String, val model: Any, val from: Rect, val target: Target)
-    var album by mutableStateOf<Rect?>(null)
+    class Request(val id: String, val model: Any, val from: Rect, val target: Target, val shape: Shape)
+    class Landing(val bounds: Rect, val shape: Shape, val exact: Boolean)
+    var enabled = true
+    var album by mutableStateOf<Landing?>(null)
     var field by mutableStateOf<Rect?>(null)
     var request by mutableStateOf<Request?>(null)
-    fun start(id: String?, model: Any?, from: Rect?, target: Target = Target.Player) {
+    fun start(id: String?, model: Any?, from: Rect?, target: Target = Target.Player, shape: Shape = RowCorners) {
         album = null
-        if (id != null && model != null && from != null && !from.isEmpty) request = Request(id, model, from, target)
+        if (enabled && id != null && model != null && from != null && !from.isEmpty) request = Request(id, model, from, target, shape)
+    }
+    fun cancelAlbum() {
+        if (request?.target == Target.Album) request = null
     }
 }
+
+private val RowCorners = RoundedCornerShape(8.dp)
 
 internal val LocalSearchFlight = staticCompositionLocalOf<SearchFlight?> { null }
 
@@ -54,14 +76,19 @@ internal val LocalSearchFlight = staticCompositionLocalOf<SearchFlight?> { null 
 internal fun SearchFlightOverlay() {
     val state = LocalSearchFlight.current ?: return
     val request = state.request ?: return
-    val player = LocalPlayerConnection.current ?: return
-    val expansion = LocalPlayerExpansion.current ?: return
+    val expansion = LocalPlayerExpansion.current
     val reduced = rememberReducedMotion()
+    if (request.target == SearchFlight.Target.Album) {
+        key(request) { AlbumFlight(state, request) { expansion == null || expansion.progress < 0.02f } }
+        return
+    }
+    if (expansion == null) return
+    val player = LocalPlayerConnection.current ?: return
     val field = request.target == SearchFlight.Target.Field
     val destination = {
         when (request.target) {
             SearchFlight.Target.Player -> expansion.miniBounds
-            SearchFlight.Target.Album -> state.album
+            SearchFlight.Target.Album -> null
             SearchFlight.Target.Field -> state.field
         }
     }
@@ -107,8 +134,73 @@ internal fun SearchFlightOverlay() {
 }
 
 @Composable
-internal fun Modifier.albumFlightTarget(): Modifier {
+private fun AlbumFlight(state: SearchFlight, request: SearchFlight.Request, shown: () -> Boolean) {
+    val progress = remember { Animatable(0f) }
+    var host by remember { mutableStateOf(Rect.Zero) }
+    LaunchedEffect(Unit) {
+        try {
+            withTimeoutOrNull(320) { snapshotFlow { state.album }.first { it != null } } ?: return@LaunchedEffect
+            progress.animateTo(1f, LiquidNav.pushSpec())
+        } finally {
+            if (state.request === request) state.request = null
+        }
+    }
+    val from = request.from
+    val density = LocalDensity.current
+    val fromCorner = remember { request.shape.cornerPx(from.size, density) }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { host = Rect(it.positionInWindow(), it.size.toSize()) }) {
+        Artwork(
+            model = request.model,
+            fallbackModel = request.model,
+            shape = RectangleShape,
+            scaleCorners = false,
+            hairline = false,
+            placeholderContent = {},
+            modifier = Modifier
+                .size(with(density) { from.width.toDp() }, with(density) { from.height.toDp() })
+                .graphicsLayer {
+                    val landing = state.album
+                    alpha = 0f
+                    if (landing == null || !shown()) return@graphicsLayer
+                    val t = progress.value
+                    val frame = coverFlightFrame(from, landing.bounds, host, t)
+                    alpha = if (landing.exact) 1f else ((1f - t) * 5f).coerceIn(0f, 1f)
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    translationX = frame.left - host.left
+                    translationY = frame.top - host.top
+                    scaleX = frame.width / from.width
+                    scaleY = frame.height / from.height
+                    val corner = lerp(fromCorner, landing.shape.cornerPx(landing.bounds.size, this), t)
+                    shape = RoundedCornerShape((corner / scaleX).coerceAtLeast(0f))
+                    clip = true
+                },
+        )
+    }
+}
+
+@Composable
+internal fun Modifier.albumFlightTarget(shape: Shape, exact: Boolean): Modifier {
     val flight = LocalSearchFlight.current ?: return this
-    if (flight.request?.target != SearchFlight.Target.Album) return this
-    return onGloballyPositioned { flight.album = it.boundsInWindow() }
+    val arriving = remember { flight.request?.takeIf { it.target == SearchFlight.Target.Album } }
+    if (arriving == null || flight.request !== arriving) return this
+    val report = onGloballyPositioned {
+        if (it.size.width > 0) flight.album = SearchFlight.Landing(Rect(it.positionInWindow(), it.size.toSize()), shape, exact)
+    }
+    return if (exact) report.graphicsLayer { alpha = 0f } else report
+}
+
+@Composable
+internal fun CoverFlights(navController: NavController) {
+    val flight = LocalSearchFlight.current ?: return
+    val moving = !rememberReducedMotion() && CustomizeLook.animations
+    SideEffect { flight.enabled = moving }
+    DisposableEffect(navController, flight) {
+        val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
+            val cover = TappedCovers.shared.take()
+            if (!opensCoverPage(destination.route)) flight.cancelAlbum()
+            else if (cover != null) flight.start(destination.route, cover.model, cover.bounds, SearchFlight.Target.Album, cover.shape)
+        }
+        navController.addOnDestinationChangedListener(listener)
+        onDispose { navController.removeOnDestinationChangedListener(listener) }
+    }
 }

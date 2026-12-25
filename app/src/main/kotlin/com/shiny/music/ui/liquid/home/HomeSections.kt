@@ -1,5 +1,7 @@
 package com.shiny.music.ui.liquid.home
 
+import com.shiny.music.ui.liquid.shell.CoverOrigin
+import com.shiny.music.ui.liquid.shell.coverOrigin
 import com.shiny.music.models.toMediaMetadata
 
 import com.music.innertube.models.SongItem
@@ -171,13 +173,18 @@ internal fun HomeCard(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = if (circular) CircleShape else RoundedCornerShape(width * 0.115f)
+    val origin = remember { CoverOrigin() }
+    val open = {
+        origin.mark(artwork, if (circular) shape else shape.withCoverRounding())
+        onClick()
+    }
     val label = Liquid.colors.label
     Column(
         modifier
             .width(width)
             .prewarmOnTouch(songId)
             .pressScale(interaction, 0.96f)
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(interactionSource = interaction, indication = null, onClick = open, onLongClick = onLongClick)
             .semantics(mergeDescendants = true) {},
         horizontalAlignment = if (circular) Alignment.CenterHorizontally else Alignment.Start,
     ) {
@@ -186,7 +193,7 @@ internal fun HomeCard(
                 .fillMaxWidth()
                 .aspectRatio(1f),
         ) {
-            Artwork(model = artwork, shape = shape, placeholder = placeholder, scaleCorners = !circular, hairline = false, modifier = Modifier.fillMaxSize())
+            Artwork(model = artwork, shape = shape, placeholder = placeholder, scaleCorners = !circular, hairline = false, modifier = Modifier.fillMaxSize().coverOrigin(origin))
             badge?.invoke(this)
         }
         Spacer(Modifier.height(8.dp))
@@ -288,6 +295,9 @@ private fun PinCell(tile: LatelyTile, actions: LiquidActions) {
     val pin = tile as? PinnedTile ?: return
     val item = remember(pin) { runCatching { pin.item.toYTItem() }.getOrNull() }
     val circular = item is ArtistItem
+    val origin = remember { CoverOrigin() }
+    val cover = pin.item.thumbnailUrl?.resize(360, 360)
+    val shape = if (circular) CircleShape else RoundedCornerShape(artworkRadius(RecentWidth))
     Column(
         Modifier
             .fillMaxWidth()
@@ -295,18 +305,22 @@ private fun PinCell(tile: LatelyTile, actions: LiquidActions) {
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = { item?.let(actions::open) },
+                onClick = {
+                    origin.mark(cover, shape.withCoverRounding())
+                    item?.let(actions::open)
+                },
                 onLongClick = { item?.let { actions.menu(it) } },
             )
             .semantics(mergeDescendants = true) {},
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Artwork(
-            model = pin.item.thumbnailUrl?.resize(360, 360),
-            shape = if (circular) CircleShape else RoundedCornerShape(artworkRadius(RecentWidth)),
+            model = cover,
+            shape = shape,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1f),
+                .aspectRatio(1f)
+                .coverOrigin(origin),
         )
         Spacer(Modifier.height(6.dp))
         Text(

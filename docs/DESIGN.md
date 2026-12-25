@@ -77,8 +77,18 @@ least 56dp tall in a menu and 60dp on the Settings index.
 ### Motion
 Springs only (`AppMotion` still applies). Navigation uses the UIKit push in
 `shell/LiquidNav.kt`: the new page slides in over the old, which drifts ⅓ left and dims;
-tab switches are a 160ms dissolve. Predictive back scrubs the same pair. Appearance →
+tab switches are a 160ms dissolve. The app opts out of predictive back, so a back gesture
+plays the pop rather than scrubbing it. Appearance →
 Page transitions swaps the pair for a 200ms dissolve (Fade) or none (Instant).
+
+- **Covers travel.** A tile that opens an album or playlist marks its cover with
+  `coverOrigin`; `CoverFlights` carries it to the page's own cover on the push's curve. If the
+  page has no cover ready within 320ms, the plain push plays.
+- **Rows settle.** `listRowMotion()` closes the gap when a song leaves a playlist. It is armed
+  by opening a row's menu, so a list that is only scrolled pays nothing for it.
+- **Dialogs** enter with `dialogEntrance()`. The artist picture scrolls at 0.6 of the page.
+- All of it stops with Instant transitions, the system's animation setting, or Customise →
+  Animations off.
 
 ---
 

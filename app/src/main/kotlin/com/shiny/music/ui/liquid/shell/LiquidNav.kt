@@ -3,6 +3,7 @@ package com.shiny.music.ui.liquid.shell
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -31,6 +32,8 @@ object LiquidNav {
     private const val PushMillis = 420
     private const val TabMillis = 160
     private const val FadeMillis = 200
+
+    fun pushSpec(): AnimationSpec<Float> = tween(PushMillis, easing = IosEase)
 
     val pushEnter: EnterTransition =
         slideInHorizontally(tween(PushMillis, easing = IosEase)) { it }

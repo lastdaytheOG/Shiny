@@ -92,7 +92,10 @@ class LiquidActions internal constructor(
             } else {
                 playerConnection.playQueue(ListQueue(items = listOf(item.toMediaItem())))
             }
-            is Album -> navController.navigate("album/${item.id}")
+            is Album -> {
+                NavPeek.put(item.id, NavPeek.Peek(item.title, item.artists.joinToString { it.name }, item.thumbnailUrl))
+                navController.navigate("album/${item.id}")
+            }
             is Artist -> navController.navigate("artist/${item.id}")
             is Playlist -> navController.navigate("local_playlist/${item.id}")
         }
@@ -165,7 +168,10 @@ class LiquidActions internal constructor(
         when (val id = playlist.id.removePrefix("VL")) {
             "LM" -> navController.navigate("auto_playlist/liked")
             "SE" -> navController.navigate("auto_playlist/downloaded")
-            else -> navController.navigate("online_playlist/$id")
+            else -> {
+                NavPeek.put(id, NavPeek.Peek(playlist.title, playlist.author?.name, playlist.thumbnail))
+                navController.navigate("online_playlist/$id")
+            }
         }
     }
 

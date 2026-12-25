@@ -1,5 +1,7 @@
 package com.shiny.music.ui.liquid
 
+import com.shiny.music.ui.liquid.shell.CoverOrigin
+import com.shiny.music.ui.liquid.shell.coverOrigin
 import com.shiny.music.ui.liquid.customize.withCoverRounding
 
 import androidx.compose.animation.animateColorAsState
@@ -593,6 +595,8 @@ fun MediaTile(
     songId: String? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val origin = remember { CoverOrigin() }
+    val shape = if (circular) CircleShape else RoundedCornerShape(if (width == Dp.Unspecified) 8.dp else artworkRadius(width))
     Column(
         modifier = modifier
             .then(if (width == Dp.Unspecified) Modifier.fillMaxWidth() else Modifier.width(width))
@@ -601,7 +605,10 @@ fun MediaTile(
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = onClick,
+                onClick = {
+                    origin.mark(artwork, shape.withCoverRounding())
+                    onClick()
+                },
                 onLongClick = onLongClick,
             ),
         horizontalAlignment = if (circular) Alignment.CenterHorizontally else Alignment.Start,
@@ -609,9 +616,9 @@ fun MediaTile(
         Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
             Artwork(
                 model = artwork,
-                shape = if (circular) CircleShape else RoundedCornerShape(if (width == Dp.Unspecified) 8.dp else artworkRadius(width)),
+                shape = shape,
                 placeholder = placeholder,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().coverOrigin(origin),
             )
             badge?.invoke(this)
         }

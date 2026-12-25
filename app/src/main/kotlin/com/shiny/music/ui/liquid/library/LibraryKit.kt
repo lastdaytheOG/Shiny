@@ -1,5 +1,7 @@
 package com.shiny.music.ui.liquid.library
 
+import com.shiny.music.ui.liquid.shell.CoverOrigin
+import com.shiny.music.ui.liquid.shell.coverOrigin
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
@@ -470,17 +472,22 @@ fun LibraryPinnedTile(
     val palette = libraryPalette()
     val interaction = remember { MutableInteractionSource() }
     val haptics = LocalHapticFeedback.current
+    val origin = remember { CoverOrigin() }
     @OptIn(ExperimentalFoundationApi::class)
     Box(
         modifier
             .aspectRatio(1f)
+            .coverOrigin(origin)
             .pressScale(interaction, 0.95f)
             .clip(RoundedCornerShape(18.dp))
             .background(palette.tileHigh)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = onClick,
+                onClick = {
+                    origin.mark(thumbnail, RoundedCornerShape(18.dp))
+                    onClick()
+                },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onLongClick()
