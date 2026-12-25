@@ -14,6 +14,7 @@ import com.shiny.music.db.entities.ArtistSongRow
 import com.shiny.music.db.entities.BeatInfoEntity
 import com.shiny.music.db.entities.CandidateRow
 import com.shiny.music.db.entities.DiscoveryOutcomeStat
+import com.shiny.music.db.entities.HeardAt
 import com.shiny.music.db.entities.ImpressionFatigue
 import com.shiny.music.db.entities.ListenOutcome
 import com.shiny.music.db.entities.MusicFeedback
@@ -121,6 +122,16 @@ interface IntelligenceDao {
         """,
     )
     suspend fun recentListens(from: Long, limit: Int): List<RecentListen>
+
+    @Query(
+        """
+        SELECT songId, MAX(startedAt) AS at
+        FROM listen_outcome
+        WHERE startedAt > :from AND (kind = 'Skipped' OR listenedMs >= :minListenedMs)
+        GROUP BY songId
+        """,
+    )
+    suspend fun heardSince(from: Long, minListenedMs: Long): List<HeardAt>
 
     @Query("SELECT query FROM search_history ORDER BY id DESC LIMIT :limit")
     suspend fun recentSearches(limit: Int): List<String>

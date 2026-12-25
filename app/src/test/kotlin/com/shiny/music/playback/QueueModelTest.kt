@@ -76,4 +76,12 @@ class QueueModelTest {
     }
 
     private fun mediaItem(id: String): MediaItem = MediaItem.Builder().setMediaId(id).build()
+
+    @Test
+    fun `only mixes opened from a list keep their own order`() {
+        assertTrue(YouTubeQueue(WatchEndpoint(playlistId = "RDTMAK5uy_abc")).isListedMix)
+        assertFalse(YouTubeQueue(WatchEndpoint(videoId = "abc")).isListedMix)
+        assertFalse(YouTubeQueue(WatchEndpoint(videoId = "abc", playlistId = "RDAMVMabc")).isListedMix)
+        assertFalse(YouTubeQueue(WatchEndpoint(playlistId = "PLabc")).isListedMix)
+    }
 }

@@ -82,6 +82,7 @@ class IntelligenceRepository @Inject constructor(
     private val graphEpoch = AtomicInteger()
     private val impressionLock = Mutex()
     @Volatile private var lastPositive: PositiveListen? = null
+    private val heardNow = HashMap<String, Long>()
     private var pruned = false
     private val materializing = AtomicBoolean()
     @Volatile private var lastSimilarArtists = 0
@@ -432,50 +433,64 @@ class IntelligenceRepository @Inject constructor(
         CandidateAdapters.fromRows(rows, hits) to titles
     }
 
-    /**
-     * What plays next, exactly as YouTube sent it: its order, its songs. Nothing is scored or
-     * re-sorted. The only songs left out are the ones the listener explicitly turned down
-     * (blocked, not interested, a hidden artist) and repeats.
-     */
-    suspend fun filterUpNext(
+    suspend fun planUpNext(
+        current: MediaMetadata?,
         items: List<MediaItem>,
+        queued: List<MediaMetadata>,
         surface: RecSurface,
-        limit: Int = items.size,
+        adapt: Boolean = true,
     ): List<UpNextPick> {
-        if (items.isEmpty() || limit <= 0) return emptyList()
-        val taste = runCatching { snapshot() }.getOrNull()?.takeIf { it.enabled }?.taste
-        val kept = UpNextOrder.keep(items.map { it.mediaId to it.metadata?.artists.orEmpty().mapNotNull { a -> a.id } }, limit) { id, artists ->
-            taste?.isRejected(id, artists) == true
-        }.map { items[it] }
+        if (items.isEmpty()) return emptyList()
+        val snapshot = runCatching { snapshot() }.onFailure { Timber.tag(TAG).w(it, "keeping the provider's order") }.getOrNull()
+        val heard = if (adapt && snapshot?.enabled != false) heardLately() else HeardSongs.None
+        val recent = if (adapt && snapshot?.enabled == true) recentArtists() else emptyList()
+        val kept = withContext(Dispatchers.Default) {
+            val songs = items.map { item -> upNextSong(item.mediaId, item.metadata) }
+            val plain = !adapt || snapshot?.enabled == false
+            val chosen = if (plain) {
+                val seen = HashSet<String>()
+                songs.indices.filter { i -> songs[i].id.isNotBlank() && seen.add(songs[i].id) && snapshot?.isRejected(songs[i].id, songs[i].artistIds) != true }
+            } else {
+                UpNextOrder.keep(songs, heard, queued.map { upNextSong(it.id, it) }) { id, artists ->
+                    snapshot?.isRejected(id, artists) == true
+                }
+            }
+            val candidates = chosen.map { items[it].metadata?.let { song -> CandidateAdapters.of(song) } }
+            val ordered = if (plain || snapshot == null || candidates.any { it == null }) {
+                chosen
+            } else {
+                UpNextRanking.order(candidates.filterNotNull(), current?.let { CandidateAdapters.of(it) }, snapshot, recent).map { chosen[it] }
+            }
+            ordered.map { items[it] }
+        }
         logImpressions(surface, kept.take(UP_NEXT_IMPRESSIONS).map { ImpressionItem(it.mediaId, CandidateSource.YouTubeRadio) })
         return kept.map { UpNextPick(it, CandidateSource.YouTubeRadio) }
     }
 
-    suspend fun rerankUpNext(
-        current: MediaMetadata?,
-        items: List<MediaItem>,
-        surface: RecSurface,
-        limit: Int = items.size,
-    ): List<UpNextPick> {
-        if (items.isEmpty()) return emptyList()
-        val snapshot = runCatching { snapshot() }.getOrElse {
-            Timber.tag(TAG).w(it, "keeping the provider's order")
-            return items.map { item -> UpNextPick(item, CandidateSource.YouTubeRadio) }
+    private fun upNextSong(id: String, song: MediaMetadata?) = UpNextSong(
+        id,
+        song?.artists.orEmpty().mapNotNull { it.id },
+        SongIdentity.of(song?.title.orEmpty(), song?.artists.orEmpty().map { it.name }),
+    )
+
+    fun noteHeard(draft: ListenDraft) {
+        if (draft.kind != ListenKind.Skipped && draft.listenedMs < ListenClassifier.ACCIDENTAL_MS) return
+        synchronized(heardNow) {
+            heardNow[draft.track.songId] = draft.startedAt
+            heardNow.values.removeAll { it < draft.startedAt - REPEAT_WINDOW_MS }
         }
-        if (!snapshot.enabled) return items.map { UpNextPick(it, CandidateSource.YouTubeRadio) }
-        return withContext(Dispatchers.Default) {
-            val byId = items.associateBy { it.mediaId }
-            val candidates = items.mapIndexedNotNull { index, item ->
-                val metadata = item.metadata ?: return@mapIndexedNotNull null
-                val strength = 1.0 - index.toDouble() / items.size
-                CandidateAdapters.of(metadata, SourceHit(CandidateSource.YouTubeRadio, strength))
-            }
-            val recent = recentArtists()
-            val ordered = RecommendationEngine.upNext(current?.let { CandidateAdapters.of(it) }, candidates, snapshot, recent, limit)
-            val picks = ordered.mapNotNull { rec -> byId[rec.song.songId]?.let { UpNextPick(it, rec.source) } }
-            logImpressions(surface, ordered.take(UP_NEXT_IMPRESSIONS).map { ImpressionItem(it.song.songId, it.source, it.reason) })
-            picks
-        }
+    }
+
+    private suspend fun heardLately(): HeardSongs = withContext(Dispatchers.IO) {
+        runCatching {
+            val from = System.currentTimeMillis() - REPEAT_WINDOW_MS
+            val at = HashMap<String, Long>()
+            dao.heardSince(from, ListenClassifier.ACCIDENTAL_MS).forEach { at[it.songId] = it.at }
+            synchronized(heardNow) { heardNow.filterValues { it >= from } }.forEach { (id, time) -> at.merge(id, time, ::maxOf) }
+            val identities = at.keys.chunked(400).flatMap { dao.candidateRows(it) }.groupBy { it.songId }
+                .mapValues { (_, rows) -> SongIdentity.of(rows.first().title, rows.mapNotNull { it.artistName }) }
+            HeardSongs.of(at, identities)
+        }.onFailure { Timber.tag(TAG).w(it, "recent songs not read") }.getOrDefault(HeardSongs.None)
     }
 
     suspend fun offlineNext(
@@ -564,6 +579,7 @@ class IntelligenceRepository @Inject constructor(
             intelligenceDao.clearRelations(listOf(RelationKind.CoListen.name, SKIP_AFTER))
         }
         lastPositive = null
+        synchronized(heardNow) { heardNow.clear() }
     }
 
     fun clearFeedback() {
@@ -604,6 +620,7 @@ class IntelligenceRepository @Inject constructor(
         private const val CHOSEN_SONGS = 80
         private const val UP_NEXT_IMPRESSIONS = 20
         private const val RECENT_LISTENS = 12
+        private const val REPEAT_WINDOW_MS = 30L * 60 * 60 * 1000
         private const val RECENT_WINDOW_MS = 2L * 60 * 60 * 1000
         private const val GRAPH_REFRESH_MS = 12L * 60 * 60 * 1000
         private const val GRAPH_REBUILD_EVERY = 25

@@ -133,7 +133,9 @@ hardcoded constant.
 | Relate artists | `MusicGraph`, from `music_relation` (`CoListen`, `SimilarArtist`, `RelatedSong`, `Playlist`), each kind with its own reliability |
 | Gather candidates | `IntelligenceRepository.discoveryCandidates`, or the radio page being reranked |
 | Score | `Ranker`: named components in `ScoreBreakdown`, weights per `RecommendationStyle` |
-| Arrange | `DiversityReranker` for lists, `SequenceBuilder` for what plays next |
+| Arrange | `DiversityReranker` for lists |
+| Queue: hold back repeats | `UpNextOrder` with `SongIdentity`: nothing heard in the last 30 hours, in any version, unless fewer than 10 songs remain |
+| Queue: order | `UpNextRanking`: YouTube's order nudged by taste, no song more than 5 places earlier; `SequenceBuilder` orders offline autoplay |
 | Explain | `Explainer`: says only what the data supports, or nothing |
 | Evaluate | `RecommendationMetrics` (Settings → Recommendations → How it's doing), `OfflineEvaluator` in tests |
 
@@ -145,6 +147,7 @@ Rules:
 - Personalisation is a slope, not a door. Scale with `confidence`, never with a play-count threshold.
 - A song's audio traits are known only if `beat_info` holds a measurement. Do not infer them. `AudioAnalysisWorker` measures device files, downloads and fully cached songs, never over the network, and only while charging and idle.
 - Song-level data stays on the phone. Do not add it to `Telemetry`.
+- Only radio and autoplay songs are held back or moved. Playlists, albums, hand-queued songs and mixes opened from a list (`YouTubeQueue.isListedMix`) keep their order.
 - Spotify and YouTube stay in separate rows on Home. The engine ranks songs, not those rows.
 
 `ArtistEmbeddings` exists for its benchmark only. In `OfflineBenchmarkTest` it moved NDCG from 0.717 to 0.720, so production passes `ArtistEmbeddings.Empty`.

@@ -192,17 +192,36 @@ class IntelligenceRepositoryTest {
     @Test
     fun aHiddenArtistLeavesRadioAndUndoBringsThemBack() = runBlocking {
         val page = listOf("a", "b", "c", "d").map(::item)
-        assertEquals(4, repository.rerankUpNext(null, page, RecSurface.Radio).size)
+        assertEquals(4, repository.planUpNext(null, page, emptyList(), RecSurface.Radio).size)
 
         repository.setFeedback(FeedbackKind.HideArtist, "UCb", "Artist b")
         delay(200)
-        val hidden = repository.rerankUpNext(null, page, RecSurface.Radio).map { it.item.mediaId }
+        val hidden = repository.planUpNext(null, page, emptyList(), RecSurface.Radio).map { it.item.mediaId }
         assertFalse("b" in hidden)
         assertEquals(3, hidden.size)
 
         repository.removeFeedback(FeedbackKind.HideArtist, "UCb")
         delay(200)
-        assertEquals(4, repository.rerankUpNext(null, page, RecSurface.Radio).size)
+        assertEquals(4, repository.planUpNext(null, page, emptyList(), RecSurface.Radio).size)
+    }
+
+    @Test
+    fun aSongHeardTodayWaitsBehindFreshOnes() = runBlocking {
+        recordAndWait(draft("a", ListenKind.Completed))
+        val page = (listOf("a", "b", "c", "d") + (0 until 10).map { "new$it" }).map(::item)
+        val planned = repository.planUpNext(null, page, emptyList(), RecSurface.Radio).map { it.item.mediaId }
+        assertFalse("a" in planned)
+        assertEquals(13, planned.size)
+        val mix = repository.planUpNext(null, page, emptyList(), RecSurface.Radio, adapt = false).map { it.item.mediaId }
+        assertEquals(page.map { it.mediaId }, mix)
+    }
+
+    @Test
+    fun aSongHeardWithHistoryPausedIsStillHeldBack() = runBlocking {
+        repository.noteHeard(draft("a", ListenKind.Completed))
+        val page = (listOf("a") + (0 until 10).map { "new$it" }).map(::item)
+        assertFalse("a" in repository.planUpNext(null, page, emptyList(), RecSurface.Radio).map { it.item.mediaId })
+        assertEquals(0, outcomeCount())
     }
 
     private suspend fun shownCount() = database.intelligenceDao.surfaceMetrics(0).sumOf { it.shown }
@@ -238,7 +257,7 @@ class IntelligenceRepositoryTest {
         delay(200)
         setPrefs(personalised = false, paused = false)
         val page = listOf("a", "b", "c", "d").map(::item)
-        assertEquals(listOf("a", "b", "c", "d"), repository.rerankUpNext(null, page, RecSurface.Radio).map { it.item.mediaId })
+        assertEquals(listOf("a", "b", "c", "d"), repository.planUpNext(null, page, emptyList(), RecSurface.Radio).map { it.item.mediaId })
         repository.logImpressions(RecSurface.Radio, listOf(ImpressionItem("a")))
         delay(300)
         assertEquals(0, shownCount())

@@ -178,6 +178,8 @@ data class ImpressionFatigue(
     val lastShown: Long,
 )
 
+data class HeardAt(val songId: String, val at: Long)
+
 data class RecentListen(
     val songId: String,
     val kind: String,

@@ -21,6 +21,12 @@ class YouTubeQueue(
 
     private var pendingAutomix: List<MediaItem> = emptyList()
 
+    val isListedMix: Boolean = endpoint.playlistId?.let { isListedMixId(it) } == true
+
+    fun putBack(items: List<MediaItem>) {
+        pendingAutomix = items + pendingAutomix
+    }
+
     override suspend fun getInitialStatus(): Queue.Status {
         return withContext(IO) {
             var lastException: Throwable? = null
@@ -124,5 +130,10 @@ class YouTubeQueue(
         // RDCLAK5uy_ ids are curated playlists, not radios
         fun isRadioPlaylistId(playlistId: String): Boolean =
             playlistId.startsWith("RD") && !playlistId.startsWith("RDCLAK")
+
+        fun isListedMixId(playlistId: String): Boolean =
+            isRadioPlaylistId(playlistId) && startedFromSeed.none { playlistId.startsWith(it) }
+
+        private val startedFromSeed = listOf("RDAMVM", "RDAMPL", "RDEM")
     }
 }

@@ -1,28 +1,36 @@
 package com.shiny.music.intelligence
 
-/**
- * The one rule for what plays next: YouTube's songs in YouTube's order. A song is only left
- * out when it repeats one already kept, or the listener turned it down.
- */
+data class UpNextSong(val id: String, val artistIds: List<String>, val identity: SongIdentity)
+
 object UpNextOrder {
-    /**
-     * Indices into [songs] (id to artist ids) of the songs to keep, in their original order,
-     * at most [limit] of them.
-     */
+    const val MIN_KEPT = 10
+
     fun keep(
-        songs: List<Pair<String, List<String>>>,
-        limit: Int = songs.size,
+        songs: List<UpNextSong>,
+        heard: HeardSongs = HeardSongs.None,
+        queued: List<UpNextSong> = emptyList(),
+        minimum: Int = MIN_KEPT,
         rejected: (id: String, artists: List<String>) -> Boolean = { _, _ -> false },
     ): List<Int> {
-        if (limit <= 0) return emptyList()
-        val seen = HashSet<String>()
-        val kept = ArrayList<Int>()
-        for ((index, song) in songs.withIndex()) {
-            val (id, artists) = song
-            if (id.isBlank() || !seen.add(id) || rejected(id, artists)) continue
-            kept += index
-            if (kept.size == limit) break
+        val seen = queued.mapTo(HashSet()) { it.id }
+        val inQueue = HeardSongs.of(queued.associate { it.id to 0L }, queued.associate { it.id to it.identity })
+        val onPage = HashMap<String, MutableList<Set<String>>>()
+        val fresh = ArrayList<Int>()
+        val played = ArrayList<Pair<Int, Long>>()
+        songs.forEachIndexed { index, song ->
+            if (song.id.isBlank() || !seen.add(song.id) || rejected(song.id, song.artistIds)) return@forEachIndexed
+            val identity = song.identity
+            if (identity.title.isNotEmpty() && identity.artists.isNotEmpty()) {
+                if (inQueue.lastHeard(song.id, identity) != null) return@forEachIndexed
+                val same = onPage.getOrPut(identity.title) { ArrayList() }
+                if (same.any { artists -> artists.any { it in identity.artists } }) return@forEachIndexed
+                same += identity.artists
+            }
+            val at = heard.lastHeard(song.id, identity)
+            if (at == null) fresh += index else played += index to at
         }
-        return kept
+        val missing = minimum - fresh.size
+        if (missing <= 0) return fresh
+        return fresh + played.sortedBy { it.second }.take(missing).map { it.first }
     }
 }

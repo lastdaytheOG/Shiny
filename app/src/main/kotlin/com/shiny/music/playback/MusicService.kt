@@ -487,6 +487,7 @@ class MusicService :
         uptimeMs = android.os.SystemClock::elapsedRealtime,
         wallTimeMs = System::currentTimeMillis,
     ) { draft ->
+        intelligence.noteHeard(draft)
         if (!cachedPauseListenHistory && !together.isFollowing) intelligence.record(draft)
     }
 
@@ -2351,7 +2352,7 @@ class MusicService :
                 }
                 if (generation != playQueueGeneration || queue !== currentQueue) return@launch
                 if (source || autoplayAllowed()) {
-                    val items = if (source) page else personalise(page.filter { it.mediaId !in queuedMediaIds() }, upNextSurface())
+                    val items = if (source) page else personalise(page.filter { it.mediaId !in queuedMediaIds() }, upNextSurface(), queue = queue)
                     if (generation != playQueueGeneration || queue !== currentQueue) return@launch
                     appendToQueue(items, if (source) ShufflePlacement.Mixed else ShufflePlacement.End)
                     appended = items.isNotEmpty()
@@ -2539,7 +2540,7 @@ class MusicService :
                         queue.nextPage().filterExplicit(hideExplicit).filterVideoSongs(hideVideos)
                     }
                     if (!requestIsCurrent() || generation != playQueueGeneration || queue !== currentQueue) return@launch
-                    val items = if (source) page else personalise(page.filter { it.mediaId !in queuedMediaIds() }, upNextSurface())
+                    val items = if (source) page else personalise(page.filter { it.mediaId !in queuedMediaIds() }, upNextSurface(), queue = queue)
                     if (!requestIsCurrent() || generation != playQueueGeneration || queue !== currentQueue) return@launch
                     if (items.isEmpty()) break
                     appendToQueue(items, if (source) ShufflePlacement.Mixed else ShufflePlacement.End)
@@ -2558,13 +2559,17 @@ class MusicService :
                         val found = autoplayCandidates(seed, hideExplicit, hideVideos)
                         if (!requestIsCurrent() || generation != playQueueGeneration) return@launch
                         val queued = queuedMediaIds()
-                        val fresh = personalise(found.items.filter { it.mediaId !in queued }.distinctBy { it.mediaId }, RecSurface.Autoplay, minimum + 5 - upcoming())
+                        val offered = found.items.filter { it.mediaId !in queued }.distinctBy { it.mediaId }
+                        val usable = personalise(offered, RecSurface.Autoplay, seed = seed)
+                        val fresh = usable.take(minimum + 5 - upcoming())
                         if (!requestIsCurrent() || generation != playQueueGeneration) return@launch
                         if (fresh.isEmpty()) continue
                         appendToQueue(fresh, ShufflePlacement.End)
                         added = true
 
                         val radio = found.radio
+                        val left = usable.drop(fresh.size).mapTo(HashSet()) { it.mediaId }
+                        radio?.putBack(offered.filter { it.mediaId in left })
                         if (radio != null && !currentQueue.hasNextPage()) {
                             currentQueue = radio
                             autoplayRadio = true
@@ -2628,6 +2633,7 @@ class MusicService :
                 val radioItems = personalise(
                     initialStatus.items.filter { item -> item.mediaId != currentMediaId },
                     RecSurface.Radio,
+                    kept = player.currentMediaItemIndex + 1,
                 )
 
                 if (radioItems.isNotEmpty()) {
@@ -4455,9 +4461,16 @@ class MusicService :
 
     private fun upNextSurface() = if (autoplayRadio) RecSurface.Autoplay else RecSurface.Radio
 
-    private suspend fun personalise(items: List<MediaItem>, surface: RecSurface, limit: Int = items.size): List<MediaItem> {
-        if (items.isEmpty() || limit <= 0) return emptyList()
-        val picks = intelligence.filterUpNext(items, surface, limit)
+    private suspend fun personalise(
+        items: List<MediaItem>,
+        surface: RecSurface,
+        seed: com.shiny.music.models.MediaMetadata? = player.currentMetadata,
+        queue: Queue? = null,
+        kept: Int = player.mediaItemCount,
+    ): List<MediaItem> {
+        if (items.isEmpty()) return emptyList()
+        val queued = (0 until kept).mapNotNull { player.getMediaItemAt(it).metadata }
+        val picks = intelligence.planUpNext(seed, items, queued, surface, adapt = (queue as? YouTubeQueue)?.isListedMix != true)
         picks.forEach { upNextOrigins[it.item.mediaId] = UpNextOrigin(surface, it.source?.name) }
         return picks.map { it.item }
     }
@@ -4466,7 +4479,8 @@ class MusicService :
         if ((queue as? YouTubeQueue)?.isRadio != true || status.items.size < 3) return status
         val head = status.mediaItemIndex.coerceIn(0, status.items.lastIndex)
         val tail = status.items.subList(head + 1, status.items.size)
-        val picks = intelligence.filterUpNext(tail, RecSurface.Radio)
+        val before = status.items.subList(0, head + 1).mapNotNull { it.metadata }
+        val picks = intelligence.planUpNext(before.lastOrNull(), tail, before, RecSurface.Radio, adapt = !queue.isListedMix)
         picks.forEach { upNextOrigins[it.item.mediaId] = UpNextOrigin(RecSurface.Radio, it.source?.name) }
         return status.copy(items = status.items.subList(0, head + 1) + picks.map { it.item })
     }
