@@ -19,11 +19,23 @@ class VerifiedRecordingsTest {
         assertEquals("id_2", reopened.read(song))
         assertNull(reopened.read(song.copy(artist = "other")))
         assertNull(reopened.read(song.copy(seconds = 223)))
-        now += 86_401_000
+        now += 7 * 86_400_000L
+        assertEquals("id_2", reopened.read(song))
+        now += 24 * 86_400_000L
         assertNull(reopened.read(song))
         reopened.write(song, "id_3")
         reopened.write(song, null)
         assertNull(reopened.read(song))
+    }
+
+    @Test fun missesAreForgottenAfterSixHours() {
+        var now = System.currentTimeMillis()
+        val misses = VerifiedRecordings(folder.root, VerifiedRecordings.KEEP_MISS_MS) { now }
+        misses.write(song, "miss")
+        now += 5 * 3_600_000L
+        assertEquals("miss", misses.read(song))
+        now += 2 * 3_600_000L
+        assertNull(misses.read(song))
     }
 
     @Test fun titleOnlyResultsStillRequireArtistDurationAndFormat() {

@@ -16,7 +16,7 @@
     <string name="lossless_quality_ceiling">Quality ceiling</string>
     <string name="lossless_bit_perfect_usb_output">Bit-perfect USB output</string>
     <string name="lossless_reset_cooldown_miss_cache">Reset cooldown &amp; miss cache</string>
-    <string name="lossless_clear_temporary_provider_pauses_and_24">Clear temporary provider pauses and 24-hour misses</string>
+    <string name="lossless_clear_temporary_provider_pauses_and_24">Clear temporary provider pauses and saved misses</string>
     <string name="lossless_cooldowns_and_miss_cache_cleared">Cooldowns and miss cache cleared</string>
     <string name="lossless_remove">Remove %1$s?</string>
     <string name="lossless_this_source_and_its_saved_settings">This source and its saved settings will be removed from this device.</string>

@@ -57,6 +57,7 @@ internal interface FlacProvider {
     val key: String get() = name
     val usable: Boolean get() = true
     val skipReason: String? get() = null
+    fun remembers(target: Recording): Boolean = false
     suspend fun lookup(song: MediaMetadata, allowed: () -> Boolean): PreparedFlac?
     suspend fun lookup(song: MediaMetadata, allowed: () -> Boolean, ceiling: QualityCeiling): PreparedFlac? =
         lookup(song, allowed)
@@ -71,12 +72,13 @@ internal data class SearchResult(
 internal class FlacSearch(
     providers: List<FlacProvider> = listOf(ArchiveSource(), CommonsSource()),
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
-    private val staggerMs: Long = 350,
+    private val staggerMs: Long = 100,
     private val backoffMs: Long = 250,
     private val missRoot: java.io.File? = null,
-    private val priorityHeadStartMs: Long = 1_200,
+    private val priorityHeadStartMs: Long = 400,
     private val qualityGraceMs: Long = 900,
-    private val priorityGraceMs: Long = 3_000,
+    private val priorityGraceMs: Long = 800,
+    private val pinnedGraceMs: Long = 2_500,
     @Volatile var selectionMode: LosslessSelectionMode = LosslessSelectionMode.StrictPriority,
 ) {
     private class Health(val source: FlacProvider) {
@@ -102,14 +104,17 @@ internal class FlacSearch(
     private fun cached(source: FlacProvider, target: Recording): Boolean {
         val expiry = synchronized(misses) { misses[source.key to target] }
         if (expiry != null) return now() < expiry
-        return missRoot != null && VerifiedRecordings(java.io.File(missRoot, source.key)).read(target) == "miss"
+        return missRoot != null && misses(missRoot, source).read(target) == "miss"
     }
+
+    private fun misses(root: java.io.File, source: FlacProvider) =
+        VerifiedRecordings(java.io.File(root, source.key), VerifiedRecordings.KEEP_MISS_MS)
 
     private fun remember(source: FlacProvider, target: Recording, miss: Boolean) {
         synchronized(misses) {
-            if (miss) misses[source.key to target] = now() + 86_400_000L else misses.remove(source.key to target)
+            if (miss) misses[source.key to target] = now() + VerifiedRecordings.KEEP_MISS_MS else misses.remove(source.key to target)
         }
-        if (missRoot != null) VerifiedRecordings(java.io.File(missRoot, source.key)).write(target, if (miss) "miss" else null)
+        if (missRoot != null) misses(missRoot, source).write(target, if (miss) "miss" else null)
     }
 
     @Synchronized
@@ -230,7 +235,7 @@ internal class FlacSearch(
         val hasPinnedPriority = mode == LosslessSelectionMode.StrictPriority && sources.first().tier == 0
         val jobs = sources.mapIndexed { index, source ->
             launch {
-                if (index > 0) {
+                if (index > 0 && !source.remembers(target)) {
                     val baseDelay = effectiveStagger * index.coerceAtMost(5)
                     val waitMs = if (hasPinnedPriority && source.tier > 0) priorityHeadStartMs + baseDelay else baseDelay
                     withTimeoutOrNull(waitMs) { gates[index].await() }
@@ -341,7 +346,8 @@ internal class FlacSearch(
                     if (waiting.isEmpty() || event == null) {
                         return@coroutineScope completed.getValue(winner).copy(skippedSources = skippedLabels)
                     }
-                    if (graceDeadline == Long.MAX_VALUE && waiting.none { it.tier == 0 }) graceDeadline = now() + priorityGraceMs
+                    val grace = if (waiting.any { it.tier == 0 }) maxOf(pinnedGraceMs, priorityGraceMs) else priorityGraceMs
+                    graceDeadline = minOf(graceDeadline, now() + grace)
                 }
             }
             val first = sources.firstOrNull { completed[it]?.status != FlacStatus.NoMatch }

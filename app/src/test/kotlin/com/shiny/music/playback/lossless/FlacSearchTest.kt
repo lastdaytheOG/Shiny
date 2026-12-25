@@ -173,6 +173,28 @@ class FlacSearchTest {
         assertEquals("Backup", search.search().audio?.provider)
     }
 
+    @Test fun aStuckPinnedSourceOnlyHoldsAReadyBackupBriefly() = runBlocking {
+        val stuck = object : FlacProvider {
+            override val name = "Pinned"
+            override val tier = 0
+            override suspend fun lookup(song: MediaMetadata, allowed: () -> Boolean): PreparedFlac? = awaitCancellation()
+        }
+        val search = FlacSearch(listOf(stuck, provider("Backup") { audio }), staggerMs = 1, priorityHeadStartMs = 1,
+            priorityGraceMs = 20, pinnedGraceMs = 120)
+        assertEquals("Backup", withTimeout(1_000) { search.search().audio?.provider })
+    }
+
+    @Test fun aSourceThatRemembersTheSongStartsAtOnce() = runBlocking {
+        val first = provider("First") { awaitCancellation() }
+        val knows = object : FlacProvider {
+            override val name = "Knows"
+            override fun remembers(target: Recording) = target == Recording.of(song)
+            override suspend fun lookup(song: MediaMetadata, allowed: () -> Boolean) = audio
+        }
+        val search = FlacSearch(listOf(first, knows), staggerMs = 60_000)
+        assertEquals(audio, withTimeout(1_000) { search.search().audio })
+    }
+
     @Test fun ceilingAppliesToOrdinaryProvidersAndDoesNotCachePolicyRejections() = runBlocking {
         val high = audio.copy(info = FlacInfo(96000, 24, 17280000))
         val cd = audio.copy(info = FlacInfo(44100, 16, 7938000))
