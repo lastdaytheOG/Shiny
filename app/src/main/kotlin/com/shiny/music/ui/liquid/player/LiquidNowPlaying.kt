@@ -764,6 +764,7 @@ private fun NowPlaying(
                     onPrevious = { playerConnection.seekToPrevious() },
                     onPlayPause = { playerConnection.togglePlayPause() },
                     onNext = { playerConnection.seekToNext() },
+                    onClose = { sheet.collapseSoft() },
                     lyricsPane = { padding ->
                         LiquidLyricsPane(
                             metadata = metadata,

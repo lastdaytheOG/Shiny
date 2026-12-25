@@ -442,7 +442,7 @@ internal fun HeroCarousel(
     var dragging by remember { mutableStateOf(false) }
     var touched by remember { mutableStateOf(false) }
     var manualBrowsing by remember { mutableStateOf(false) }
-    val height = LocalConfiguration.current.screenHeightDp.dp * HeroHeightFraction
+    val height = heroHeight()
 
     fun distance(i: Int): Float {
         val raw = (i - hero.pos.value) % n
@@ -567,6 +567,14 @@ private fun heroBlur(radius: Float) =
     if (radius > 0.5f && com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur) BlurEffectCache.get(radius) else null
 
 internal const val HeroHeightFraction = 0.6f
+
+@Composable
+internal fun heroHeight(): androidx.compose.ui.unit.Dp {
+    val screen = LocalConfiguration.current
+    val wide = screen.screenWidthDp > screen.screenHeightDp
+    return screen.screenHeightDp.dp * (if (wide) 0.84f else HeroHeightFraction)
+}
+
 private val HeroFade = tween<Float>(1150, easing = CubicBezierEasing(0.32f, 0f, 0.15f, 1f))
 internal const val HeroStillFrom = 0.08f
 private val HeroSettle = tween<Float>(600, easing = FastOutSlowInEasing)
@@ -882,7 +890,7 @@ private fun StyleButton(onClick: () -> Unit) {
 
 @Composable
 internal fun ShowcaseHeroSkeleton() {
-    val height = LocalConfiguration.current.screenHeightDp.dp * HeroHeightFraction
+    val height = heroHeight()
     val background = Liquid.colors.background
     Box(
         Modifier

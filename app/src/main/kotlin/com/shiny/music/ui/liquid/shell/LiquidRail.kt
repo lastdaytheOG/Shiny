@@ -1,5 +1,10 @@
 package com.shiny.music.ui.liquid.shell
 
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -27,6 +32,8 @@ import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.screens.Screens
 import com.shiny.music.ui.theme.pressScale
 
+val RailWidth = 88.dp
+
 /**
  * The tab bar turned on its side for landscape: the same glyphs in a slim capsule at the
  * leading edge, the selected tab in the tint on a soft lozenge.
@@ -36,19 +43,21 @@ import com.shiny.music.ui.theme.pressScale
 fun LiquidRail(
     items: List<Screens>,
     currentRoute: String?,
+    highlighted: String?,
     onItemClick: (Screens, Boolean) -> Unit,
     onSearchLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = Liquid.colors
-    Box(
+    BoxWithConstraints(
         modifier
             .fillMaxHeight()
-            .width(88.dp)
-            .windowInsetsPadding(WindowInsets.systemBars)
-            .padding(vertical = 16.dp),
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
+            .width(RailWidth)
+            .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
+        val cell = ((maxHeight - 20.dp - 6.dp * (items.size - 1)) / items.size.coerceAtLeast(1)).coerceIn(40.dp, 54.dp)
         Column(
             Modifier
                 .clip(CircleShape)
@@ -58,14 +67,15 @@ fun LiquidRail(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             items.forEach { screen ->
-                val selected = currentRoute == screen.route || currentRoute?.startsWith("${screen.route}/") == true
+                val selected = currentRoute == screen.route
+                val lit = highlighted == screen.route
                 val interaction = remember { MutableInteractionSource() }
                 Box(
                     Modifier
-                        .size(54.dp)
+                        .size(cell)
                         .pressScale(interaction, 0.9f)
                         .clip(CircleShape)
-                        .background(if (selected) colors.fill else androidx.compose.ui.graphics.Color.Transparent)
+                        .background(if (lit) colors.fill else androidx.compose.ui.graphics.Color.Transparent)
                         .combinedClickable(
                             interactionSource = interaction,
                             indication = null,
@@ -77,7 +87,7 @@ fun LiquidRail(
                     Icon(
                         imageVector = liquidTabIcon(screen),
                         contentDescription = stringResource(screen.titleId),
-                        tint = if (selected) colors.accent else colors.label,
+                        tint = if (lit) colors.accent else colors.label,
                         modifier = Modifier.size(25.dp),
                     )
                 }

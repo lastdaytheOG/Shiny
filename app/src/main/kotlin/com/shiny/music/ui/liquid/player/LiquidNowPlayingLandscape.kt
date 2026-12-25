@@ -1,5 +1,7 @@
 package com.shiny.music.ui.liquid.player
 
+import com.shiny.music.ui.liquid.LiquidIcons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -90,6 +92,7 @@ internal fun NowPlayingLandscape(
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
+    onClose: () -> Unit,
     lyricsPane: @Composable (PaddingValues) -> Unit,
     queuePane: @Composable (PaddingValues) -> Unit,
 ) {
@@ -177,6 +180,12 @@ internal fun NowPlayingLandscape(
                         iconSize = 22.dp,
                         onClick = onMore,
                     )
+                    StageGlassButton(
+                        icon = Icons.Rounded.KeyboardArrowDown,
+                        label = stringResource(R.string.close),
+                        iconSize = 24.dp,
+                        onClick = onClose,
+                    )
                 }
 
                 AnimatedContent(
@@ -186,15 +195,17 @@ internal fun NowPlayingLandscape(
                     label = "landscapePane",
                 ) { pane ->
                     when (pane) {
-                        NowPlayingMode.Lyrics -> lyricsPane(PaddingValues(top = 12.dp, bottom = 24.dp))
+                        NowPlayingMode.Lyrics -> lyricsPane(PaddingValues(top = 8.dp, bottom = 8.dp))
                         NowPlayingMode.Queue -> queuePane(PaddingValues(top = 4.dp, bottom = 16.dp))
                         NowPlayingMode.Stage -> Box(Modifier.fillMaxSize())
                     }
                 }
 
-                val queue = mode == NowPlayingMode.Queue
+                val reading = mode != NowPlayingMode.Stage
+                val showLyrics = { onMode(if (mode == NowPlayingMode.Lyrics) NowPlayingMode.Stage else NowPlayingMode.Lyrics) }
+                val showQueue = { onMode(if (mode == NowPlayingMode.Queue) NowPlayingMode.Stage else NowPlayingMode.Queue) }
                 AnimatedVisibility(
-                    visible = !queue,
+                    visible = !reading,
                     enter = fadeIn(PlayerMotion.queue()) + expandVertically(PlayerMotion.queue()),
                     exit = fadeOut(PlayerMotion.small()) + shrinkVertically(PlayerMotion.queue()),
                 ) {
@@ -205,28 +216,36 @@ internal fun NowPlayingLandscape(
                         enabled = controlsEnabled,
                     )
                 }
-                LiquidTransport(
-                    isPlaying = isPlaying,
-                    canSkipPrevious = canSkipPrevious,
-                    canSkipNext = canSkipNext,
-                    onPrevious = onPrevious,
-                    onPlayPause = onPlayPause,
-                    onNext = onNext,
-                    enabled = controlsEnabled,
-                    playSize = if (queue) 56.dp else 72.dp,
-                    skipSize = if (queue) 44.dp else 56.dp,
-                )
-                if (mode == NowPlayingMode.Stage) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (reading) UtilityButton(LiquidIcons.Lyrics, stringResource(R.string.lyrics), mode == NowPlayingMode.Lyrics, showLyrics)
+                    LiquidTransport(
+                        isPlaying = isPlaying,
+                        canSkipPrevious = canSkipPrevious,
+                        canSkipNext = canSkipNext,
+                        onPrevious = onPrevious,
+                        onPlayPause = onPlayPause,
+                        onNext = onNext,
+                        enabled = controlsEnabled,
+                        playSize = if (reading) 56.dp else 72.dp,
+                        skipSize = if (reading) 44.dp else 56.dp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (reading) {
+                        UtilityButton(LiquidIcons.Output, stringResource(R.string.liquid_audio_output), false, onOutput)
+                        UtilityButton(LiquidIcons.Queue, stringResource(R.string.queue), mode == NowPlayingMode.Queue, showQueue)
+                    }
+                }
+                if (!reading) {
                     LiquidVolumeSlider()
                     Spacer(Modifier.height(6.dp))
+                    NowPlayingUtilityRow(
+                        lyricsActive = false,
+                        queueActive = false,
+                        onLyrics = showLyrics,
+                        onOutput = onOutput,
+                        onQueue = showQueue,
+                    )
                 }
-                NowPlayingUtilityRow(
-                    lyricsActive = mode == NowPlayingMode.Lyrics,
-                    queueActive = mode == NowPlayingMode.Queue,
-                    onLyrics = { onMode(if (mode == NowPlayingMode.Lyrics) NowPlayingMode.Stage else NowPlayingMode.Lyrics) },
-                    onOutput = onOutput,
-                    onQueue = { onMode(if (mode == NowPlayingMode.Queue) NowPlayingMode.Stage else NowPlayingMode.Queue) },
-                )
             }
         }
     }

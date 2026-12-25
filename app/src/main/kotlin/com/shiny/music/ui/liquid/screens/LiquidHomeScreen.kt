@@ -205,7 +205,8 @@ fun LiquidHomeScreen(
     val listState = rememberListState(viewModel.scroll)
     val pullState = rememberPullToRefreshState()
     val heroList = rememberLazyListState()
-    val heroHeightPx = with(LocalDensity.current) { (LocalConfiguration.current.screenHeightDp.dp * HeroHeightFraction).toPx() }
+    val heroHeight = com.shiny.music.ui.liquid.home.heroHeight()
+    val heroHeightPx = with(LocalDensity.current) { heroHeight.toPx() }
     val hero = remember(heroList) { HomeHeroState(heroList) }
 
     val (topPicks, shelves) = remember(feed) { feed?.sections.orEmpty().partition { it.isTopPick } }

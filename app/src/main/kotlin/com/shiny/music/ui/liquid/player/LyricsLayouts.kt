@@ -1,5 +1,9 @@
 package com.shiny.music.ui.liquid.player
 
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.Layout
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -140,39 +144,77 @@ internal fun SingleLineLyrics(kit: LyricsKit, contentPadding: PaddingValues, hor
         label = "singleLyric",
         modifier = Modifier.fillMaxSize().padding(contentPadding),
     ) { index ->
-        Column(
-            Modifier.fillMaxSize().padding(horizontal = horizontalPadding),
-            verticalArrangement = Arrangement.Center,
-        ) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = horizontalPadding)) {
             val base = LiquidTypography.lyrics
-            if (index in lines.indices) {
-                val factor = when (lines[index].text.length) {
-                    in 0..32 -> 1.45f
-                    in 33..64 -> 1.2f
-                    else -> 1f
-                }
-                val large = remember(kit, index) {
-                    kit.styleFor(index, base.copy(fontSize = base.fontSize * factor, lineHeight = base.lineHeight * factor))
-                }
-                Box(Modifier.fillMaxWidth().lyricTap(kit, index).lineInkAlpha(kit, index).breathing(kit, index)) {
-                    InkLine(kit, index, large)
-                }
-            }
+            val width = constraints.maxWidth
+            val room = constraints.maxHeight
+            val gap = with(LocalDensity.current) { (if (maxHeight < 260.dp) 14.dp else 26.dp).roundToPx() }
             val next = index + 1
-            if (next in lines.indices) {
-                Spacer(Modifier.height(26.dp))
-                val small = remember(kit, next) {
-                    kit.styleFor(next, base.copy(fontSize = base.fontSize * 0.72f, lineHeight = base.lineHeight * 0.76f))
-                }
-                androidx.compose.material3.Text(
-                    text = lines[next].text,
-                    style = small,
-                    maxLines = 3,
-                    modifier = Modifier.lyricTap(kit, next).graphicsLayer { alpha = 0.34f },
+            val factor = remember(kit, index, width, room) {
+                if (index !in lines.indices) 1f else fitLyric(
+                    start = when (lines[index].text.length) {
+                        in 0..32 -> 1.45f
+                        in 33..64 -> 1.2f
+                        else -> 1f
+                    },
+                    room = room,
+                    line = { kit.heightOf(index, base.scaled(it), width) },
+                    next = { if (next in lines.indices) gap + kit.heightOf(next, base.scaled(nextFactor(it)), width, 3) else 0 },
                 )
+            }
+            Layout(
+                modifier = Modifier.fillMaxSize(),
+                content = {
+                    Box {
+                        if (index in lines.indices) {
+                            val large = remember(kit, index, factor) { kit.styleFor(index, base.scaled(factor)) }
+                            Box(Modifier.fillMaxWidth().lyricTap(kit, index).lineInkAlpha(kit, index).breathing(kit, index)) {
+                                InkLine(kit, index, large)
+                            }
+                        }
+                    }
+                    if (next in lines.indices) {
+                        val small = remember(kit, next, factor) { kit.styleFor(next, base.scaled(nextFactor(factor))) }
+                        androidx.compose.material3.Text(
+                            text = lines[next].text,
+                            style = small,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.lyricTap(kit, next).graphicsLayer { alpha = 0.34f },
+                        )
+                    }
+                },
+            ) { measurables, bounds ->
+                val loose = bounds.copy(minWidth = 0, minHeight = 0, maxHeight = Constraints.Infinity)
+                val line = measurables[0].measure(loose)
+                val coming = measurables.getOrNull(1)?.measure(loose)
+                val space = if (line.height > 0) gap else 0
+                val both = line.height + space + (coming?.height ?: 0)
+                val shown = coming != null && both <= bounds.maxHeight
+                val top = ((bounds.maxHeight - (if (shown) both else line.height)) / 2).coerceAtLeast(0)
+                layout(bounds.maxWidth, bounds.maxHeight) {
+                    line.place(0, top)
+                    if (shown) coming.place(0, top + line.height + space)
+                }
             }
         }
     }
+}
+
+private val LyricSteps = floatArrayOf(1.45f, 1.2f, 1f, 0.86f, 0.74f, 0.62f, 0.52f, 0.44f)
+
+private fun nextFactor(factor: Float): Float = 0.72f * factor.coerceAtMost(1f)
+
+private fun TextStyle.scaled(factor: Float): TextStyle = copy(fontSize = fontSize * factor, lineHeight = lineHeight * factor)
+
+private fun LyricsKit.heightOf(index: Int, base: TextStyle, width: Int, maxLines: Int = Int.MAX_VALUE): Int =
+    measurer.measure(motion.timeline.lines[index].text, styleFor(index, base), maxLines = maxLines, constraints = Constraints(maxWidth = width.coerceAtLeast(1))).size.height
+
+internal fun fitLyric(start: Float, room: Int, line: (Float) -> Int, next: (Float) -> Int): Float {
+    val steps = LyricSteps.filter { it <= start }
+    return steps.firstOrNull { it >= 0.74f && line(it) + next(it) <= room }
+        ?: steps.firstOrNull { line(it) <= room }
+        ?: steps.last()
 }
 
 internal fun Modifier.breathing(kit: LyricsKit, index: Int): Modifier =
@@ -221,7 +263,12 @@ internal fun CardLyrics(
     val shape = RoundedCornerShape(30.dp)
     val card = remember(kit.look) { lerp(kit.look.artwork, Color(0xFF17171B), 0.80f) }
     BoxWithConstraints(Modifier.fillMaxSize().padding(contentPadding), contentAlignment = Alignment.Center) {
-        val cardHeight = (maxHeight * 0.74f).coerceIn(150.dp, 380.dp)
+        val short = maxHeight < 260.dp
+        val cardHeight = if (short) (maxHeight - 40.dp).coerceAtLeast(72.dp) else (maxHeight * 0.74f).coerceIn(150.dp, 380.dp)
+        val inset = if (short) 18.dp else 26.dp
+        val density = LocalDensity.current
+        val textWidth = with(density) { (maxWidth - horizontalPadding * 2 - inset * 2).roundToPx() }
+        val textRoom = with(density) { (cardHeight - inset * 2).roundToPx() }
         HorizontalPager(
             state = pager,
             beyondViewportPageCount = 3,
@@ -236,7 +283,7 @@ internal fun CardLyrics(
                         val depth = page - pager.currentPage - pager.currentPageOffsetFraction
                         if (depth > 0f) {
                             translationX = -depth * size.width
-                            translationY = depth.coerceAtMost(3f) * 17.dp.toPx()
+                            translationY = depth.coerceAtMost(3f) * (if (short) 10.dp else 17.dp).toPx()
                             val s = 1f - 0.055f * depth.coerceAtMost(3f)
                             scaleX = s
                             scaleY = s
@@ -256,13 +303,13 @@ internal fun CardLyrics(
                         .background(card)
                         .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
                         .lyricTap(kit, page)
-                        .padding(26.dp),
+                        .padding(inset),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     val base = LiquidTypography.lyrics
-                    val factor = if (lines[page].text.length > 70) 0.8f else 1f
-                    val style = remember(kit, page) {
-                        kit.styleFor(page, base.copy(fontSize = base.fontSize * factor, lineHeight = base.lineHeight * factor))
+                    val style = remember(kit, page, textWidth, textRoom) {
+                        val factor = fitLyric(if (lines[page].text.length > 70) 0.86f else 1f, textRoom, { kit.heightOf(page, base.scaled(it), textWidth) }, { 0 })
+                        kit.styleFor(page, base.scaled(factor))
                     }
                     Box(Modifier.lineInkAlpha(kit, page).breathing(kit, page)) { InkLine(kit, page, style) }
                 }

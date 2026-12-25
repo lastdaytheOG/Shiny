@@ -1,6 +1,10 @@
 
 
 package com.shiny.music
+import com.shiny.music.ui.liquid.shell.openTab
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.calculateEndPadding
 import com.shiny.music.R
 import com.shiny.music.BuildConfig
 import com.shiny.music.ui.component.floatingtabbar.rememberFloatingTabBarScrollConnection
@@ -873,6 +877,13 @@ class MainActivity : ComponentActivity() {
                 val isLandscape = configuration.containerDpSize.width > configuration.containerDpSize.height
 
                 val showRail = isLandscape && !inSearchScreen && currentRoute != "ambient_mode"
+                val sides = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+                val sideInset = if (isLandscape) sides.calculateEndPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) else 0.dp
+                val railSpace = when {
+                    !isLandscape -> 0.dp
+                    showRail -> sides.calculateStartPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) + com.shiny.music.ui.liquid.shell.RailWidth
+                    else -> sides.calculateStartPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
+                }
 
                 val (useFloatingNavBar) = rememberPreference(UseFloatingNavBarKey, defaultValue = true)
 
@@ -1160,13 +1171,7 @@ class MainActivity : ComponentActivity() {
                                             topAppBarScrollBehavior.state.resetHeightOffset()
                                         }
                                     } else {
-                                        navController.navigate(screen.route) {
-                                            popUpTo(navController.graph.startDestinationId) {
-                                                saveState = true
-                                            }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
+                                        navController.openTab(screen.route)
                                     }
                                 }
                             }
@@ -1186,6 +1191,14 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
+                            var lastTabRoute by rememberSaveable { mutableStateOf(Screens.Home.route) }
+                            val matchedRoute = navigationItems.firstOrNull { screen ->
+                                currentRoute == screen.route
+                            }?.route ?: if (currentRoute?.startsWith("search/") == true) Screens.Search.route else null
+                            LaunchedEffect(matchedRoute) {
+                                if (matchedRoute != null) lastTabRoute = matchedRoute
+                            }
+
                             Scaffold(
                                 snackbarHost = { SnackbarHost(snackbarHostState) },
 
@@ -1203,13 +1216,6 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
 
-                                            var lastTabRoute by rememberSaveable { mutableStateOf(Screens.Home.route) }
-                                            val matchedRoute = navigationItems.firstOrNull { screen ->
-                                                currentRoute == screen.route
-                                            }?.route ?: if (currentRoute?.startsWith("search/") == true) Screens.Search.route else null
-                                            LaunchedEffect(matchedRoute) {
-                                                if (matchedRoute != null) lastTabRoute = matchedRoute
-                                            }
                                             val indicatorDragEnabled = liquidSwipeIndex != null && tabScreens.map { it.route } == liquidSwipeRoutes
                                             val indicatorDragStart = if (indicatorDragEnabled) remember(liquidSwipeState, liquidSwipeIndex) {
                                                 { liquidSwipeState.beginDragImmediately(liquidSwipeIndex) }
@@ -1256,6 +1262,7 @@ class MainActivity : ComponentActivity() {
                                                 onAccessoryClick = { playerBottomSheetState.expandSoft() },
                                                 modifier = Modifier
                                                     .align(Alignment.BottomCenter)
+                                                    .padding(start = railSpace, end = sideInset)
                                                     .padding(horizontal = 14.dp)
                                                     .padding(bottom = bottomInset + LiquidChromeBottomMargin)
                                                     .graphicsLayer {
@@ -1303,13 +1310,7 @@ class MainActivity : ComponentActivity() {
                                                         topAppBarScrollBehavior.state.resetHeightOffset()
                                                     }
                                                 } else {
-                                                    navController.navigate(screen.route) {
-                                                        popUpTo(navController.graph.startDestinationId) {
-                                                            saveState = true
-                                                        }
-                                                        launchSingleTop = true
-                                                        restoreState = true
-                                                    }
+                                                    navController.openTab(screen.route, atRoot = true)
                                                 }
                                             }
                                         }
@@ -1326,6 +1327,7 @@ class MainActivity : ComponentActivity() {
                                             LiquidRail(
                                                 items = navigationItems,
                                                 currentRoute = currentRoute,
+                                                highlighted = matchedRoute ?: lastTabRoute,
                                                 onItemClick = onRailItemClick,
                                                 onSearchLongClick = onRailSearchLongClick,
                                             )
