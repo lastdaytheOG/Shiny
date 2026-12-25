@@ -1,5 +1,7 @@
 package com.shiny.music.ui.liquid.screens
 
+import androidx.compose.ui.draw.clipToBounds
+import com.shiny.music.ui.liquid.listMotionAllowed
 import com.shiny.music.models.toMediaMetadata
 
 import androidx.compose.ui.unit.sp
@@ -139,6 +141,7 @@ fun LiquidArtistScreen(
     val menuState = LocalMenuState.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val parallax = listMotionAllowed()
     val playerConnection = actions.playerConnection
     val isPlaying by playerConnection.isPlaying.collectAsState()
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
@@ -252,6 +255,9 @@ fun LiquidArtistScreen(
                         playEnabled = true,
                         onPlay = onPlay,
                         onFollow = onFollow,
+                        scrollOffset = {
+                            if (parallax && listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0
+                        },
                     )
                 }
 
@@ -493,6 +499,7 @@ private fun ArtistHero(
     onInfo: () -> Unit,
     onPlay: () -> Unit,
     onFollow: () -> Unit,
+    scrollOffset: () -> Int,
 ) {
     val heroBackdrop = rememberLayerBackdrop()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -503,18 +510,23 @@ private fun ArtistHero(
                 Modifier
                     .fillMaxWidth()
                     .height(imageHeight)
-                    .layerBackdrop(heroBackdrop),
+                    .layerBackdrop(heroBackdrop)
+                    .clipToBounds(),
             ) {
                 AsyncImage(
                     model = imageUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { translationY = scrollOffset() * 0.4f },
                 )
                 if (videoUrl != null) {
                     com.shiny.music.artistvideo.ArtistVideo(
                         videoUrl = videoUrl,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { translationY = scrollOffset() * 0.4f },
                         onClick = {},
                     )
                 }

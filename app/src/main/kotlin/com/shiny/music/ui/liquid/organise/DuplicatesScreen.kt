@@ -1,5 +1,8 @@
 package com.shiny.music.ui.liquid.organise
 
+import androidx.compose.ui.Modifier
+import com.shiny.music.ui.liquid.listMotionAllowed
+import com.shiny.music.ui.liquid.listRowMotion
 import android.app.Activity
 import android.content.Context
 import android.net.Uri
@@ -111,6 +114,7 @@ fun DuplicatesScreen(navController: NavController, viewModel: DuplicatesViewMode
         deleting = null
         if (removal != null && result.resultCode == Activity.RESULT_OK) viewModel.fileDeleted(removal.song, removal.keep)
     }
+    val moving = listMotionAllowed()
     val canDeleteFiles = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
     LaunchedEffect(message) {
@@ -145,7 +149,7 @@ fun DuplicatesScreen(navController: NavController, viewModel: DuplicatesViewMode
         if (found == null) item(key = "looking") { SettingsNote("Looking…") }
         if (found != null && found.isEmpty()) item(key = "none") { SettingsNote("No duplicates found.") }
         items(found.orEmpty(), key = { it.key }) { group ->
-            SettingsSection(title = group.songs.first().artist) {
+            SettingsSection(title = group.songs.first().artist, modifier = if (moving) listRowMotion() else Modifier) {
                 group.songs.forEachIndexed { index, song ->
                     val removable = if (song.local) canDeleteFiles else song.inLibrary || song.liked
                     SettingsRow(
