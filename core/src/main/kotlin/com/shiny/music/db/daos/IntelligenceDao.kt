@@ -383,6 +383,15 @@ interface IntelligenceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun upsertBeatInfo(info: BeatInfoEntity)
 
+    @Query("SELECT * FROM beat_info WHERE songId = :songId LIMIT 1")
+    suspend fun beatInfo(songId: String): BeatInfoEntity?
+
+    @Query("UPDATE beat_info SET mixOutPointMs = :outroMs WHERE songId = :songId")
+    fun setOutroPoint(songId: String, outroMs: Long)
+
+    @Query("SELECT songId FROM beat_info WHERE mixOutPointMs IS NULL ORDER BY analyzedAt DESC LIMIT :limit")
+    suspend fun songsAwaitingOutro(limit: Int): List<String>
+
     @Query(
         """
         SELECT id AS songId, isLocal AS isLocal FROM song

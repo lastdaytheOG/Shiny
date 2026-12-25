@@ -119,6 +119,7 @@ import com.shiny.music.constants.CrossfadeEnabledKey
 import com.shiny.music.constants.CrossfadeGaplessKey
 import com.shiny.music.constants.CrossfadeTransitionMode
 import com.shiny.music.constants.CrossfadeTransitionModeKey
+import com.shiny.music.db.entities.BeatInfoEntity
 import com.shiny.music.constants.DisableLoadMoreWhenRepeatAllKey
 import android.os.Handler
 import android.os.Looper
@@ -348,6 +349,8 @@ class MusicService :
     private var crossfadeEnabled = false
     private var crossfadeDuration = 5000f
     private var crossfadeGapless = true
+    private var crossfadeSmart = false
+    private var blendTempoRatio = 1f
     private var crossfadeCurveStyle = CrossfadeCurveStyle.EqualPower
     private var crossfadeTriggerJob: Job? = null
 
@@ -1596,27 +1599,29 @@ class MusicService :
                 val rawDuration = prefs[CrossfadeDurationKey] ?: 5f
                 val seconds = when (effectiveMode) {
                     CrossfadeTransitionMode.Off -> 0f
-                    CrossfadeTransitionMode.Auto -> 5f
+                    CrossfadeTransitionMode.Auto -> AUTO_MAX_OVERLAP_SEC
                     CrossfadeTransitionMode.Manual, CrossfadeTransitionMode.SmartBlend -> rawDuration.coerceIn(1f, 20f)
                 }
+                val smart = effectiveMode == CrossfadeTransitionMode.Auto || effectiveMode == CrossfadeTransitionMode.SmartBlend
                 Triple(
                     effectiveMode != CrossfadeTransitionMode.Off,
-                    seconds to curve,
+                    Triple(seconds, curve, smart),
                     prefs[CrossfadeGaplessKey] ?: true,
                 )
             },
             together.state.map { it.active }.distinctUntilChanged()
-        ) { (enabled, durationAndCurve, gapless), inSession ->
+        ) { (enabled, settings, gapless), inSession ->
 
-            Triple(enabled && !inSession, durationAndCurve, gapless)
+            Triple(enabled && !inSession, settings, gapless)
         }
             .distinctUntilChanged()
-            .collect(scope) { (enabled, durationAndCurve, gapless) ->
-                val (durationSec, curve) = durationAndCurve
+            .collect(scope) { (enabled, settings, gapless) ->
+                val (durationSec, curve, smart) = settings
                 crossfadeEnabled = enabled
                 crossfadeDuration = (durationSec * 1000f).coerceAtLeast(1000f)
                 crossfadeCurveStyle = curve
                 crossfadeGapless = gapless
+                crossfadeSmart = smart
                 if (enabled) {
                     scheduleCrossfade()
                 } else {
@@ -5032,14 +5037,20 @@ class MusicService :
         if (triggerTime - player.currentPosition <= 0) return
 
         val targetMediaId = player.currentMediaItem?.mediaId
+        val outgoingDuration = player.duration
 
         crossfadeTriggerJob = scope.launch {
-            if (triggerTime - player.currentPosition <= 0) return@launch
+            val plan = if (crossfadeSmart) smartPlan(outgoingDuration, overlap) else null
+            val blendOverlap = plan?.overlapMs ?: overlap
+            blendTempoRatio = plan?.tempoRatio ?: 1f
+            val planned = plan?.blendStartMs?.takeIf { it > player.currentPosition }
+            val triggerAt = planned ?: (outgoingDuration - blendOverlap)
+            if (triggerAt - player.currentPosition <= 0) return@launch
 
             var prebufferStarted = false
             while (isActive) {
                 if (player.currentMediaItem?.mediaId != targetMediaId) return@launch
-                val remaining = triggerTime - player.currentPosition
+                val remaining = triggerAt - player.currentPosition
                 if (remaining <= 0) break
                 if (!prebufferStarted && remaining <= PREBUFFER_LEAD_MS) {
                     prebufferStarted = true
@@ -5060,9 +5071,28 @@ class MusicService :
                 if (!isActive || !player.isPlaying || player.currentMediaItem?.mediaId != targetMediaId) return@launch
 
                 val remaining = player.duration - player.currentPosition
-                startCrossfade(overlapMs = minOf(overlap, remaining).coerceAtLeast(MIN_BLEND_MS))
+                startCrossfade(overlapMs = minOf(blendOverlap, remaining).coerceAtLeast(MIN_BLEND_MS))
             }
         }
+    }
+
+    private suspend fun smartPlan(outgoingDuration: Long, overlap: Long): TransitionPlan? {
+        val nextIndex = automaticTransitionIndex(player.repeatMode, player.currentMediaItemIndex, player.nextMediaItemIndex)
+        if (nextIndex == C.INDEX_UNSET) return null
+        val outgoingId = player.currentMediaItem?.mediaId ?: return null
+        val incomingId = player.getMediaItemAt(nextIndex).mediaId
+        val dao = database.intelligenceDao
+        fun BeatInfoEntity.timing() = TransitionTiming(
+            bpm = bpm.takeIf { it > 0f },
+            confidence = confidence,
+            outroMs = mixOutPointMs?.takeIf { it > 0L },
+        )
+        return TransitionPlanner.plan(
+            outgoing = dao.beatInfo(outgoingId)?.timing(),
+            incoming = dao.beatInfo(incomingId)?.timing(),
+            maxOverlapMs = overlap,
+            outgoingDurationMs = outgoingDuration,
+        )
     }
 
     private fun isNextItemGapless(): Boolean {
@@ -5254,6 +5284,13 @@ class MusicService :
             val outgoing = currentPlayer
             val incomingItemId = incoming.currentMediaItem?.mediaId
 
+            val tempoRatio = blendTempoRatio
+            blendTempoRatio = 1f
+            val basePlayback = fxPlaybackParameters() ?: PlaybackParameters.DEFAULT
+            if (tempoRatio != 1f) {
+                runCatching { incoming.playbackParameters = PlaybackParameters(basePlayback.speed * tempoRatio, basePlayback.pitch) }
+            }
+
             val incomingStart = try { incoming.currentPosition } catch (e: Exception) { 0L }
             val speed = (try { incoming.playbackParameters.speed } catch (e: Exception) { 1f })
                 .takeIf { it > 0f } ?: 1f
@@ -5323,7 +5360,18 @@ class MusicService :
                     if (progress >= 1f) break
                     delay(BLEND_STEP_MS)
                 }
+                if (tempoRatio != 1f && !abandoned) {
+                    for (step in 1..TEMPO_RAMP_STEPS) {
+                        if (!isActive || player !== incoming) break
+                        val ramped = tempoRatio + (1f - tempoRatio) * (step / TEMPO_RAMP_STEPS.toFloat())
+                        runCatching { incoming.playbackParameters = PlaybackParameters(basePlayback.speed * ramped, basePlayback.pitch) }
+                        delay(TEMPO_RAMP_STEP_MS)
+                    }
+                }
             } finally {
+                if (tempoRatio != 1f && player === incoming) {
+                    runCatching { incoming.playbackParameters = basePlayback }
+                }
 
                 val ownsBlend = fadingPlayer === outgoing
 
@@ -5403,6 +5451,9 @@ class MusicService :
         const val PERSISTENT_AUTOMIX_FILE = "persistent_automix.data"
 
         const val PREBUFFER_LEAD_MS = 8000L
+        private const val AUTO_MAX_OVERLAP_SEC = 8f
+        private const val TEMPO_RAMP_STEPS = 20
+        private const val TEMPO_RAMP_STEP_MS = 60L
 
         const val MIN_BLEND_MS = 1000L
 

@@ -106,7 +106,24 @@ class AudioAnalysisWorker(context: Context, params: WorkerParameters) : Coroutin
             }
         }
         Timber.tag(IntelligenceRepository.TAG).d("audio analysis: %d measured, %d looked at", measured, lookedAt)
+        outroPass(dao)
         Result.success()
+    }
+
+    private suspend fun outroPass(dao: com.shiny.music.db.daos.IntelligenceDao) {
+        val deps = EntryPointAccessors.fromApplication(applicationContext, AudioAnalysisEntryPoint::class.java)
+        for (songId in dao.songsAwaitingOutro(OUTRO_BATCH)) {
+            coroutineContext.ensureActive()
+            val uri = Uri.parse(songId)
+            val localFile = uri.scheme == "content" || uri.scheme == "file"
+            val stored = if (localFile) null else storedCopy(applicationContext, deps, songId)
+            val outro = if (!localFile && stored == null) null else runCatching {
+                AudioDecoder.fullTrack(MAX_TRACK_SECONDS, { coroutineContext.isActive }) { extractor ->
+                    if (stored != null) extractor.setDataSource(stored) else extractor.setDataSource(applicationContext, uri, null)
+                }
+            }.getOrNull()?.let { OutroDetector.outroMs(it, AudioDecoder.FULL_RATE) }
+            dao.setOutroPoint(songId, outro ?: NO_OUTRO)
+        }
     }
 
     companion object {
@@ -137,6 +154,9 @@ class AudioAnalysisWorker(context: Context, params: WorkerParameters) : Coroutin
         private const val BATCH = 25
         private const val PAGE = 200
         private const val MAX_CHECKED = 5_000
+        private const val OUTRO_BATCH = 40
+        private const val MAX_TRACK_SECONDS = 1_200
+        private const val NO_OUTRO = -1L
         private const val NAME = "audio_analysis"
 
         fun schedule(context: Context) {
@@ -233,8 +253,10 @@ object AudioDecoder {
     fun decode(source: MediaDataSource, keepGoing: () -> Boolean = { true }): FloatArray? =
         decode(keepGoing) { it.setDataSource(source) }
 
+    internal const val FULL_RATE = 4_000
+
     internal fun fullTrack(seconds: Int, keepGoing: () -> Boolean, open: (MediaExtractor) -> Unit): FloatArray? =
-        decode(keepGoing, seconds, 4000, open)
+        decode(keepGoing, seconds, FULL_RATE, open)
 
     private fun decode(keepGoing: () -> Boolean, seconds: Int = SECONDS, rate: Int = TARGET_RATE, open: (MediaExtractor) -> Unit): FloatArray? {
         val extractor = MediaExtractor()

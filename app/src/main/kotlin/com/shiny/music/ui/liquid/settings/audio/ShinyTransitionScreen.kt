@@ -55,7 +55,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private const val AutoDurationSec = 5f
+private const val AutoDurationSec = 8f
 private const val MinDurationSec = 1f
 private const val MaxDurationSec = 20f
 
@@ -137,7 +137,7 @@ fun ShinyTransitionScreen(navController: NavController) {
                 Text(
                     text = when (mode) {
                         CrossfadeTransitionMode.Off -> "No overlap between songs"
-                        CrossfadeTransitionMode.Auto -> "Automatic 5s constant-power blend"
+                        CrossfadeTransitionMode.Auto -> "Beat-matched blend, up to 8s, timed to each song's outro"
                         CrossfadeTransitionMode.Manual -> "${effectiveDuration.roundToInt()}s overlap · ${curve.label}"
                         CrossfadeTransitionMode.SmartBlend -> "Smart Blend · ${effectiveDuration.roundToInt()}s · ${curve.label}"
                     },

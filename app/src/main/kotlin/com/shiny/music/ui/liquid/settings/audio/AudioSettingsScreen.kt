@@ -112,7 +112,7 @@ fun AudioSettingsScreen(
 
     val transitionStatus = when (effectiveTransition) {
         CrossfadeTransitionMode.Off -> "Off · Play tracks end to end"
-        CrossfadeTransitionMode.Auto -> "Auto · Smooth 5s overlap"
+        CrossfadeTransitionMode.Auto -> "Auto · Beat-matched, up to 8s"
         CrossfadeTransitionMode.Manual -> "Manual · ${crossfadeDuration.roundToInt()}s · ${crossfadeCurve.label}"
         CrossfadeTransitionMode.SmartBlend -> "Smart Blend · ${crossfadeDuration.roundToInt()}s · ${crossfadeCurve.label}"
     }
