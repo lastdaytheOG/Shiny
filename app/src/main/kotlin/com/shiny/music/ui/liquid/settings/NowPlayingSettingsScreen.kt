@@ -14,6 +14,7 @@ fun NowPlayingSettingsScreen(navController: NavController) {
     var appleCovers by rememberPreference(LiquidPrefs.AppleCovers, true)
     var showVolume by rememberPreference(LiquidPrefs.ShowVolume, true)
     var keepScreenOn by rememberPreference(KeepScreenOn, false)
+    var bestPart by rememberPreference(LiquidPrefs.BestPart, false)
 
     SettingsPage(title = "Now Playing", navController = navController) {
         item(key = "motion") {
@@ -39,6 +40,12 @@ fun NowPlayingSettingsScreen(navController: NavController) {
 
         item(key = "controls") {
             SettingsSection(title = "Controls") {
+                SettingsToggleRow(
+                    title = "Best part",
+                    subtitle = "Jump to the chorus, once per song finish",
+                    checked = bestPart,
+                    onCheckedChange = { bestPart = it },
+                )
                 SettingsToggleRow(
                     title = "Volume slider",
                     checked = showVolume,

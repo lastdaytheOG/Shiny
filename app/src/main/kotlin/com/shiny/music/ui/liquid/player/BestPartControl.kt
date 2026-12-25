@@ -16,6 +16,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shiny.music.LocalPlayerConnection
+import com.shiny.music.ui.liquid.LiquidPrefs
+import com.shiny.music.utils.rememberPreference
+import androidx.media3.common.Player
 import com.shiny.music.lyrics.LyricsUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -49,13 +52,18 @@ internal fun highlightTime(lines: List<Pair<Long, String>>, duration: Long): Lon
 @Composable
 internal fun BestPartControl(duration: Long, position: () -> Long, seek: (Long) -> Unit, preview: (Float?) -> Unit) {
     val connection = LocalPlayerConnection.current ?: return
+    val enabled by rememberPreference(LiquidPrefs.BestPart, false)
+    if (!enabled) return
     val song by connection.mediaMetadata.collectAsState()
     val id = song?.id ?: return
     val lyrics by connection.currentLyrics.collectAsState()
     val raw = lyrics?.takeIf { it.id == id }?.lyrics
     key(id) {
+        var dismissed by remember { mutableStateOf(false) }
+        val playback by connection.playbackState.collectAsState()
+        LaunchedEffect(playback) { if (playback == Player.STATE_ENDED) dismissed = false }
         val audio by produceState<Long?>(null, duration) {
-            kotlinx.coroutines.delay(1200)
+
             value = try {
                 connection.service.audioHighlight(id, duration)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -79,11 +87,12 @@ internal fun BestPartControl(duration: Long, position: () -> Long, seek: (Long) 
         val scope = rememberCoroutineScope()
         var moving by remember { mutableStateOf(false) }
         val ink = if (moving) Color(0xFF8CE8D2) else Color.White
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        if (!dismissed) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Row(
                 Modifier.clip(CircleShape).background(if (moving) Color(0xFF143A35) else Color(0x55000000))
                     .clickable(enabled = !moving) {
                         moving = true
+                        dismissed = true
                         scope.launch {
                             try {
                                 val sweep = launch {

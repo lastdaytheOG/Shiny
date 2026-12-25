@@ -18,6 +18,7 @@ object LiquidPrefs {
 
     /** Lines fill word by word when the provider has word timings. */
     val WordByWord = booleanPreferencesKey("liquidWordByWord")
+    val BestPart = booleanPreferencesKey("liquidBestPart")
 
     val LyricsTextSize = stringPreferencesKey("liquidLyricsTextSize")
     val LyricsTextFont = stringPreferencesKey("liquidLyricsTextFont")
