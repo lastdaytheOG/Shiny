@@ -5,13 +5,24 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import com.shiny.music.eq.audio.CustomEqualizerAudioProcessor
 import com.shiny.music.eq.fx.SoundFxAudioProcessor
+import com.shiny.music.eq.fx.SoundFxEngine
+import com.shiny.music.eq.fx.SoundFxSettings
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class FloatEffectsTest {
     private val rate = 48_000
+
+    @Before
+    fun resetEngine() {
+        SoundFxEngine.update { SoundFxSettings() }
+        SoundFxEngine.setEnabled(false)
+        SoundFxEngine.setOriginal(false)
+        SoundFxEngine.eqHeadroomDb = 0f
+    }
 
     private fun format(encoding: Int, channels: Int = 1) = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW)
         .setPcmEncoding(encoding).setSampleRate(rate).setChannelCount(channels).build()
