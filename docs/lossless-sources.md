@@ -56,12 +56,14 @@ Return HTTP 200 with a JSON object smaller than 1 MiB. Results should include th
 }
 ```
 
-Use `{"tracks":[]}` for a confirmed miss. Return a non-success HTTP status for errors. Shiny checks up to 40 candidates and tries up to two matching files. Audio must be native FLAC with valid STREAMINFO and support HTTP 206 byte ranges with accurate Content-Range and a stable file size. Use a stable strong ETag when available. Authentication is sent to the same HTTPS host and port for playback and downloads.
+Use `{"tracks":[]}` for a confirmed miss. Return a non-success HTTP status for errors. Shiny checks up to 40 candidates and tries up to three matching files. Audio must be native FLAC with valid STREAMINFO and support HTTP 206 byte ranges with accurate Content-Range and a stable file size. Use a stable strong ETag when available. Authentication is sent to the same HTTPS host and port for playback and downloads.
 
 ## How playback works
 
 - Shiny checks eligible local files first. ALAC substitution requires platform support for extracting and decoding ALAC. Music videos and ordinary offline downloads keep their original soundtrack.
-- Server lookups get a head start, followed by custom APIs, then public archives. Priority 1 starts first within each tier. Requests overlap so a slow server cannot block a working one. A provider has 6–10 seconds including retries.
-- Confirmed misses last up to 24 hours per source. **Retry** bypasses a saved miss and provider cooldown. Cached track IDs still require fresh audio verification.
+- Server lookups get a head start, followed by custom APIs, then public archives. Priority 1 starts first within each tier. Requests overlap, and a ready file waits at most 0.8 seconds for a higher-ranked source, or 2.5 seconds for a starred one. A source that already had the song starts at once.
+- Shiny remembers where it found a song for 30 days and checks the audio again each time. Confirmed misses last up to 6 hours per source. If a source times out or is busy, Shiny tries again by itself after about 30 seconds and once more later.
+- Each source is asked with up to four phrases, from exact to simple. Live, remix and other versions are never used in place of the song you played.
+- **Retry** bypasses a saved miss and provider cooldown. Cached track IDs still require fresh audio verification.
 - The quality pill reflects the selected stream. The player checks duration, buffer and playback timing before blending. Different masters may still have different timing. The AudioTrack rate describes audio sent to Android. Hardware and Bluetooth processing can change the final output.
 - On Android 10 and newer, tap **Download Lossless** while a verified stream is available to save it under **Downloads/Shiny**. Leave Shiny running while the transfer completes. Save only recordings you have permission to download.

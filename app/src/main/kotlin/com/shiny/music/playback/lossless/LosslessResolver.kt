@@ -100,7 +100,7 @@ internal class LosslessResolver(
     private val lookups = linkedMapOf<String, Lookup>()
     private val knownDurations = android.util.LruCache<String, Int>(128)
     private val failures = mutableMapOf<String, Long>()
-    private val queueSlot = Semaphore(1)
+    private val queueSlot = Semaphore(2)
     private val activeSlot = Semaphore(1)
 
     @Synchronized
@@ -188,7 +188,7 @@ internal class LosslessResolver(
                     library = songs.mapNotNull {
                         val artist = it.artists.joinToString(";") { a -> a.name }
                         Recording.of(it.song.title, artist, it.song.duration, it.song.albumName.orEmpty()) to it.song.id
-                    }.groupBy { it.first.title.replace(" ", "") }
+                    }.groupBy { it.first.titleKey }
                 }
             }
         }
@@ -210,7 +210,7 @@ internal class LosslessResolver(
 
     override fun local(track: MediaMetadata): List<String> {
         val target = Recording.of(track)
-        val matches = library[target.title.replace(" ", "")].orEmpty().mapNotNull { (row, uri) ->
+        val matches = library[target.titleKey].orEmpty().mapNotNull { (row, uri) ->
             target.score(row)?.let { it to uri }
         }.sortedBy { it.first }.take(3).map { it.second }
         return (listOfNotNull(saved(track.id)) + matches).distinct()
@@ -262,10 +262,10 @@ internal class LosslessResolver(
         lookups[id] = entry
         report(id, FlacStatus.Searching)
         entry.job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val result = (if (queued) queueSlot else activeSlot).withPermit {
+            suspend fun look(forced: Boolean) = (if (queued) queueSlot else activeSlot).withPermit {
                 synchronized(this@LosslessResolver) { entry.running = true }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    search.find(track, { isActive && canStream() && (!queued || preloadAllowed()) }, force, ceilingProvider()) { status, source ->
+                    search.find(track, { isActive && canStream() && (!queued || preloadAllowed()) }, forced, ceilingProvider()) { status, source ->
                         synchronized(this@LosslessResolver) {
                             if (isActive && lookups[id] === entry) {
                                 entry.provider = source
@@ -276,6 +276,19 @@ internal class LosslessResolver(
                         }
                     }
                 }
+            }
+            var result = look(force)
+            for (wait in RETRY_WAITS_MS) {
+                if (result.audio != null || !result.status.isPassing) break
+                synchronized(this@LosslessResolver) {
+                    if (!isActive || lookups[id] !== entry) return@launch
+                    entry.running = false
+                    healthSnapshots.value = search.healthSnapshots.value
+                    report(id, result.status)
+                }
+                delay(wait)
+                if (!canStream()) break
+                result = look(false)
             }
             synchronized(this@LosslessResolver) {
                 if (queued && !preloadAllowed() && lookups[id] === entry) {
@@ -300,6 +313,13 @@ internal class LosslessResolver(
                 }
             }
         }
+    }
+
+    private val FlacStatus.isPassing
+        get() = this == FlacStatus.Timeout || this == FlacStatus.Unavailable || this == FlacStatus.Busy
+
+    private companion object {
+        val RETRY_WAITS_MS = longArrayOf(32_000, 95_000)
     }
 
     private fun Lookup.loading() = prepared == null && job?.isActive == true

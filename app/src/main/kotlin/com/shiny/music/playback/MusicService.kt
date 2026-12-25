@@ -5670,7 +5670,7 @@ class MusicService :
         var firstNextMeta: com.shiny.music.models.MediaMetadata? = null
         var index = currentIndex
         val flacQueue = mutableListOf<com.shiny.music.models.MediaMetadata>()
-        val flacLimit = if (lossless.canStream() && preloadNetworkAllowed()) preloadLimit.coerceIn(1, 2) else 0
+        val flacLimit = if (lossless.canStream() && preloadNetworkAllowed()) preloadLimit.coerceIn(2, 3) else 0
         val count = maxOf(preloadLimit, flacLimit)
         var visited = 0
         while (visited++ < count) {
