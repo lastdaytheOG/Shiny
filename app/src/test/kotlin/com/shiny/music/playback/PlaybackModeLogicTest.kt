@@ -188,4 +188,35 @@ class PlaybackModeLogicTest {
         assertEquals((0 until 6).toSet(), order.toSet())
         assertEquals(6, order.distinct().size)
     }
+
+    @Test
+    fun `autoplay only shows on when repeat lets it work`() {
+        assertTrue(autoplayShowsOn(true, Player.REPEAT_MODE_OFF))
+        assertFalse(autoplayShowsOn(true, Player.REPEAT_MODE_ALL))
+        assertFalse(autoplayShowsOn(true, Player.REPEAT_MODE_ONE))
+        assertFalse(autoplayShowsOn(false, Player.REPEAT_MODE_OFF))
+    }
+
+    @Test
+    fun `one tap on autoplay always changes what it shows`() {
+        for (enabled in listOf(true, false)) for (mode in listOf(Player.REPEAT_MODE_OFF, Player.REPEAT_MODE_ALL, Player.REPEAT_MODE_ONE)) {
+            val before = autoplayShowsOn(enabled, mode)
+            val after = autoplayTapped(enabled, mode)
+            assertEquals(!before, autoplayShowsOn(after.enabled, after.repeatMode))
+        }
+    }
+
+    @Test
+    fun `turning autoplay off drops only the songs it added`() {
+        val upcoming = listOf(3 to "mine", 4 to "auto1", 5 to "mine2", 6 to "auto2")
+        assertEquals(listOf(4, 6), autoplayLeftovers(upcoming, setOf("auto1", "auto2", "played")))
+        assertEquals(emptyList<Int>(), autoplayLeftovers(upcoming, emptySet()))
+    }
+
+    @Test
+    fun `failed autoplay lookups are retried further apart and then stop`() {
+        val waits = (1..5).map { autoplayRetryDelayMs(it)!! }
+        assertEquals(waits.sorted().distinct(), waits)
+        assertEquals(null, autoplayRetryDelayMs(6))
+    }
 }

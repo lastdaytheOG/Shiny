@@ -2206,6 +2206,8 @@ class MusicService :
         queuePageLoadJob = null
         currentQueue = queue
         autoplaySeeds.clear()
+        autoplayAdded.clear()
+        forgetAutoplayFailures()
         queueSessionId.value++
         queuePageStatus.value = QueuePageStatus()
         queueUndo.value = null
@@ -2252,6 +2254,10 @@ class MusicService :
                 }
 
                 originalQueueSize = initialStatus.items.size
+                if (queue is YouTubeQueue && !queue.pagesAreSource && !queue.isListedMix) {
+                    val chosen = queue.preloadItem?.id ?: initialStatus.items.getOrNull(initialStatus.mediaItemIndex)?.mediaId
+                    initialStatus.items.mapNotNullTo(autoplayAdded) { item -> item.mediaId.takeIf { it != chosen } }
+                }
                 if (queue.preloadItem != null) {
 
                     val items = initialStatus.items
@@ -2360,6 +2366,8 @@ class MusicService :
                 if (source || autoplayAllowed()) {
                     val items = if (source) page else personalise(page.filter { it.mediaId !in queuedMediaIds() }, upNextSurface(), queue = queue)
                     if (generation != playQueueGeneration || queue !== currentQueue) return@launch
+                    if (!source && !autoplayAllowed()) return@launch
+                    if (!source) items.mapTo(autoplayAdded) { it.mediaId }
                     appendToQueue(items, if (source) ShufflePlacement.Mixed else ShufflePlacement.End)
                     appended = items.isNotEmpty()
                 }
@@ -2426,6 +2434,41 @@ class MusicService :
 
     private val autoplaySeeds = HashSet<String>()
 
+    private val autoplayAdded = HashSet<String>()
+
+    private var autoplayFailures = 0
+
+    private var autoplayRetryJob: Job? = null
+
+    private fun forgetAutoplayFailures() {
+        autoplayFailures = 0
+        autoplayRetryJob?.cancel()
+        autoplayRetryJob = null
+    }
+
+    private fun retryAutoplayLater() {
+        val wait = autoplayRetryDelayMs(++autoplayFailures) ?: return
+        autoplayRetryJob?.cancel()
+        autoplayRetryJob = scope.launch {
+            delay(wait)
+            continueWhenRunningOut()
+        }
+    }
+
+    private fun dropAutoplaySongs() {
+        val timeline = player.currentTimeline
+        var index = player.currentMediaItemIndex
+        if (autoplayAdded.isEmpty() || together.isFollowing || timeline.isEmpty || index !in 0 until timeline.windowCount) return
+        val upcoming = mutableListOf<Pair<Int, String>>()
+        while (true) {
+            index = timeline.getNextWindowIndex(index, REPEAT_MODE_OFF, player.shuffleModeEnabled)
+            if (index == C.INDEX_UNSET) break
+            upcoming += index to player.getMediaItemAt(index).mediaId
+        }
+        val leftovers = autoplayLeftovers(upcoming, autoplayAdded)
+        if (leftovers.isNotEmpty()) removeQueueItems(leftovers, null)
+    }
+
     private fun nextAutoplaySeed(): com.shiny.music.models.MediaMetadata? {
         for (i in player.mediaItemCount - 1 downTo 0) {
             val metadata = player.getMediaItemAt(i).metadata ?: continue
@@ -2435,12 +2478,13 @@ class MusicService :
         return null
     }
 
-    private class AutoplayFind(val items: List<MediaItem>, val radio: YouTubeQueue?)
+    private class AutoplayFind(val items: List<MediaItem>, val radio: YouTubeQueue?, val reached: Boolean = true)
 
     private suspend fun autoplayCandidates(seed: com.shiny.music.models.MediaMetadata, hideExplicit: Boolean, hideVideos: Boolean): AutoplayFind =
         withContext(Dispatchers.IO) {
             val radio = YouTubeQueue(WatchEndpoint(videoId = seed.id, playlistId = "RDAMVM${seed.id}"), seed)
-            val fromRadio = runCatching { radio.getInitialStatus().items }.getOrDefault(emptyList())
+            val station = runCatching { radio.getInitialStatus().items }
+            val fromRadio = station.getOrDefault(emptyList())
                 .filter { it.mediaId != seed.id }
                 .filterExplicit(hideExplicit).filterVideoSongs(hideVideos)
             if (fromRadio.isNotEmpty()) return@withContext AutoplayFind(fromRadio, radio)
@@ -2460,7 +2504,7 @@ class MusicService :
             }.getOrDefault(emptyList())
                 .filter { it.mediaId != seed.id }
                 .filterExplicit(hideExplicit).filterVideoSongs(hideVideos)
-            AutoplayFind(byArtist, null)
+            AutoplayFind(byArtist, null, reached = station.isSuccess || byArtist.isNotEmpty())
         }
 
     private fun upcomingInPlayOrder(limit: Int): Int {
@@ -2504,6 +2548,7 @@ class MusicService :
                 if (generation != playQueueGeneration || player.currentMetadata?.id != current.id) return@launch
                 if (fresh.isNotEmpty()) {
                     fresh.forEach { upNextOrigins[it.id] = UpNextOrigin(RecSurface.OfflineAutoplay, CandidateSource.OnDevice.name) }
+                    fresh.mapTo(autoplayAdded) { it.id }
                     appendToQueue(fresh.map { it.toMediaItem() }, ShufflePlacement.End)
                     updateQueuePageStatus()
                 }
@@ -2549,6 +2594,7 @@ class MusicService :
                     val items = if (source) page else personalise(page.filter { it.mediaId !in queuedMediaIds() }, upNextSurface(), queue = queue)
                     if (!requestIsCurrent() || generation != playQueueGeneration || queue !== currentQueue) return@launch
                     if (items.isEmpty()) break
+                    if (!source) items.mapTo(autoplayAdded) { it.mediaId }
                     appendToQueue(items, if (source) ShufflePlacement.Mixed else ShufflePlacement.End)
                     updateQueuePageStatus()
                 }
@@ -2557,6 +2603,7 @@ class MusicService :
                     !current.id.isLocalMediaId() && isNetworkConnected.value
                 ) {
                     var added = false
+                    var unreachable = false
                     var tries = 0
 
                     while (!added && tries++ < 4 && requestIsCurrent() && generation == playQueueGeneration) {
@@ -2564,12 +2611,18 @@ class MusicService :
                         autoplaySeeds += seed.id
                         val found = autoplayCandidates(seed, hideExplicit, hideVideos)
                         if (!requestIsCurrent() || generation != playQueueGeneration) return@launch
+                        if (!found.reached) {
+                            autoplaySeeds -= seed.id
+                            unreachable = true
+                            break
+                        }
                         val queued = queuedMediaIds()
                         val offered = found.items.filter { it.mediaId !in queued }.distinctBy { it.mediaId }
                         val usable = personalise(offered, RecSurface.Autoplay, seed = seed)
                         val fresh = usable.take(minimum + 5 - upcoming())
                         if (!requestIsCurrent() || generation != playQueueGeneration) return@launch
                         if (fresh.isEmpty()) continue
+                        fresh.mapTo(autoplayAdded) { it.mediaId }
                         appendToQueue(fresh, ShufflePlacement.End)
                         added = true
 
@@ -2582,12 +2635,23 @@ class MusicService :
                         }
                         updateQueuePageStatus()
                     }
-                    if (!added) autoplayFoundNothingFor = current.id
+                    when {
+                        added -> forgetAutoplayFailures()
+                        unreachable -> retryAutoplayLater()
+                        else -> autoplayFoundNothingFor = current.id
+                    }
                 }
             } finally {
                 fillingUpNext = false
             }
         }
+    }
+
+    fun toggleAutoplay(): Boolean {
+        val choice = autoplayTapped(cachedAutoLoadMore, player.repeatMode)
+        if (player.repeatMode != choice.repeatMode) player.repeatMode = choice.repeatMode
+        setAutoplayEnabled(choice.enabled)
+        return choice.enabled
     }
 
     fun setAutoplayEnabled(enabled: Boolean) {
@@ -2601,8 +2665,16 @@ class MusicService :
         if (cachedAutoLoadMore == enabled) return
         cachedAutoLoadMore = enabled
         autoplayRequestVersion++
+        if (enabled) {
+            autoplayFoundNothingFor = null
+            forgetAutoplayFailures()
+            loadQueuePageIfRunningLow()
+            continueWhenRunningOut()
+        } else {
+            autoplayRetryJob?.cancel()
+            dropAutoplaySongs()
+        }
         updateQueuePageStatus()
-        if (enabled) continueWhenRunningOut()
     }
 
     fun startRadioSeamlessly() {
@@ -2794,6 +2866,7 @@ class MusicService :
 
     fun playNext(items: List<MediaItem>) {
         if (items.isEmpty()) return
+        items.forEach { autoplayAdded -= it.mediaId }
         if (player.mediaItemCount == 0 || player.playbackState == STATE_IDLE) {
             detachFromSourceQueue()
             player.setMediaItems(items)
@@ -2807,6 +2880,7 @@ class MusicService :
     }
 
     fun addToQueue(items: List<MediaItem>) {
+        items.forEach { autoplayAdded -= it.mediaId }
         if (items.isEmpty()) return
         removeQueuedDuplicatesOf(items)
         appendToQueue(items, ShufflePlacement.End)
@@ -2903,6 +2977,7 @@ class MusicService :
     fun moveUpcoming(mediaIndex: Int, toUpcomingSlot: Int) {
         val current = player.currentMediaItemIndex
         if (mediaIndex !in 0 until player.mediaItemCount || mediaIndex == current) return
+        autoplayAdded -= player.getMediaItemAt(mediaIndex).mediaId
         if (player.shuffleModeEnabled) {
             val order = currentPlayOrder()
             if (order.isEmpty()) return
@@ -3466,6 +3541,10 @@ class MusicService :
 
         cachedRepeatMode = repeatMode
         updateNotification()
+        if (repeatMode == REPEAT_MODE_OFF) {
+            loadQueuePageIfRunningLow()
+            continueWhenRunningOut()
+        }
         updateQueuePageStatus()
         scope.launch {
             dataStore.edit { settings ->

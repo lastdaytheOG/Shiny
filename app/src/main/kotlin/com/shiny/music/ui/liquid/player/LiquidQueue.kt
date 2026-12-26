@@ -1,5 +1,9 @@
 package com.shiny.music.ui.liquid.player
 
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.WindowInsets
+import com.shiny.music.playback.autoplayShowsOn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -29,7 +33,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.constrainHeight
@@ -154,9 +157,10 @@ fun LiquidQueuePane(
     val shuffle by playerConnection.shuffleModeEnabled.collectAsState()
     val repeatMode by playerConnection.repeatMode.collectAsState()
     val (autoplay, setAutoplay) = rememberPreference(AutoLoadMoreKey, defaultValue = true)
+    val autoplayOn = autoplayShowsOn(autoplay, repeatMode)
     val haptic = LocalHapticFeedback.current
 
-    LaunchedEffect(currentIndex, windows.size, autoplay, enabled) {
+    LaunchedEffect(currentIndex, windows.size, autoplay, repeatMode, enabled) {
         if (autoplay && enabled) playerConnection.service.ensureUpNext(25)
     }
 
@@ -321,19 +325,17 @@ fun LiquidQueuePane(
             QueueModes(
                 shuffle = shuffle,
                 repeatMode = repeatMode,
-                autoplay = autoplay,
+                autoplay = autoplayOn,
                 compact = compact,
                 onShuffle = { if (enabled) playerConnection.player.shuffleModeEnabled = !shuffle },
                 onRepeat = { if (enabled) playerConnection.player.repeatMode = nextRepeatMode(repeatMode) },
                 onAutoplay = {
-                    val next = !autoplay
-                    playerConnection.service.setAutoplayEnabled(next)
-                    setAutoplay(next)
+                    if (enabled) setAutoplay(playerConnection.service.toggleAutoplay())
                 },
             )
             QueueHeading(
                 title = stringResource(
-                    if (autoplay && upcoming.isEmpty()) R.string.liquid_continue_playing else R.string.liquid_playing_next,
+                    if (autoplayOn && upcoming.isEmpty()) R.string.liquid_continue_playing else R.string.liquid_playing_next,
                 ),
                 summary = if (summary.count > 0) {
                     listOfNotNull(
@@ -413,13 +415,12 @@ fun LiquidQueuePane(
                     }
                 }
 
-                if (!autoplay && !pageStatus.isLoading && !pageStatus.hasMore && upcoming.size <= renderCount) {
+                if (!autoplayOn && (upcoming.isEmpty() || repeatMode == Player.REPEAT_MODE_OFF) && !pageStatus.isLoading && !pageStatus.hasMore && upcoming.size <= renderCount) {
                     item(key = "queue_autoplay_off") {
                         AutoplayOffNote(
                             ended = upcoming.isEmpty(),
                             onTurnOn = {
-                                playerConnection.service.setAutoplayEnabled(true)
-                                setAutoplay(true)
+                                if (enabled) setAutoplay(playerConnection.service.toggleAutoplay())
                             },
                         )
                     }
@@ -446,8 +447,12 @@ fun LiquidQueuePane(
             exit = fadeOut(tween(PlayerMotion.Press)) + slideOutVertically(tween(PlayerMotion.Small)) { it / 2 },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = PlayerSpace.m),
+                .padding(
+                    bottom = maxOf(
+                        contentPadding.calculateBottomPadding(),
+                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + PlayerSpace.m,
+                    ),
+                ),
         ) {
             val shown = remember { mutableStateOf(undo) }
             undo?.let { shown.value = it }

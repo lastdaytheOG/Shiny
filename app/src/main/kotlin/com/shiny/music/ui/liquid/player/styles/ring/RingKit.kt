@@ -1,5 +1,10 @@
 package com.shiny.music.ui.liquid.player.styles.ring
 
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.material.icons.rounded.AllInclusive
+import com.shiny.music.utils.rememberPreference
+import com.shiny.music.constants.AutoLoadMoreKey
+import com.shiny.music.playback.autoplayShowsOn
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import android.graphics.Shader
@@ -315,6 +320,7 @@ fun BoxScope.StyleMenu(
         val connection = LocalPlayerConnection.current
         val shuffle = connection?.shuffleModeEnabled?.collectAsState()?.value == true
         val repeat = connection?.repeatMode?.collectAsState()?.value ?: Player.REPEAT_MODE_OFF
+        val (autoplay, setAutoplay) = rememberPreference(AutoLoadMoreKey, true)
         val rows = buildList {
             if (onLyrics != null) add(MenuItem("Lyrics", Icons.Rounded.Lyrics, active = lyricsActive) { onOpenChange(false); onLyrics() })
             if (onQueue != null) add(MenuItem("Queue", Icons.AutoMirrored.Rounded.QueueMusic, active = queueActive) { onOpenChange(false); onQueue() })
@@ -338,10 +344,18 @@ fun BoxScope.StyleMenu(
                     )
                 }
             }
+            if (connection != null) {
+                add(MenuItem("Autoplay", Icons.Rounded.AllInclusive, active = autoplayShowsOn(autoplay, repeat)) {
+                    setAutoplay(connection.service.toggleAutoplay())
+                })
+            }
             add(MenuItem("Other menu", Icons.Rounded.MoreHoriz) { onOpenChange(false); onOtherMenu() })
             add(MenuItem("Edit player", Icons.Rounded.Tune) { onOpenChange(false); onEditPlayer() })
         }
-        val itemGap = 10.dp
+        val room = LocalConfiguration.current.screenHeightDp.dp - edge - buttonSize - 12.dp
+        val step = (room / rows.size).coerceIn(36.dp, buttonSize + 16.dp)
+        val itemGap = (step - buttonSize - 6.dp).coerceIn(4.dp, 10.dp)
+        val circle = minOf(buttonSize + 6.dp, step - itemGap)
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -376,7 +390,7 @@ fun BoxScope.StyleMenu(
                         letterSpacing = (-0.05).em,
                         fontFamily = RingFont,
                     )
-                    StyleCircle(icon = item.icon, tones = tones, size = buttonSize + 6.dp, onClick = item.onClick, pill = pill, active = item.active)
+                    StyleCircle(icon = item.icon, tones = tones, size = circle, onClick = item.onClick, pill = pill, active = item.active)
                 }
             }
         }

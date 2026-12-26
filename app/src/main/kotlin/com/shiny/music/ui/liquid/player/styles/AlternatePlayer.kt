@@ -179,9 +179,10 @@ internal fun AlternatePlayer(style: PlayerStyle, sheet: BottomSheetState, navCon
                         fullBleed = true,
                     )
                     StyleMode.Queue -> LiquidQueuePane(
-                        contentPadding = padding,
+                        contentPadding = if (posterLike) padding else PaddingValues(top = statusTop + 72.dp, bottom = 16.dp),
                         nestedScrollConnection = paneNestedScroll,
                         backdrop = null,
+                        modifier = Modifier.padding(bottom = if (posterLike) 0.dp else navBottom + StyleRowHeight + 8.dp),
                         compact = true,
                     )
                     StyleMode.Stage -> Unit

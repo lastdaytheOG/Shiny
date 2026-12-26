@@ -30,6 +30,20 @@ internal fun isCurrentAutoplayRequest(
     currentVersion: Long,
 ): Boolean = enabled && requestVersion == currentVersion
 
+internal fun autoplayShowsOn(enabled: Boolean, repeatMode: Int): Boolean =
+    enabled && repeatMode == Player.REPEAT_MODE_OFF
+
+internal data class AutoplayChoice(val enabled: Boolean, val repeatMode: Int)
+
+internal fun autoplayTapped(enabled: Boolean, repeatMode: Int): AutoplayChoice =
+    AutoplayChoice(enabled = !autoplayShowsOn(enabled, repeatMode), repeatMode = Player.REPEAT_MODE_OFF)
+
+internal fun autoplayLeftovers(upcoming: List<Pair<Int, String>>, added: Set<String>): List<Int> =
+    upcoming.filter { (_, id) -> id in added }.map { it.first }
+
+internal fun autoplayRetryDelayMs(failures: Int): Long? =
+    if (failures in 1..5) 8_000L shl (failures - 1) else null
+
 internal const val QUEUE_PAGE_LOAD_BELOW = 5
 
 internal fun canLoadQueuePage(
