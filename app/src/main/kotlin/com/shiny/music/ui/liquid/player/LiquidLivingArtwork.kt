@@ -133,7 +133,7 @@ fun LivingArtwork(
                 // Each shape falls back to its own plain file, never to the other shape cut down
                 // to fit: a portrait clip in the square, or the square one hung as the poster.
                 fallbackUrl = if (portrait != null) motion.tallVideoUrl else motion.videoUrl,
-                sharpFor = coverPx,
+                sharpFor = if (tall && portrait == null) maxOf(coverPx.width, coverPx.height).let { IntSize(it, it) } else coverPx,
                 isPlaying = animate,
                 modifier = Modifier.fillMaxSize(),
                 onFirstFrame = { videoRendered = true },

@@ -158,6 +158,33 @@ class AppearanceModelTest {
     }
 
     @Test
+    fun `the stored names stay put under the names people see`() {
+        assertEquals("Poster", ArtworkPresentation.Card.title)
+        assertEquals("Full screen", ArtworkPresentation.valueOf("Poster").title)
+    }
+
+    @Test
+    fun `a square cover is trimmed evenly at the sides for full screen`() {
+        assertEquals(CoverCrop(100, 800), coverCrop(1000, 1000, FullScreenCoverAspect))
+        assertEquals(CoverCrop(352, 576), coverCrop(1280, 720, FullScreenCoverAspect))
+    }
+
+    @Test
+    fun `portrait artwork is never trimmed`() {
+        assertEquals(CoverCrop(0, 1078), coverCrop(1078, 1438, 1078f / 1438f))
+        assertEquals(CoverCrop(0, 144), coverCrop(144, 192, 0.749f))
+        assertEquals(CoverCrop(0, 0), coverCrop(0, 0, FullScreenCoverAspect))
+    }
+
+    @Test
+    fun `a trimmed cover ends its dissolve where portrait artwork does`() {
+        val square = posterMelt(posterCoverHeight(1080f, 2400f, FullScreenCoverAspect), titleTop = 1380f, gap = 30f)
+        val tall = posterMelt(posterCoverHeight(1080f, 2400f, 0.75f), titleTop = 1380f, gap = 30f)
+        assertEquals(1350f, square.end, 0.5f)
+        assertEquals(tall.end, square.end, 0.5f)
+    }
+
+    @Test
     fun `on a tall screen the poster dissolves over the last part of the cover itself`() {
         // 1080 wide, title far below the cover: the dissolve ends on the cover's bottom edge.
         val melt = posterMelt(coverSide = 1080f, titleTop = 1500f, gap = 26f)

@@ -76,6 +76,7 @@ private fun ytImgVariantFor(requested: Int): String = when {
  * like a tile, several times the pixels a 50 dp row can show.
  */
 private fun googleSizeFor(requested: Int): Int = when {
+    requested > 1200 -> 1440
     requested >= 1000 -> 1200
     requested in 1..240 -> 226
     requested > 544 -> 720

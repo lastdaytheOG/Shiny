@@ -158,6 +158,7 @@ import com.shiny.music.ui.player.playerArtworkAnchor
 import com.shiny.music.ui.player.rememberPlayerBackdrop
 import com.shiny.music.ui.player.PlayerBackdrop
 import com.shiny.music.ui.liquid.appearance.ArtworkPresentation
+import com.shiny.music.ui.liquid.appearance.FullScreenCoverAspect
 import com.shiny.music.ui.liquid.appearance.Atmosphere
 import com.shiny.music.ui.liquid.appearance.LocalShinyAppearance
 import com.shiny.music.ui.liquid.appearance.atmosphereSaturation
@@ -521,7 +522,10 @@ private fun NowPlaying(
     }
     // A cover is asked for at about the number of pixels it covers: fewer would be drawn
     // enlarged, and more cannot be shown.
-    val coverPx = remember(screenPx) { ArtworkMatcher.sizeFor(screenPx) }
+    val portrait = LocalConfiguration.current.let { it.screenWidthDp <= it.screenHeightDp }
+    val fullScreen = posterChosen && portrait
+    val coverSide = if (fullScreen) (screenPx / FullScreenCoverAspect).roundToInt() else screenPx
+    val coverPx = remember(coverSide) { ArtworkMatcher.sizeFor(coverSide) }
 
     // ---- Apple's artwork (see the artwork package) -----------------------------------------
     // The song's own artwork is what shows first, always. A song that only has a music
@@ -540,37 +544,24 @@ private fun NowPlaying(
     )
     // The Poster hangs an album's portrait artwork edge to edge: the picture Apple made for
     // the head of a phone, in its own shape, at the screen's own pixels, with its clip playing
-    // over its still. Only that. A square sleeve was never made to stand there (hung that way
-    // its foot has to be dissolved, and a cover is drawn to its edges), so a song whose album
-    // has no portrait artwork keeps the card, exactly as with the Poster off. Until the
-    // portrait artwork is ready the stage is the card too, and the change from one to the
-    // other is a short dip of the whole stage rather than a jump.
-    val portrait = LocalConfiguration.current.let { it.screenWidthDp <= it.screenHeightDp }
+    // over its still. A song whose album has none, or whose portrait artwork is still on its
+    // way, hangs its square cover in the same place, so the player never changes shape.
     val stageMotion = rememberMotionArtwork(
         metadata,
-        enabled = posterChosen && !appearance.softPlayer && portrait && !dataSaver && (motionVideoPref || appleCoversPref),
+        enabled = fullScreen && !appearance.softPlayer && !dataSaver && (motionVideoPref || appleCoversPref),
     )
-    val tallReady = rememberTallPoster(stageMotion, enabled = posterChosen && portrait, widthPx = screenPx)
-    var tallPoster by remember(metadata?.id) { mutableStateOf(tallReady) }
-    val stageDip = remember { Animatable(1f) }
-    LaunchedEffect(tallReady, metadata?.id) {
-        if (tallReady != tallPoster) {
-            stageDip.animateTo(0f, tween(200))
-            tallPoster = tallReady
-        }
-        // Always back up, whatever interrupted the way down.
-        if (stageDip.value < 1f) stageDip.animateTo(1f, tween(340))
-    }
+    val tallPoster = rememberTallPoster(stageMotion, enabled = fullScreen, widthPx = screenPx)
     // The portrait artwork is known of but its picture has not arrived yet. Not waited for for
-    // ever: a picture that will not load leaves the card, and the card its own clip.
+    // ever: a picture that will not load leaves the square cover.
     var posterPatience by remember(metadata?.id) { mutableStateOf(true) }
     LaunchedEffect(metadata?.id) {
         delay(4_000)
         posterPatience = false
     }
-    val awaitingPoster = posterChosen && portrait && posterPatience && tallPoster == null && stageMotion?.tallAnimated != null
+    val awaitingPoster = fullScreen && posterPatience && tallPoster == null && stageMotion?.tallAnimated != null
     val stageCover = tallPoster ?: appleCover
-    val hiRes = remember(artUrl, stageCover) { stageCover?.large ?: artUrl?.resize(1080, 1080) }
+    val ownPx = if (fullScreen) maxOf(coverSide, 1080) else 1080
+    val hiRes = remember(artUrl, stageCover, ownPx) { stageCover?.large ?: artUrl?.resize(ownPx, ownPx) }
     // What the stage's colours are read from: the cover that is actually on it.
     val stageArtUrl = stageCover?.small ?: artUrl
 
@@ -581,8 +572,7 @@ private fun NowPlaying(
     val artworkBackdrop = rememberNowPlayingBackdrop(stageArtUrl)
     val glowColor = rememberArtworkGlowColor(artworkBackdrop, appearance.glow)
 
-    // The poster is the album's portrait artwork; without it the stage is the card.
-    val wantsPoster = appearance.softPlayer || (posterChosen && tallPoster != null)
+    val wantsPoster = appearance.softPlayer || fullScreen
     // Light spilling past the cover's edge only means anything while the cover has an edge.
     val glowStrength = if (wantsPoster) 0f else appearance.glow.strength
 
@@ -631,7 +621,7 @@ private fun NowPlaying(
         val poster = wantsPoster && width <= height
         // The alternate cover has a cinematic 4:5 header; an actual portrait cover keeps
         // its natural aspect in Shiny's Poster look.
-        val posterAspect = if (appearance.softPlayer) 0.8f else tallPoster?.aspect ?: 1f
+        val posterAspect = if (appearance.softPlayer) 0.8f else tallPoster?.aspect ?: FullScreenCoverAspect
         val posterRect = remember(width, height, posterAspect, density) {
             with(density) { Rect(0f, 0f, width.toPx(), posterCoverHeight(width.toPx(), height.toPx(), posterAspect)) }
         }
@@ -648,9 +638,11 @@ private fun NowPlaying(
                     controls - (6.dp + PosterTitleHeight).toPx()
                 }
             }
-            remember(widthPx, heightPx, titleTop, posterRect, density) {
+            val squareCover = tallPoster == null && !appearance.softPlayer
+            remember(widthPx, heightPx, titleTop, posterRect, squareCover, density) {
                 val melt = posterMelt(coverSide = posterRect.height, titleTop = titleTop, gap = with(density) { 10.dp.toPx() })
-                PosterGeometry(widthPx, heightPx, posterRect.height, melt.start, melt.end, titleTop)
+                val coverBottom = if (squareCover) squareCoverBottom(posterRect.height, widthPx) else posterRect.height
+                PosterGeometry(widthPx, heightPx, coverBottom, melt.start, melt.end, titleTop)
             }
         } else {
             null
@@ -661,6 +653,7 @@ private fun NowPlaying(
             atmosphere = appearance.atmosphere,
             amoled = appearance.amoled,
             enabled = posterChosen,
+            aspect = posterAspect,
         )
         // Both read in the draw phase only. The ground is there as soon as it has been made,
         // and leaves with the stage when the lyrics or the queue take over. The veil waits
@@ -670,7 +663,7 @@ private fun NowPlaying(
         val posterPresence = animateFloatAsState(if (poster && posterStage.ready) 1f else 0f, tween(380), label = "posterPresence")
         val posterSettle = animateFloatAsState(if (sheet.isExpanded) 1f else 0f, tween(420), label = "posterSettle")
         val posterGroundAlpha = remember(posterPresence) {
-            { posterPresence.value * stageDip.value * (1f - modeProgress.value * 2.4f).coerceIn(0f, 1f) }
+            { posterPresence.value * (1f - modeProgress.value * 2.4f).coerceIn(0f, 1f) }
         }
         val posterVeilAlpha = remember(posterGroundAlpha, posterSettle) {
             { posterGroundAlpha() * posterSettle.value }
@@ -858,7 +851,7 @@ private fun NowPlaying(
                             .padding(horizontal = 28.dp)
                             .graphicsLayer {
                                 val p = modeProgress.value
-                                alpha = (1f - p * 2.2f).coerceIn(0f, 1f) * stageDip.value
+                                alpha = (1f - p * 2.2f).coerceIn(0f, 1f)
                                 translationY = -24.dp.toPx() * p
                             },
                     )
@@ -999,7 +992,7 @@ private fun NowPlaying(
                 },
                 // The picture changing to Apple's sharper cover eases from the one it replaces.
                 dissolve = poster || appleCover != null,
-                coverAlpha = { stageDip.value * queueHeaderAlpha() },
+                coverAlpha = queueHeaderAlpha,
                 onTap = { if (mode != NowPlayingMode.Stage) mode = NowPlayingMode.Stage },
                 swipe = coverSwipe,
                 revealedByRight = if (carouselOn) neighbours.second else null,
@@ -1030,7 +1023,7 @@ private fun NowPlaying(
                         .size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
                         .graphicsLayer {
                             translationX = coverSwipe.value
-                            alpha = stageDip.value * queueHeaderAlpha()
+                            alpha = queueHeaderAlpha()
                         }
                         .clip(RoundedCornerShape(if (poster) 0.dp else 12.dp * com.shiny.music.ui.liquid.customize.CustomizeLook.coverScale))
                 ) {
@@ -1125,8 +1118,7 @@ private fun NowPlaying(
                         },
                         modifier = Modifier
                             .graphicsLayer {
-                                // With the cover, through the change between card and poster.
-                                alpha = stageAlpha() * stageDip.value
+                                alpha = stageAlpha()
                                 translationY = -24.dp.toPx() * modeProgress.value
                             },
                     )

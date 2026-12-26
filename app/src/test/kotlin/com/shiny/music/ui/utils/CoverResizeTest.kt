@@ -20,6 +20,8 @@ class CoverResizeTest {
         assertEquals("$bare=w500-h500", cover.resize(241, 241))
         assertEquals("$bare=w500-h500", cover.resize(544, 544))
         assertEquals("$bare=w1200-h1200", cover.resize(1080, 1080))
+        assertEquals("$bare=w1200-h1200", cover.resize(1200, 1200))
+        assertEquals("$bare=w1440-h1440", cover.resize(1350, 1350))
     }
 
     @Test

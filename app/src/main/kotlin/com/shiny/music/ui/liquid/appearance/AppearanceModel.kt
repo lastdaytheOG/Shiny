@@ -34,17 +34,28 @@ enum class Atmosphere {
  * are the same objects in the same places in both, and playback is not in this file's reach
  * at all.
  */
-enum class ArtworkPresentation {
+enum class ArtworkPresentation(val title: String, val blurb: String) {
     /** The cover as a square on a field of its own colour. Shiny as it ships. */
-    Card,
+    Card("Poster", "The cover as a card, moving when the album has moving artwork"),
 
     /**
      * An album's portrait artwork, edge to edge at the head of Now Playing, in its own shape:
      * never cropped, never stretched, never enlarged. Its foot goes out of focus into a field
      * of its own colours, which carries on down the screen under the title and the controls.
-     * An album without portrait artwork keeps the [Card]: a square sleeve is not hung this way.
+     * An album without portrait artwork hangs its square cover in the same place, trimmed at
+     * the sides to [FullScreenCoverAspect].
      */
-    Poster,
+    Poster("Full screen", "The artwork fills the screen on every song, moving when the album has moving artwork"),
+}
+
+const val FullScreenCoverAspect = 0.8f
+
+data class CoverCrop(val left: Int, val width: Int)
+
+fun coverCrop(width: Int, height: Int, aspect: Float): CoverCrop {
+    if (width <= 0 || height <= 0 || width <= height * aspect * 1.02f) return CoverCrop(0, width)
+    val kept = (height * aspect).toInt().coerceIn(1, width)
+    return CoverCrop((width - kept) / 2, kept)
 }
 
 /** The whole Now Playing look: Shiny's own, or an artwork-led alternate player. */

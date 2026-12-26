@@ -1,5 +1,16 @@
 package com.shiny.music.ui.liquid.customize
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import com.shiny.music.ui.liquid.appearance.ArtworkPresentation
+import com.shiny.music.ui.liquid.appearance.FullScreenCoverAspect
+import com.shiny.music.ui.liquid.appearance.posterMelt
+import com.shiny.music.ui.liquid.player.PosterGeometry
+import com.shiny.music.ui.liquid.player.rememberPosterStage
+import com.shiny.music.ui.liquid.player.squareCoverBottom
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -266,7 +277,38 @@ private fun ShinyActualStagePreview(song: StyleSong, modifier: Modifier, animate
     BoxWithConstraints(modifier.fillMaxSize()) {
         val w = maxWidth
         val h = maxHeight
+        val appearance = LocalShinyAppearance.current
+        val fullScreen = appearance.artwork == ArtworkPresentation.Poster && !song.artwork.isNullOrBlank()
+        var titleTop by remember { mutableFloatStateOf(0f) }
         NowPlayingBackground(backdrop = backdrop, playing = false, modifier = Modifier.fillMaxSize())
+        if (fullScreen) {
+            val widthPx = constraints.maxWidth
+            val heightPx = constraints.maxHeight
+            val geometry = remember(widthPx, heightPx, titleTop) {
+                if (titleTop <= 0f) return@remember null
+                val cover = widthPx / FullScreenCoverAspect
+                val melt = posterMelt(cover, titleTop, gap = with(density) { 10.dp.toPx() })
+                PosterGeometry(widthPx, heightPx, squareCoverBottom(cover, widthPx), melt.start, melt.end, titleTop)
+            }
+            val stage = rememberPosterStage(
+                artworkUrl = song.artwork,
+                geometry = geometry,
+                atmosphere = appearance.atmosphere,
+                amoled = appearance.amoled,
+                enabled = true,
+                aspect = FullScreenCoverAspect,
+            )
+            val sidePx = (widthPx / FullScreenCoverAspect).roundToInt()
+            Box(Modifier.fillMaxSize().drawBehind { with(stage) { drawPosterGround(1f) } })
+            Artwork(
+                model = song.artwork?.resize(sidePx, sidePx),
+                shape = RoundedCornerShape(0.dp),
+                hairline = false,
+                scaleCorners = false,
+                modifier = Modifier.fillMaxWidth().height(w / FullScreenCoverAspect),
+            )
+            Box(Modifier.fillMaxSize().drawBehind { with(stage) { drawPosterVeil(1f) } })
+        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -292,7 +334,9 @@ private fun ShinyActualStagePreview(song: StyleSong, modifier: Modifier, animate
                         scaleY = scaleX
                     },
             ) {
-                if (!song.artwork.isNullOrBlank()) {
+                if (fullScreen) {
+                    Unit
+                } else if (!song.artwork.isNullOrBlank()) {
                     Artwork(
                         model = song.artwork?.resize(coverPx, coverPx),
                         shape = coverShape,
@@ -307,6 +351,7 @@ private fun ShinyActualStagePreview(song: StyleSong, modifier: Modifier, animate
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .onGloballyPositioned { titleTop = it.positionInParent().y }
                     .padding(horizontal = 28.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

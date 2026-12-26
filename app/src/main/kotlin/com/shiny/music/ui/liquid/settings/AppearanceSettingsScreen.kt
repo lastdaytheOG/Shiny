@@ -275,7 +275,8 @@ fun AppearanceSettingsScreen(navController: NavController) {
                     title = "Artwork",
                     options = ArtworkPresentation.entries,
                     selected = artworkPresentation,
-                    label = { it.name },
+                    label = { it.title },
+                    optionSubtitle = { it.blurb },
                     onSelect = { choice ->
                         logAppearance("Artwork presentation = $choice")
                         artworkPresentation = choice

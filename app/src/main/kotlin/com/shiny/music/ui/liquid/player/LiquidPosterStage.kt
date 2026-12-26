@@ -27,6 +27,7 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import com.shiny.music.ui.liquid.appearance.Atmosphere
 import com.shiny.music.ui.liquid.appearance.PosterMelt
+import com.shiny.music.ui.liquid.appearance.coverCrop
 import com.shiny.music.ui.liquid.appearance.posterDepthRichness
 import com.shiny.music.ui.liquid.appearance.posterFootScrim
 import com.shiny.music.ui.liquid.appearance.posterMeltAt
@@ -94,16 +95,20 @@ private val posterSources = object : LinkedHashMap<String, PosterSource>(8, 0.75
  * back to nothing between songs. Does no work at all unless [enabled].
  */
 @Composable
-internal fun rememberPosterSource(artworkUrl: String?, enabled: Boolean): State<PosterSource?> {
+internal fun rememberPosterSource(artworkUrl: String?, enabled: Boolean, aspect: Float): State<PosterSource?> {
     val context = LocalContext.current
     val state = remember { mutableStateOf<PosterSource?>(null) }
-    LaunchedEffect(artworkUrl, enabled) {
+    LaunchedEffect(artworkUrl, enabled, aspect) {
         if (!enabled) {
             state.value = null
             return@LaunchedEffect
         }
-        if (artworkUrl == null) return@LaunchedEffect
-        synchronized(posterSources) { posterSources[artworkUrl] }?.let {
+        if (artworkUrl == null) {
+            state.value = neutralSource(aspect)
+            return@LaunchedEffect
+        }
+        val key = "$aspect|$artworkUrl"
+        synchronized(posterSources) { posterSources[key] }?.let {
             state.value = it
             return@LaunchedEffect
         }
@@ -116,16 +121,25 @@ internal fun rememberPosterSource(artworkUrl: String?, enabled: Boolean): State<
                 .build()
             val bitmap = runCatching { context.imageLoader.execute(request) }.getOrNull()?.image?.toBitmap()
                 ?: return@withContext null
-            runCatching { posterSource(bitmap) }.getOrNull()
-        } ?: return@LaunchedEffect
-        synchronized(posterSources) { posterSources[artworkUrl] = made }
-        state.value = made
+            runCatching { posterSource(bitmap, aspect) }.getOrNull()
+        }
+        if (made != null) synchronized(posterSources) { posterSources[key] = made }
+        state.value = made ?: neutralSource(aspect)
     }
     return state
 }
 
-private fun posterSource(cover: Bitmap): PosterSource {
+private fun neutralSource(aspect: Float): PosterSource {
     val w = PosterColumns
+    val c = (w / aspect).toInt().coerceIn(w / 2, w * 2)
+    val h = maxOf(PosterMinRows, c * 2)
+    return PosterSource(w, c, h, IntArray(w * h) { NeutralGround })
+}
+
+private fun posterSource(artwork: Bitmap, aspect: Float): PosterSource {
+    val w = PosterColumns
+    val crop = coverCrop(artwork.width, artwork.height, aspect)
+    val cover = if (crop.width == artwork.width) artwork else Bitmap.createBitmap(artwork, crop.left, 0, crop.width, artwork.height)
     // As many rows as the cover's own shape gives: square for a sleeve, taller for portrait art.
     val c = (w.toFloat() * cover.height / cover.width.coerceAtLeast(1)).toInt().coerceIn(w / 2, w * 2)
     val h = maxOf(PosterMinRows, c * 2)
@@ -217,6 +231,8 @@ internal data class PosterGeometry(
     val titleTopPx: Float,
 )
 
+internal fun squareCoverBottom(coverBottomPx: Float, widthPx: Int): Float = coverBottomPx + widthPx / PosterColumns.toFloat()
+
 /** The ground and the veil for one cover on one screen, as pixels ready to show. */
 internal class PosterLayers(
     val columns: Int,
@@ -226,9 +242,9 @@ internal class PosterLayers(
     val veilRows: Int,
     val veil: IntArray,
 ) {
-    fun sameShapeAs(other: PosterLayers): Boolean =
-        columns == other.columns && groundRows == other.groundRows &&
-            veilTopRow == other.veilTopRow && veilRows == other.veilRows
+    fun sameGroundAs(other: PosterLayers): Boolean = columns == other.columns && groundRows == other.groundRows
+
+    fun sameVeilAs(other: PosterLayers): Boolean = veilTopRow == other.veilTopRow && veilRows == other.veilRows
 }
 
 internal fun bakePosterLayers(
@@ -380,7 +396,6 @@ internal class PosterStage {
     private var groundPixels = IntArray(0)
     private var veilPixels = IntArray(0)
     private var fromGround = IntArray(0)
-    private var fromVeil = IntArray(0)
     private var groundBitmap: Bitmap? = null
     private var veilBitmap: Bitmap? = null
     private var groundImage: ImageBitmap? = null
@@ -399,7 +414,7 @@ internal class PosterStage {
     suspend fun show(target: PosterLayers) {
         val current = shown
         if (current === target && !easing) return
-        if (current == null || !current.sameShapeAs(target)) {
+        if (current == null || !current.sameGroundAs(target)) {
             // The first cover, or a different screen: there is nothing to ease from.
             easing = false
             adopt(target)
@@ -408,20 +423,32 @@ internal class PosterStage {
         // From whatever is on screen now, which may itself be part-way between two covers.
         if (fromGround.size != groundPixels.size) fromGround = IntArray(groundPixels.size)
         System.arraycopy(groundPixels, 0, fromGround, 0, groundPixels.size)
-        if (fromVeil.size != veilPixels.size) fromVeil = IntArray(veilPixels.size)
-        System.arraycopy(veilPixels, 0, fromVeil, 0, veilPixels.size)
+        val newVeil = !current.sameVeilAs(target)
+        if (newVeil) {
+            veilPixels = IntArray(target.veil.size)
+            veilBitmap = Bitmap.createBitmap(target.columns, target.veilRows, Bitmap.Config.ARGB_8888)
+            veilImage = veilBitmap?.asImageBitmap()
+        }
         shown = target
         easing = true
+        if (newVeil) {
+            layVeil(target)
+            push()
+        }
         animate(0f, 1f, animationSpec = tween(PosterBlendMillis, easing = FastOutSlowInEasing)) { t, _ ->
             val k = (t * 256f).toInt().coerceIn(0, 256)
             for (i in groundPixels.indices) groundPixels[i] = mix(fromGround[i], target.ground[i], k)
-            // The two veils share their alpha (same screen, same dissolve); only colour moves.
-            for (i in veilPixels.indices) {
-                veilPixels[i] = (target.veil[i] and 0xFF000000.toInt()) or (mix(fromVeil[i], target.veil[i], k) and 0x00FFFFFF)
-            }
+            layVeil(target)
             push()
         }
         easing = false
+    }
+
+    private fun layVeil(target: PosterLayers) {
+        val start = target.veilTopRow * target.columns
+        for (i in veilPixels.indices) {
+            veilPixels[i] = (target.veil[i] and 0xFF000000.toInt()) or (groundPixels[start + i] and 0x00FFFFFF)
+        }
     }
 
     private fun adopt(target: PosterLayers) {
@@ -499,9 +526,10 @@ internal fun rememberPosterStage(
     atmosphere: Atmosphere,
     amoled: Boolean,
     enabled: Boolean,
+    aspect: Float,
 ): PosterStage {
     val stage = remember { PosterStage() }
-    val source by rememberPosterSource(artworkUrl, enabled)
+    val source by rememberPosterSource(artworkUrl, enabled, aspect)
     val target by produceState<PosterLayers?>(null, source, geometry, atmosphere, amoled) {
         val s = source
         val g = geometry

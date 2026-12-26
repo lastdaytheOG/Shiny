@@ -25,6 +25,7 @@ import androidx.navigation.NavController
 import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidPrefs
+import com.shiny.music.ui.liquid.appearance.ArtworkPresentation
 import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
 import com.shiny.music.ui.liquid.customize.CustomizeLook
 import com.shiny.music.ui.liquid.customize.LocalPreviewArtist
@@ -37,6 +38,7 @@ import com.shiny.music.ui.liquid.customize.choosePlayerStyle
 import com.shiny.music.ui.liquid.customize.rememberPlayerStyle
 import com.shiny.music.ui.liquid.player.studio.PlayerStudioRequests
 import com.shiny.music.utils.dataStore
+import com.shiny.music.utils.rememberEnumPreference
 import com.shiny.music.utils.rememberPreference
 import kotlinx.coroutines.launch
 
@@ -91,7 +93,16 @@ private fun StyleOptions(style: PlayerStyle, navController: NavController) {
         PlayerStyle.Shiny -> {
             var volume by rememberPreference(LiquidPrefs.ShowVolume, true)
             var breathe by rememberPreference(LiquidPrefs.ArtworkBreathe, true)
+            var artwork by rememberEnumPreference(LiquidPrefs.ArtworkPresentation, ArtworkPresentation.Card)
             Column {
+                SettingsSegmentedRow(
+                    title = "Artwork",
+                    subtitle = artwork.blurb,
+                    options = ArtworkPresentation.entries,
+                    selected = artwork,
+                    label = { it.title },
+                    onSelect = { artwork = it },
+                )
                 SettingsToggleRow(
                     title = "Volume slider",
                     checked = volume,
