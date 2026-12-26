@@ -238,7 +238,7 @@ private enum class CustomiseSection(val title: String, val words: String) {
     Blur("Blur", "blur glass frosted progressive flat quality low high strength px"),
     ElementBlur("Element blur", "element blur lyrics lines cover zoom titles menus page swipes"),
     Animation("Animations", "animation speed motion transitions off faster slower"),
-    Lyrics("Lyrics", "lyrics single line cards spring breathing syllable parallax duet singer voice colour tap word seek bar scenes share image lock screen widget text size font animation style shiny rise calm plain glow wave"),
+    Lyrics("Lyrics", "lyrics single line cards spring breathing syllable parallax duet singer voice colour tap word seek bar lock screen widget text size font animation style shiny rise calm plain glow wave"),
     TopBar("Player status bar", "top bar status bar player clock battery icons hide"),
     BottomBar("Player navigation bar", "bottom bar navigation bar nav buttons gesture handle back home recents player hide"),
     Gesture("Gestures", "gesture swipe left right slide songs player close down");
@@ -1685,7 +1685,6 @@ private fun LyricsEffectOptions() {
         }
         SettingsSection("Controls") {
             LyricsEffectToggle("Tap a word to jump", LyricsFxPrefs.TapWord)
-            LyricsEffectToggle("Hold a line to share", LyricsFxPrefs.HoldToShare)
             LyricsEffectToggle("Lyric-shaped seek bar", LyricsFxPrefs.ShapedBar)
             LyricsEffectToggle("Lock screen lyrics", LyricsFxPrefs.LockScreen, divider = false) { on ->
                 val needsPermission = on && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(

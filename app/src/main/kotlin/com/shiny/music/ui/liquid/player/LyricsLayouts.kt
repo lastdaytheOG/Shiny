@@ -74,7 +74,6 @@ internal class LyricsKit(
     val singers: List<String>,
     val onSeekLine: (Int) -> Unit,
     val onSeekTime: (Long) -> Unit,
-    val onShare: ((Int) -> Unit)?,
 ) {
     fun styleFor(index: Int, base: TextStyle): TextStyle {
         val style = look.apply(base)
@@ -89,7 +88,6 @@ internal fun InkLine(kit: LyricsKit, index: Int, style: TextStyle, modifier: Mod
     val touch = remember { InkTouch() }
     val taps = if (!kit.fx.tapWord) Modifier else Modifier.pointerInput(kit, index) {
         detectTapGestures(
-            onLongPress = kit.onShare?.let { share -> { share(index) } },
             onTap = { at ->
                 val piece = touch.ink?.pieceAt(at.x, at.y) ?: -1
                 if (piece < 0) kit.onSeekLine(index) else kit.onSeekTime(line.pieceStart[line.wordFirst[piece]])
@@ -111,7 +109,6 @@ internal fun Modifier.lyricTap(kit: LyricsKit, index: Int): Modifier {
     return combinedClickable(
         interactionSource = interaction,
         indication = null,
-        onLongClick = kit.onShare?.let { share -> { share(index) } },
         onClick = { kit.onSeekLine(index) },
     )
 }

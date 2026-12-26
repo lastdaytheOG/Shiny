@@ -78,7 +78,6 @@ import com.shiny.music.db.entities.LyricsEntity
 import com.shiny.music.lyrics.LyricsEntry
 import com.shiny.music.lyrics.LyricsUtils
 import com.shiny.music.models.MediaMetadata
-import com.shiny.music.ui.liquid.share.shareLyric
 import com.shiny.music.ui.liquid.ActivityIndicator
 import com.shiny.music.ui.liquid.GlassCapsule
 import com.shiny.music.ui.liquid.GlassKind
@@ -316,8 +315,6 @@ private fun LyricsList(
             onDispose { com.shiny.music.playback.VoiceMeter.enabled = false }
         }
     }
-    val context = LocalContext.current
-    val shareScope = rememberCoroutineScope()
     // Resolved on every frame rather than once: crossfade swaps the service's player for a
     // new instance, and a clock holding the old one would read a player that has stopped.
     val playerProvider: () -> Player? = remember(playerConnection) {
@@ -373,9 +370,6 @@ private fun LyricsList(
             singers = if (effects.duet) singersOf(resolvedTimeline) else emptyList(),
             onSeekLine = onSeekLine,
             onSeekTime = { onSeek((it - songOffsetMs).coerceAtLeast(0L)) },
-            onShare = if (!effects.holdToShare) null else { index ->
-                shareScope.launch { context.shareLyric(resolvedTimeline.lines[index].text, metadata) }
-            },
         )
     }
 

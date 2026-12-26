@@ -21,7 +21,6 @@ object LyricsFxPrefs {
     val Voice = booleanPreferencesKey("lyricsFxVoice")
     val TapWord = booleanPreferencesKey("lyricsFxTapWord")
     val ShapedBar = booleanPreferencesKey("lyricsFxShapedBar")
-    val HoldToShare = booleanPreferencesKey("lyricsFxHoldToShare")
     val LockScreen = booleanPreferencesKey("lyricsFxLockScreen")
 }
 
@@ -34,7 +33,6 @@ enum class LyricsLayout(val title: String) {
 enum class LyricsBackground(val title: String) {
     Player("Player"),
     Drift("Drift"),
-    Scenes("Scenes"),
 }
 
 @Immutable
@@ -47,7 +45,6 @@ data class LyricsEffects(
     val duet: Boolean = false,
     val voice: Boolean = false,
     val tapWord: Boolean = false,
-    val holdToShare: Boolean = false,
 ) {
     fun still() = copy(spring = false, breathe = false)
 }
@@ -65,7 +62,6 @@ object LyricsFx {
             duet = on(LyricsFxPrefs.Duet),
             voice = on(LyricsFxPrefs.Voice),
             tapWord = on(LyricsFxPrefs.TapWord),
-            holdToShare = on(LyricsFxPrefs.HoldToShare),
         )
     }
     private val shapedBarState = derivedStateOf { on(LyricsFxPrefs.ShapedBar) }
@@ -142,28 +138,6 @@ internal fun LyricLineTiming.withSyllables(): LyricLineTiming {
 }
 
 internal fun LyricTimeline.withSyllables() = LyricTimeline(lines.map { it.withSyllables() })
-
-internal class LyricSections(val sectionOf: IntArray, val seeds: IntArray)
-
-internal fun lyricSections(timeline: LyricTimeline, minLines: Int = 3): LyricSections {
-    fun key(text: String) = text.lowercase().filter { it.isLetterOrDigit() }
-    val keys = timeline.lines.map { key(it.text) }
-    val counts = keys.groupingBy { it }.eachCount()
-    val sectionOf = IntArray(keys.size)
-    val seeds = ArrayList<Int>()
-    var startedAt = 0
-    keys.forEachIndexed { i, k ->
-        val repeated = (counts[k] ?: 0) > 1
-        val afterBreak = i > 0 && timeline.lines[i - 1].interlude
-        val turned = i > 0 && repeated != ((counts[keys[i - 1]] ?: 0) > 1)
-        if (i == 0 || afterBreak || (turned && i - startedAt >= minLines)) {
-            seeds += k.hashCode()
-            startedAt = i
-        }
-        sectionOf[i] = seeds.lastIndex
-    }
-    return LyricSections(sectionOf, seeds.toIntArray())
-}
 
 internal fun lyricProfile(timeline: LyricTimeline, durationMs: Long, buckets: Int): FloatArray? {
     if (durationMs <= 0L || timeline.size == 0 || buckets <= 0) return null

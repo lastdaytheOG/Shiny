@@ -16,7 +16,7 @@ class LyricsFxTest {
 
     @Test
     fun `every effect is off until chosen`() {
-        assertEquals(LyricsEffects(LyricsLayout.Page, false, false, false, LyricsBackground.Player, false, false, false, false), LyricsEffects())
+        assertEquals(LyricsEffects(LyricsLayout.Page, false, false, false, LyricsBackground.Player, false, false, false), LyricsEffects())
         assertEquals("Page", LyricsLayout.entries.first().title)
     }
 
@@ -51,15 +51,6 @@ class LyricsFxTest {
         assertTrue(kotlin.math.abs(wordSpring(WordSpringMs - 1)) < 0.001f)
         assertTrue(wordSpring(60.0) > 0.3f)
         assertTrue(WordSpringMs <= GlowReleaseMs + 80)
-    }
-
-    @Test
-    fun `a chorus gets the same scene each time`() {
-        val texts = listOf("one a", "two b", "three c", "hook x", "hook y", "hook z", "four d", "five e", "six f", "hook x", "hook y", "hook z")
-        val sections = lyricSections(buildTimeline(texts.mapIndexed { i, t -> LyricsEntry(i * 3000L, t) }))
-        assertEquals(4, sections.seeds.size)
-        assertEquals(sections.seeds[1], sections.seeds[3])
-        assertArrayEquals(intArrayOf(0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3), sections.sectionOf)
     }
 
     @Test
