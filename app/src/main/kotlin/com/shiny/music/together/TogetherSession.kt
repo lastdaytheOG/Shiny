@@ -502,6 +502,8 @@ class TogetherSession @Inject constructor(
         }
     }
 
+    override val inSession: Boolean get() = _state.value.active
+
     override fun interceptPlay(queue: Queue): Boolean {
         if (!_state.value.isGuest) return false
         scope.launch {

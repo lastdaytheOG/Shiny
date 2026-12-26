@@ -876,7 +876,7 @@ class MainActivity : ComponentActivity() {
 
                 val isLandscape = configuration.containerDpSize.width > configuration.containerDpSize.height
 
-                val showRail = isLandscape && !inSearchScreen && currentRoute != "ambient_mode"
+                val showRail = isLandscape && !inSearchScreen && currentRoute != "ambient_mode" && currentRoute?.startsWith("recap/") != true
                 val sides = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
                 val sideInset = if (isLandscape) sides.calculateEndPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) else 0.dp
                 val railSpace = when {
@@ -905,6 +905,7 @@ class MainActivity : ComponentActivity() {
                     currentRoute == "together/chat" ||
                     currentRoute == "login" ||
                     currentRoute == "ambient_mode" ||
+                    currentRoute?.startsWith("recap/") == true ||
                     currentRoute == "uptime" ||
                     currentRoute == "recognition"
                 val inSettings = when (routePath?.substringBefore('/')) {

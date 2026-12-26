@@ -149,6 +149,10 @@ fun NavGraphBuilder.navigationBuilder(
         com.shiny.music.ui.liquid.screens.LiquidRecentlyAddedScreen(navController)
     }
 
+    screen("recap/{period}", listOf(navArgument("period") { type = NavType.StringType })) { entry ->
+        com.shiny.music.ui.liquid.recap.RecapScreen(navController, entry.arguments?.getString("period"))
+    }
+
     screen("ambient_mode") {
         AmbientModeScreen(navController)
     }

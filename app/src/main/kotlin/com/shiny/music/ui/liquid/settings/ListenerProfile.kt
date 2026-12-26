@@ -38,6 +38,8 @@ import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.MediaTile
 import com.shiny.music.ui.liquid.PageMargin
 import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
+import com.shiny.music.ui.liquid.recap.RecapEntry
+import com.shiny.music.ui.liquid.recap.recapRoute
 import com.shiny.music.ui.liquid.rememberLiquidActions
 import com.shiny.music.ui.liquid.rememberRowHighlight
 import com.shiny.music.ui.liquid.stats.StatsPage
@@ -148,6 +150,7 @@ fun ListenerProfileScreen(navController: NavController, imageUrl: String?) {
             val title = stringResource(R.string.liquid_recently_played)
             Column(Modifier.fillMaxWidth()) {
                 Identity(imageUrl, compact = false, modifier = Modifier.padding(horizontal = PageMargin).padding(top = 14.dp))
+                RecapEntry(onOpen = { navController.navigate(recapRoute(it)) }, modifier = Modifier.padding(top = 22.dp))
                 if (recent.isNotEmpty()) {
                     Text(title, style = LiquidTypography.title2, color = Liquid.colors.label,
                         modifier = Modifier.padding(horizontal = PageMargin).padding(top = 26.dp, bottom = 12.dp))

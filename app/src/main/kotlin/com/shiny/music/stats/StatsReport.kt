@@ -9,7 +9,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.transformLatest
@@ -65,7 +64,7 @@ object StatsReport {
     private const val REFRESH_MS = 5_000L
 
     fun summary(database: MusicDatabase): Flow<ListeningSummary> =
-        combine(database.events().conflate(), clock()) { events, (today, live) -> summarise(events, today, live) }
+        combine(PlayHistory.events(database), clock()) { events, (today, live) -> summarise(events, today, live) }
             .flowOn(Dispatchers.Default)
 
     private fun clock(): Flow<Pair<LocalDate, Map<Long, Long>>> =

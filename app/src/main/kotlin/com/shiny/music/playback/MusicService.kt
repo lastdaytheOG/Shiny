@@ -4960,6 +4960,29 @@ class MusicService :
         target
     }
 
+    internal fun snippetSources(): androidx.media3.exoplayer.source.MediaSource.Factory =
+        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(createDataSourceFactory())
+
+    internal suspend fun snippetStart(song: com.shiny.music.db.entities.Song): Long? = withContext(Dispatchers.IO) {
+        val id = song.id
+        val length = song.format?.contentLength ?: 0L
+        val here = id.isLocalMediaId() || isDownloaded(id) ||
+            (length > 0 && playerCache.isCached(id, 0, length)) || downloadFolderStore.readableDocument(id) != null
+        if (!here && cachedDataSaver) return@withContext null
+        val duration = song.song.duration * 1000L
+        if (duration < 45_000L) return@withContext 0L
+        getSharedPreferences("audio_highlights", MODE_PRIVATE).getLong("$id:${duration / 1000}", -1)
+            .takeIf { it in 1 until duration }?.let { return@withContext it }
+        val sung = database.lyrics(id).first()?.lyrics?.let { raw ->
+            runCatching {
+                com.shiny.music.ui.liquid.player.highlightTime(
+                    com.shiny.music.lyrics.LyricsUtils.parseLyrics(raw).take(600).map { it.time to it.text }, duration,
+                )
+            }.getOrNull()
+        }
+        sung ?: (duration * 3 / 10).coerceAtMost(90_000L)
+    }
+
     internal suspend fun glideToHighlight(id: String, seek: () -> Unit) {
         val current = player
         if (current.currentMediaItem?.mediaId != id || !current.isCurrentMediaItemSeekable ||

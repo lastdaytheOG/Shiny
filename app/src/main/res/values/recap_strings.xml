@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="recap_named">%1$s recap</string>
+    <string name="recap_soon">Your recap appears here after 5 songs and 15 minutes of listening.</string>
+    <plurals name="recap_minutes">
+        <item quantity="one">%1$s minute</item>
+        <item quantity="other">%1$s minutes</item>
+    </plurals>
+    <plurals name="recap_songs">
+        <item quantity="one">%1$s song</item>
+        <item quantity="other">%1$s songs</item>
+    </plurals>
+    <plurals name="recap_artists">
+        <item quantity="one">%1$s artist</item>
+        <item quantity="other">%1$s artists</item>
+    </plurals>
+    <plurals name="recap_plays">
+        <item quantity="one">%1$s play</item>
+        <item quantity="other">%1$s plays</item>
+    </plurals>
+    <plurals name="recap_new_songs">
+        <item quantity="one">%1$s new song</item>
+        <item quantity="other">%1$s new songs</item>
+    </plurals>
+    <string name="recap_pair">%1$s, %2$s</string>
+    <string name="recap_more">%1$d%% more than %2$s</string>
+    <string name="recap_less">%1$d%% less than %2$s</string>
+    <string name="recap_more_so_far">%1$d%% more than by this point in %2$s</string>
+    <string name="recap_less_so_far">%1$d%% less than by this point in %2$s</string>
+    <string name="recap_big_day">Your biggest day, with %1$s.</string>
+    <string name="recap_big_month">Your biggest month, with %1$s.</string>
+    <string name="recap_mostly">%1$s stood out.</string>
+    <string name="recap_quiet">No music</string>
+    <string name="recap_hold">Hold and slide to look closer</string>
+    <string name="recap_hour">Most of your music plays around %1$s</string>
+    <string name="recap_hour_detail">%1$s in that hour. %2$s stood out.</string>
+    <string name="recap_artist_detail">Your top artist, with %1$s.</string>
+    <string name="recap_then">Then %1$s.</string>
+    <string name="recap_guess">Which song did you play most?</string>
+    <string name="recap_guess_right">You know yourself.</string>
+    <string name="recap_guess_wrong">It was %1$s.</string>
+    <string name="recap_song_detail">%1$s. Your most played song, with %2$s.</string>
+    <string name="recap_song_first">You first played it on %1$s.</string>
+    <string name="recap_repeat">%1$d times in one day</string>
+    <string name="recap_repeat_detail">%1$s, on %2$s.</string>
+    <string name="recap_new_detail">You came back to %1$s the most.</string>
+    <string name="recap_share">Share</string>
+    <string name="recap_save">Save playlist</string>
+    <string name="recap_saved">Saved</string>
+    <string name="recap_replay">Watch again</string>
+    <string name="recap_close">Close</string>
+    <string name="recap_sound_on">Turn sound on</string>
+    <string name="recap_sound_off">Turn sound off</string>
+    <string name="recap_next">Next</string>
+    <string name="recap_previous">Previous</string>
+    <string name="recap_choose">Choose %1$s</string>
+    <string name="recap_share_failed">Couldn\'t make the recap image</string>
+    <string name="recap_top_artist">Top artist</string>
+    <string name="recap_top_song">Top song</string>
+</resources>

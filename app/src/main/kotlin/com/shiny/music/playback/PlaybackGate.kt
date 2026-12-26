@@ -11,6 +11,7 @@ import com.shiny.music.playback.queues.Queue
  * Every method returns true when it took the request, so the caller must not act on it.
  */
 interface PlaybackGate {
+    val inSession: Boolean get() = false
     fun interceptPlay(queue: Queue): Boolean
     fun interceptEnqueue(items: List<MediaItem>, next: Boolean): Boolean
     fun interceptTransport(action: TransportAction, positionMs: Long = 0L): Boolean
