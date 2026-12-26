@@ -1,23 +1,39 @@
 package com.shiny.music.ui.liquid.settings.audio
 
+import android.os.Build
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
+import com.shiny.music.LocalPlayerConnection
+import com.shiny.music.R
+import com.shiny.music.constants.AudioNormalizationKey
+import com.shiny.music.constants.AudioOffload
+import com.shiny.music.constants.DataSaverEnabledKey
+import com.shiny.music.constants.PauseOnMute
+import com.shiny.music.constants.ResumeOnBluetoothConnectKey
+import com.shiny.music.constants.ShowPlaybackQualityKey
+import com.shiny.music.constants.SkipSilenceInstantKey
+import com.shiny.music.constants.SkipSilenceKey
+import com.shiny.music.playback.lossless.AutoLossless
+import com.shiny.music.playback.lossless.BitPerfectUsbKey
+import com.shiny.music.playback.lossless.JioSaavnEnabledKey
+import com.shiny.music.playback.lossless.MeteredLossless
+import com.shiny.music.playback.lossless.OnlineLossless
+import com.shiny.music.playback.lossless.PreferLossless
+import com.shiny.music.ui.liquid.settings.rememberLosslessSourcesSummary
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,7 +41,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -60,252 +75,295 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/**
- * Settings › Audio: focused strictly on SHINY's three Liquid Glass audio tools —
- * Equaliser, Audio Effects, and Crossfade Transition.
- */
 @Composable
-fun AudioSettingsScreen(
-    navController: NavController,
-    eqViewModel: ShinyEqViewModel = hiltViewModel(),
-) {
+fun AudioSettingsScreen(navController: NavController) {
+    AudioGlassPage(title = "Audio", navController = navController) {
+        SoundTools(navController)
+        AudioSection(stringResource(R.string.audio_section_quality)) { QualityRows(navController) }
+        AudioSection(stringResource(R.string.audio_section_playback)) { SoundRows() }
+        AudioSection(stringResource(R.string.audio_section_output)) { OutputRows() }
+    }
+}
+
+@Composable
+private fun AudioSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Spacer(Modifier.height(20.dp))
+    AudioGlassSectionHeader(title)
+    AudioGlassCard(padding = 16.dp, content = content)
+}
+
+@Composable
+private fun SoundTools(navController: NavController, eqViewModel: ShinyEqViewModel = hiltViewModel()) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { SoundFxEngine.init(context) }
     val eq by eqViewModel.eq.collectAsState()
     val eqPresets by eqViewModel.presets.collectAsState()
     val fxOn by SoundFxEngine.enabled.collectAsState()
     val fx by SoundFxEngine.settings.collectAsState()
-    val transitionMode by rememberEnumPreference(CrossfadeTransitionModeKey, CrossfadeTransitionMode.Off)
-    val legacyCrossfade by rememberPreference(CrossfadeEnabledKey, false)
+    val transition = rememberTransition()
     val crossfadeDuration by rememberPreference(CrossfadeDurationKey, 5f)
     val crossfadeCurve by rememberEnumPreference(CrossfadeCurveStyleKey, CrossfadeCurveStyle.EqualPower)
 
-    val effectiveTransition = if (transitionMode == CrossfadeTransitionMode.Off && legacyCrossfade) {
-        CrossfadeTransitionMode.Manual
-    } else {
-        transitionMode
-    }
-
     val eqStatus = when {
-        !eq.enabled -> "Off · Flat"
-        eq.isFlat -> "On · Flat"
-        else -> {
-            val presetTitle = eq.presetId?.let { id ->
-                ShinyEqPresets.BuiltIn.firstOrNull { it.id == id }?.name
-                    ?: eqPresets.firstOrNull { it.id == id }?.name
-            } ?: "Custom"
-            "On · $presetTitle"
-        }
+        !eq.enabled -> "Off"
+        eq.isFlat -> "Flat"
+        else -> eq.presetId?.let { id ->
+            ShinyEqPresets.BuiltIn.firstOrNull { it.id == id }?.name ?: eqPresets.firstOrNull { it.id == id }?.name
+        } ?: "Custom"
     }
-
-    val activeFxCount = buildList {
+    val effects = buildList {
         if (fx.loudnessEnabled) add("Loudness")
         if (fx.spatialEnabled || fx.mono) add(if (fx.mono) "Mono" else "Spatial")
         if (fx.eightD) add("8D")
         if (fx.reverb) add("Reverb")
         if (abs(fx.speed - 1f) > 0.01f || abs(fx.pitchSemitones) > 0.05f) add("Speed")
     }
-    val fxStatus = when {
-        !fxOn || activeFxCount.isEmpty() -> "Off · Untouched signal"
-        else -> "On · ${activeFxCount.joinToString(" · ")}"
-    }
+    val fxActive = fxOn && effects.isNotEmpty()
+    val crossfading = transition != CrossfadeTransitionMode.Off
 
-    val transitionStatus = when (effectiveTransition) {
-        CrossfadeTransitionMode.Off -> "Off · Play tracks end to end"
-        CrossfadeTransitionMode.Auto -> "Auto · Beat-matched, up to 8s"
-        CrossfadeTransitionMode.Manual -> "Manual · ${crossfadeDuration.roundToInt()}s · ${crossfadeCurve.label}"
-        CrossfadeTransitionMode.SmartBlend -> "Smart Blend · ${crossfadeDuration.roundToInt()}s · ${crossfadeCurve.label}"
-    }
-
-    val preferLossless by rememberPreference(com.shiny.music.playback.lossless.PreferLossless, false)
-    val onlineLossless by rememberPreference(com.shiny.music.playback.lossless.OnlineLossless, false)
-    AudioGlassPage(
-        title = "Audio",
-        subtitle = "Shape your sound",
-        navController = navController,
+    AudioToolCard(
+        title = "Equaliser",
+        status = eqStatus,
+        active = eq.enabled,
+        accent = AudioGlassTokens.CyanGlow,
+        visualHeight = 84.dp,
+        onClick = { navController.navigate("settings/equalizer") },
     ) {
-        AudioGlassCard(
-            highlighted = preferLossless,
-            padding = 16.dp,
-            onClick = { navController.navigate("settings/player") },
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Lossless audio", fontFamily = InterText, fontWeight = FontWeight.Bold,
-                        fontSize = 19.sp, color = Color.White)
-                    Text("Playback preferences and sources", fontFamily = InterText,
-                        fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f))
-                }
-                Text(when {
-                    !preferLossless -> "Off  ›"
-                    onlineLossless -> "Online  ›"
-                    else -> "Local  ›"
-                }, fontFamily = InterText, color = AudioGlassTokens.CyanGlow)
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        AudioFeatureCard(
-            title = "Equaliser",
-            subtitle = eqStatus,
-            detail = "Parametric graph, 10-band graphic sliders & auto-headroom protection",
-            active = eq.enabled,
-            accent = AudioGlassTokens.CyanGlow,
-            onClick = { navController.navigate("settings/equalizer") },
-            visual = {
-                MiniEqPreview(
-                    active = eq.enabled,
-                    bands = eq.nodes,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            },
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        AudioFeatureCard(
-            title = "Audio Effects",
-            subtitle = fxStatus,
-            detail = "8D orbit, room reverb, loudness punch, spatial crossfeed & speed",
-            active = fxOn && activeFxCount.isNotEmpty(),
+        MiniEqPreview(active = eq.enabled, bands = eq.nodes, modifier = Modifier.fillMaxSize())
+    }
+    Spacer(Modifier.height(12.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        AudioToolCard(
+            title = "Effects",
+            status = if (fxActive) effects.joinToString(" · ") else "Off",
+            active = fxActive,
             accent = AudioGlassTokens.EmeraldGlow,
+            visualHeight = 64.dp,
             onClick = { navController.navigate("settings/audio/effects") },
-            visual = {
-                MiniFxPreview(
-                    active = fxOn && activeFxCount.isNotEmpty(),
-                    modifier = Modifier.fillMaxSize(),
-                )
+            modifier = Modifier.weight(1f),
+        ) {
+            MiniFxPreview(active = fxActive, modifier = Modifier.fillMaxSize())
+        }
+        AudioToolCard(
+            title = "Crossfade",
+            status = when (transition) {
+                CrossfadeTransitionMode.Off -> "Off"
+                CrossfadeTransitionMode.Auto -> "Auto"
+                CrossfadeTransitionMode.Manual -> "${crossfadeDuration.roundToInt()} s"
+                CrossfadeTransitionMode.SmartBlend -> "Smart Blend · ${crossfadeDuration.roundToInt()} s"
             },
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        AudioFeatureCard(
-            title = "Crossfade Transition",
-            subtitle = transitionStatus,
-            detail = "Smooth dual-deck track blending, overlap duration & curve shaping",
-            active = effectiveTransition != CrossfadeTransitionMode.Off,
+            active = crossfading,
             accent = AudioGlassTokens.WarmAmber,
+            visualHeight = 64.dp,
             onClick = { navController.navigate("settings/audio/transition") },
-            visual = {
-                MiniTransitionPreview(
-                    active = effectiveTransition != CrossfadeTransitionMode.Off,
-                    curve = crossfadeCurve,
-                    overlapShare = when (effectiveTransition) {
-                        CrossfadeTransitionMode.Off -> 0.05f
-                        CrossfadeTransitionMode.Auto -> 0.34f
-                        else -> (crossfadeDuration / 20f).coerceIn(0.15f, 0.72f)
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            },
+            modifier = Modifier.weight(1f),
+        ) {
+            MiniTransitionPreview(
+                active = crossfading,
+                curve = crossfadeCurve,
+                overlapShare = when (transition) {
+                    CrossfadeTransitionMode.Off -> 0.05f
+                    CrossfadeTransitionMode.Auto -> 0.34f
+                    else -> (crossfadeDuration / 20f).coerceIn(0.15f, 0.72f)
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberTransition(): CrossfadeTransitionMode {
+    val mode by rememberEnumPreference(CrossfadeTransitionModeKey, CrossfadeTransitionMode.Off)
+    val legacy by rememberPreference(CrossfadeEnabledKey, false)
+    return if (mode == CrossfadeTransitionMode.Off && legacy) CrossfadeTransitionMode.Manual else mode
+}
+
+@Composable
+private fun QualityRows(navController: NavController) {
+    val dataSaver by rememberPreference(DataSaverEnabledKey, false)
+    var preferLossless by rememberPreference(PreferLossless, false)
+    var onlineLossless by rememberPreference(OnlineLossless, false)
+    var autoLossless by rememberPreference(AutoLossless, true)
+    var meteredLossless by rememberPreference(MeteredLossless, false)
+    var jioSaavn by rememberPreference(JioSaavnEnabledKey, false)
+    var showQuality by rememberPreference(ShowPlaybackQualityKey, true)
+
+    AudioGlassToggleRow(
+        title = stringResource(R.string.lossless_prefer_lossless),
+        subtitle = stringResource(R.string.lossless_use_lossless_audio_when_available),
+        checked = preferLossless,
+        onCheckedChange = { preferLossless = it },
+    )
+    AudioGlassCollapsible(expanded = preferLossless) {
+        AudioGlassDivider()
+        AudioGlassToggleRow(
+            title = stringResource(R.string.lossless_online_lossless),
+            subtitle = stringResource(R.string.lossless_search_enabled_sources),
+            checked = onlineLossless,
+            onCheckedChange = { onlineLossless = it },
+        )
+    }
+    AudioGlassCollapsible(expanded = preferLossless && onlineLossless) {
+        AudioGlassDivider()
+        AudioGlassNavRow(
+            title = stringResource(R.string.lossless_lossless_sources),
+            subtitle = rememberLosslessSourcesSummary(),
+            onClick = { navController.navigate("settings/player/sources") },
+        )
+        AudioGlassDivider()
+        AudioGlassToggleRow(
+            title = stringResource(R.string.lossless_switch_automatically),
+            subtitle = stringResource(R.string.lossless_keep_playing_while_a_match_is),
+            checked = autoLossless,
+            onCheckedChange = { autoLossless = it },
+        )
+        AudioGlassDivider()
+        AudioGlassToggleRow(
+            title = stringResource(R.string.lossless_allow_metered_networks),
+            subtitle = stringResource(
+                if (dataSaver) R.string.lossless_data_saver_pauses_online_flac else R.string.lossless_includes_mobile_data_and_metered_wi,
+            ),
+            checked = meteredLossless,
+            enabled = !dataSaver,
+            onCheckedChange = { meteredLossless = it },
+        )
+    }
+    AudioGlassDivider()
+    AudioGlassToggleRow(
+        title = stringResource(R.string.lossless_jiosaavn_320_kbps),
+        subtitle = stringResource(
+            if (dataSaver) R.string.lossless_data_saver_pauses_320_kbps_streaming else R.string.lossless_stream_matching_aac_320_kbps_when,
+        ),
+        checked = jioSaavn && !dataSaver,
+        enabled = !dataSaver,
+        onCheckedChange = { jioSaavn = it },
+    )
+    AudioGlassDivider()
+    AudioGlassToggleRow(
+        title = stringResource(R.string.lossless_show_audio_quality),
+        subtitle = stringResource(R.string.lossless_codec_and_quality_below_the_progress),
+        checked = showQuality,
+        onCheckedChange = { showQuality = it },
+    )
+}
+
+@Composable
+private fun SoundRows() {
+    var normalization by rememberPreference(AudioNormalizationKey, true)
+    var skipSilence by rememberPreference(SkipSilenceKey, false)
+    var skipSilenceInstant by rememberPreference(SkipSilenceInstantKey, false)
+
+    AudioGlassToggleRow(
+        title = "Volume levelling",
+        subtitle = "Even loudness across songs",
+        checked = normalization,
+        onCheckedChange = { normalization = it },
+    )
+    AudioGlassDivider()
+    AudioGlassToggleRow(
+        title = "Skip silence",
+        subtitle = "Jump over quiet gaps in a song",
+        checked = skipSilence,
+        onCheckedChange = { skipSilence = it },
+    )
+    AudioGlassCollapsible(expanded = skipSilence) {
+        AudioGlassDivider()
+        AudioGlassToggleRow(
+            title = "Skip silence instantly",
+            checked = skipSilenceInstant,
+            onCheckedChange = { skipSilenceInstant = it },
         )
     }
 }
 
 @Composable
-private fun AudioFeatureCard(
+private fun OutputRows() {
+    val context = LocalContext.current
+    val service = LocalPlayerConnection.current?.service
+    val crossfading = rememberTransition() != CrossfadeTransitionMode.Off
+    val usbCapable = Build.VERSION.SDK_INT >= 34
+    var bitPerfectUsb by rememberPreference(BitPerfectUsbKey, false)
+    var offload by rememberPreference(AudioOffload, false)
+    var resumeOnBluetooth by rememberPreference(ResumeOnBluetoothConnectKey, false)
+    var pauseOnMute by rememberPreference(PauseOnMute, false)
+    val usbStatus by produceState(service?.usbBitPerfectStatus().orEmpty(), bitPerfectUsb, service) {
+        while (true) {
+            value = service?.usbBitPerfectStatus()
+                ?: context.getString(if (usbCapable) R.string.usb_no_dac else R.string.usb_needs_android_14)
+            delay(1_500)
+        }
+    }
+
+    AudioGlassToggleRow(
+        title = stringResource(R.string.lossless_bit_perfect_usb_output),
+        subtitle = usbStatus,
+        checked = bitPerfectUsb,
+        enabled = usbCapable,
+        onCheckedChange = { bitPerfectUsb = it },
+    )
+    AudioGlassDivider()
+    AudioGlassToggleRow(
+        title = "Audio offload",
+        subtitle = if (crossfading) "Off during crossfade" else "Saves battery",
+        checked = offload && !crossfading,
+        enabled = !crossfading,
+        onCheckedChange = { offload = it },
+    )
+    AudioGlassDivider()
+    AudioGlassToggleRow(
+        title = "Resume when Bluetooth connects",
+        checked = resumeOnBluetooth,
+        onCheckedChange = { resumeOnBluetooth = it },
+    )
+    AudioGlassDivider()
+    AudioGlassToggleRow(
+        title = "Pause when muted",
+        checked = pauseOnMute,
+        onCheckedChange = { pauseOnMute = it },
+    )
+}
+
+@Composable
+private fun AudioToolCard(
     title: String,
-    subtitle: String,
-    detail: String,
+    status: String,
     active: Boolean,
     accent: Color,
+    visualHeight: Dp,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     visual: @Composable () -> Unit,
 ) {
-    AudioGlassCard(
-        highlighted = active,
-        padding = 16.dp,
-        onClick = onClick,
-    ) {
+    AudioGlassCard(modifier = modifier, highlighted = active, padding = 14.dp, onClick = onClick) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(92.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color.Black.copy(alpha = 0.42f))
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp)),
+                .height(visualHeight)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black.copy(alpha = 0.42f)),
         ) {
             visual()
         }
-
-        Spacer(Modifier.height(14.dp))
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = title,
-                        fontFamily = InterText,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 19.sp,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(if (active) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
-                            .border(
-                                width = 1.dp,
-                                color = if (active) accent.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.16f),
-                                shape = CircleShape,
-                            ),
-                    ) {
-                        Box(
-                            Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(if (active) accent else Color.White.copy(alpha = 0.30f)),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    fontFamily = InterText,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    color = if (active) accent else Color.White.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = detail,
-                    fontFamily = InterText,
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp,
-                    color = Color.White.copy(alpha = 0.52f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = title,
+            fontFamily = InterText,
+            fontWeight = FontWeight.Bold,
+            fontSize = 17.sp,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = status,
+            fontFamily = InterText,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+            color = if (active) accent else Color.White.copy(alpha = 0.6f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

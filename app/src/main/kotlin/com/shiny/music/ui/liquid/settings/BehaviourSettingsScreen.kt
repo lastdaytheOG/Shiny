@@ -25,7 +25,6 @@ import com.shiny.music.constants.HistoryDuration
 import com.shiny.music.constants.KeepScreenOn
 import com.shiny.music.constants.LanguageCodeToName
 import com.shiny.music.constants.SYSTEM_DEFAULT
-import com.shiny.music.constants.SkipSilenceKey
 import com.shiny.music.constants.StopMusicOnTaskClearKey
 import com.shiny.music.ui.liquid.LiquidPrefs
 import com.shiny.music.utils.rememberPreference
@@ -37,7 +36,6 @@ import kotlin.math.roundToInt
 fun BehaviourSettingsScreen(navController: NavController) {
     val context = LocalContext.current
     var dataSaver by rememberPreference(DataSaverEnabledKey, false)
-    var skipSilence by rememberPreference(SkipSilenceKey, false)
     var historySeconds by rememberPreference(HistoryDuration, 30f)
     var skipOnError by rememberPreference(AutoSkipNextOnErrorKey, true)
     var stopOnTaskClear by rememberPreference(StopMusicOnTaskClearKey, false)
@@ -57,12 +55,6 @@ fun BehaviourSettingsScreen(navController: NavController) {
                     subtitle = "Turns off preloading, animated covers and videos",
                     checked = dataSaver,
                     onCheckedChange = { dataSaver = it },
-                )
-                SettingsToggleRow(
-                    title = "Skip silence",
-                    subtitle = "Jump over quiet gaps in a song",
-                    checked = skipSilence,
-                    onCheckedChange = { skipSilence = it },
                 )
                 SettingsSliderRow(
                     title = "Count songs after",

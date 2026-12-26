@@ -168,7 +168,7 @@ fun ShinyTransitionScreen(navController: NavController) {
 
         TransitionOptionCard(
             title = "Auto Crossfade",
-            description = "Balanced 5-second constant-power blend tuned for everyday playlists",
+            description = "Beat-matched blend of up to 8 seconds, timed to how each song ends",
             selected = mode == CrossfadeTransitionMode.Auto,
             onClick = { pickMode(CrossfadeTransitionMode.Auto) },
         )

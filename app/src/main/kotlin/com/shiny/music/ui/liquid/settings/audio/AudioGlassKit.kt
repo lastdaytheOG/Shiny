@@ -38,11 +38,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -71,6 +73,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -292,6 +295,7 @@ internal fun AudioGlassSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val backdrop = LocalAudioGlassBackdrop.current
     val haptic = LocalHapticFeedback.current
@@ -323,7 +327,7 @@ internal fun AudioGlassSwitch(
                 color = Color.White.copy(alpha = if (checked) 0.56f else 0.16f),
                 shape = CircleShape,
             )
-            .clickable(interactionSource = interaction, indication = null) {
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
                 haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                 onCheckedChange(!checked)
             },
@@ -347,16 +351,21 @@ internal fun AudioGlassToggleRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     leadingDot: Boolean = false,
+    enabled: Boolean = true,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier
             .fillMaxWidth()
-            .clickable(
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .toggleable(
+                value = checked,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { onCheckedChange(!checked) },
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
             )
             .padding(vertical = 4.dp),
     ) {
@@ -375,7 +384,7 @@ internal fun AudioGlassToggleRow(
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp,
                 color = Color.White,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {
@@ -389,8 +398,64 @@ internal fun AudioGlassToggleRow(
                 )
             }
         }
-        AudioGlassSwitch(checked = checked, onCheckedChange = onCheckedChange)
+        AudioGlassSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
+}
+
+@Composable
+internal fun AudioGlassNavRow(title: String, onClick: () -> Unit, modifier: Modifier = Modifier, subtitle: String? = null) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(vertical = 4.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontFamily = InterText,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    fontFamily = InterText,
+                    fontSize = 12.5.sp,
+                    color = Color.White.copy(alpha = 0.58f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.5f),
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+@Composable
+internal fun AudioGlassDivider() {
+    Box(
+        Modifier
+            .padding(vertical = 8.dp)
+            .fillMaxWidth()
+            .height(0.5.dp)
+            .background(Color.White.copy(alpha = 0.12f)),
+    )
 }
 
 @Composable

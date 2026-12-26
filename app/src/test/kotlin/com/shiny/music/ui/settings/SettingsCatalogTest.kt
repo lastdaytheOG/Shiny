@@ -33,4 +33,15 @@ class SettingsCatalogTest {
     fun `the rest of Content is still searchable`() {
         assertTrue(catalog.search("proxy").any { it.route == "settings/content" })
     }
+
+    @Test
+    fun `everything about sound is found under Audio`() {
+        val sound = listOf(
+            "Prefer lossless", "Online lossless", "Lossless sources", "JioSaavn 320 kbps", "Volume levelling",
+            "Skip silence", "Crossfade", "Crossfade length", "Keep album tracks gapless", "Audio offload",
+            "Bit-perfect USB output", "Pause when muted", "Resume when Bluetooth connects", "Equaliser", "Effects",
+        )
+        for (title in sound) assertTrue(title, catalog.filter { it.title == title }.let { it.size == 1 && it[0].page == "Audio" })
+        assertTrue(catalog.none { it.page == "Playback" && "audio" in it.keywords })
+    }
 }

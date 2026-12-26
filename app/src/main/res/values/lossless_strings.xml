@@ -10,7 +10,11 @@
     <string name="lossless_self_hosted_library_with_token_auth">Self-hosted library with token auth</string>
     <string name="lossless_direct_static_audio_streaming">Direct static audio streaming</string>
     <string name="lossless_custom_json_search_endpoint_returning_flac">Custom JSON search endpoint returning FLAC URLs</string>
-    <string name="lossless_selection_output">Selection &amp; output</string>
+    <string name="lossless_selection">Selection</string>
+    <string name="audio_section_quality">Quality</string>
+    <string name="audio_section_playback">Sound</string>
+    <string name="audio_section_output">Output</string>
+    <string name="seek_position">Song position</string>
     <string name="lossless_auto_limits_quality_on_mobile_data">Auto limits quality on mobile data.</string>
     <string name="lossless_selection_mode">Selection mode</string>
     <string name="lossless_quality_ceiling">Quality ceiling</string>

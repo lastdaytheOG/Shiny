@@ -1,6 +1,6 @@
 # Shiny Module & Addon SDK
 
-Shiny supports **three** extension formats inside **Settings → Playback → Lossless sources → Add addon or JS module**:
+Shiny supports **three** extension formats inside **Audio → Quality → Lossless sources → Add addon or JS module**:
 
 1. **HTTP `manifest.json` addon** (data-only server with `/search` and `/stream/{id}`)
 2. **JS module pack** (`manifest.json` with `"category:music"` or `"modules"` listing `.js` scripts — compatible with BitChord/Dial packs)

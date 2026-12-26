@@ -1,6 +1,6 @@
 # Lossless audio in Shiny
 
-Go to **Settings → Playback → Prefer lossless**. Turn on **Online FLAC** to see **Lossless sources**. The Audio page also links to Playback. Local files and saved downloads can play with online lookups disabled.
+Go to **Audio → Quality → Prefer lossless**. Turn on **Online lossless** to see **Lossless sources**. Local files and saved downloads can play with online lookups disabled.
 
 ## Install from the directory
 

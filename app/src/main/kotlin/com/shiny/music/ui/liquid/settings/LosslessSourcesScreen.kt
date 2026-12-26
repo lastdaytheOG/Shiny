@@ -65,7 +65,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -97,7 +96,6 @@ import com.shiny.music.R
 import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.playback.lossless.AddonManifest
 import com.shiny.music.playback.lossless.AddonSettingSpec
-import com.shiny.music.playback.lossless.BitPerfectUsbKey
 import com.shiny.music.playback.lossless.DirectoryAlbum
 import com.shiny.music.playback.lossless.ExtensionPreview
 import com.shiny.music.playback.lossless.JsModuleEntry
@@ -132,9 +130,7 @@ import com.shiny.music.ui.liquid.Hairline
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.utils.rememberEnumPreference
-import com.shiny.music.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -153,7 +149,6 @@ fun LosslessSourcesScreen(navController: NavController) {
 
     var selectionMode by rememberEnumPreference(LosslessSelectionModeKey, LosslessSelectionMode.StrictPriority)
     var qualityCeiling by rememberEnumPreference(LosslessQualityCeilingKey, LosslessQualityCeiling.Auto)
-    var bitPerfectUsb by rememberPreference(BitPerfectUsbKey, false)
 
     var sources by remember { mutableStateOf<List<ProviderSettings>?>(null) }
     var dragPreview by remember { mutableStateOf<List<ProviderSettings>?>(null) }
@@ -170,14 +165,6 @@ fun LosslessSourcesScreen(navController: NavController) {
     var qualityPickerTarget by remember { mutableStateOf<ProviderSettings?>(null) }
     var proxyPickerTarget by remember { mutableStateOf<ProviderSettings?>(null) }
     var pendingDelete by remember { mutableStateOf<ProviderSettings?>(null) }
-
-    val usbStatus by produceState(service?.usbBitPerfectStatus().orEmpty(), bitPerfectUsb, service) {
-        while (true) {
-            value = service?.usbBitPerfectStatus()
-                ?: context.getString(if (android.os.Build.VERSION.SDK_INT < 34) R.string.usb_needs_android_14 else R.string.usb_no_dac)
-            delay(1_500)
-        }
-    }
 
     LaunchedEffect(revision) {
         runCatching { withContext(Dispatchers.IO) { ProviderStore.read(context) } }
@@ -420,7 +407,7 @@ fun LosslessSourcesScreen(navController: NavController) {
 
         item(key = "policy") {
             SettingsSection(
-                title = stringResource(R.string.lossless_selection_output),
+                title = stringResource(R.string.lossless_selection),
                 footer = stringResource(R.string.lossless_auto_limits_quality_on_mobile_data),
             ) {
                 SettingsSegmentedRow(
@@ -436,13 +423,6 @@ fun LosslessSourcesScreen(navController: NavController) {
                     selected = qualityCeiling,
                     label = { context.getString(it.label) },
                     onSelect = { qualityCeiling = it },
-                )
-                SettingsToggleRow(
-                    title = stringResource(R.string.lossless_bit_perfect_usb_output),
-                    subtitle = usbStatus,
-                    checked = bitPerfectUsb,
-                    enabled = android.os.Build.VERSION.SDK_INT >= 34,
-                    onCheckedChange = { bitPerfectUsb = it },
                 )
                 SettingsRow(
                     title = stringResource(R.string.lossless_reset_cooldown_miss_cache),

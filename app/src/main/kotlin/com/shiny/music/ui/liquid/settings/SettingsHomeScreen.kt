@@ -63,7 +63,7 @@ fun SettingsHomeScreen(navController: NavController) {
 
     val lookAndFeel = listOf(
         Category("Appearance", "settings/appearance", painterResource(R.drawable.palette)),
-        Category("Playback", "settings/player", painterResource(R.drawable.music_note), value = "Lossless audio"),
+        Category("Playback", "settings/player", painterResource(R.drawable.music_note)),
         Category("App Behaviour", "settings/behaviour", painterResource(R.drawable.tune)),
     )
     val peopleAndRooms = listOf(
@@ -209,14 +209,14 @@ private fun CategoryNavRow(
 }
 
 private val BehaviourTitles = setOf(
-    "Data Saver", "Skip silence", "Count a listen after", "Skip tracks that fail", "Stop when Shiny is swiped away",
+    "Data Saver", "Count a listen after", "Skip tracks that fail", "Stop when Shiny is swiped away",
     "Volume slider", "Keep screen on", "Keep screen on while playing", "Content country", "App language",
 )
 
 private val BehaviourNames = mapOf("Count a listen after" to "Count songs after", "Content country" to "Default country", "Stop when Shiny is swiped away" to "Stop when SHINY is swiped away")
 
 private val VisibleRoutes = setOf(
-    "settings/player",
+    "settings/player", "settings/player/sources",
     "settings/social", "settings/appearance", "settings/audio", "settings/equalizer", "settings/audio/effects", "settings/audio/transition", "settings/customize", "settings/youtube", "settings/integrations", "settings/spotify_import", "settings/storage", "settings/backup_restore", "settings/discord", "settings/together",
     "settings/library/organise", "settings/library/organise/smart", "settings/library/organise/folders", "settings/library/organise/browse", "settings/library/organise/tags", "settings/library/organise/duplicates",
     "settings/integrations/listen_together", "settings/supported_links", "settings/about", "settings/changelog", "settings/update",
