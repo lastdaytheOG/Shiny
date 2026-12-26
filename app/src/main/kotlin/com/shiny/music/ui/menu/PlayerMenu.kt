@@ -688,24 +688,21 @@ fun PlayerMenu(
                 items = listOf(
                     Material3MenuItemData(
                         title = { Text("Set as ringtone") },
-                        description = { Text("Choose a 15-second clip") },
+                        description = { Text("Pick the part you like") },
                         icon = {
                             Icon(painter = painterResource(R.drawable.music_note), contentDescription = null)
                         },
                         onClick = {
                             onDismiss()
-                            bottomSheetPageState.show {
-                                SongRingtoneSheet(
-                                    request = com.shiny.music.export.AudioExporter.Request(
+                            com.shiny.music.export.RingtoneStudio.open(
+                                com.shiny.music.export.AudioExporter.Request(
                                         songId = mediaMetadata.id,
                                         title = mediaMetadata.title,
                                         artist = artists.joinToString(", ") { it.name },
                                         album = mediaMetadata.album?.title,
                                         thumbnailUrl = mediaMetadata.thumbnailUrl,
                                     ),
-                                    onDone = { bottomSheetPageState.dismiss() },
-                                )
-                            }
+                            )
                         },
                     ),
                     Material3MenuItemData(

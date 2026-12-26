@@ -218,7 +218,8 @@ fun YouTubeSongMenu(
         }  
     }  
 
-    ListItem(  
+    ListItem(
+        colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
         headlineContent = {
             Text(
                 text = song.title,
@@ -232,7 +233,9 @@ fun YouTubeSongMenu(
                 text = joinByBullet(
                     song.artists.joinToString { it.name },
                     song.duration?.let { makeTimeString(it * 1000L) },
-                )
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )  
         },  
         leadingContent = {
@@ -579,22 +582,19 @@ fun YouTubeSongMenu(
                 items = listOf(
                     Material3MenuItemData(
                         title = { Text("Set as ringtone") },
-                        description = { Text("Choose a 15-second clip") },
+                        description = { Text("Pick the part you like") },
                         icon = { Icon(painterResource(R.drawable.music_note), contentDescription = null) },
                         onClick = {
                             onDismiss()
-                            bottomSheetPageState.show {
-                                SongRingtoneSheet(
-                                    request = com.shiny.music.export.AudioExporter.Request(
+                            com.shiny.music.export.RingtoneStudio.open(
+                                com.shiny.music.export.AudioExporter.Request(
                                         songId = song.id,
                                         title = song.title,
                                         artist = song.artists.joinToString(", ") { it.name },
                                         album = song.album?.name,
                                         thumbnailUrl = song.thumbnail,
                                     ),
-                                    onDone = { bottomSheetPageState.dismiss() },
-                                )
-                            }
+                            )
                         },
                     ),
                 ),

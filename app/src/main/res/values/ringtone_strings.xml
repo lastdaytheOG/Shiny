@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ringtone_use_ringtone">Ringtone</string>
+    <string name="ringtone_use_notification">Notification</string>
+    <string name="ringtone_use_alarm">Alarm</string>
+    <string name="ringtone_set_ringtone">Set Ringtone</string>
+    <string name="ringtone_set_notification">Set Notification Sound</string>
+    <string name="ringtone_set_alarm">Set Alarm Sound</string>
+    <string name="ringtone_done_ringtone">Ringtone set</string>
+    <string name="ringtone_done_notification">Notification sound set</string>
+    <string name="ringtone_done_alarm">Alarm sound set</string>
+    <string name="ringtone_setting">Setting…</string>
+    <string name="ringtone_seconds">%1$d s</string>
+    <string name="ringtone_fade">Fade in and out</string>
+    <string name="ringtone_choose_part">Part of the song to use</string>
+    <string name="ringtone_earlier">Half a second earlier</string>
+    <string name="ringtone_later">Half a second later</string>
+    <string name="ringtone_play">Play preview</string>
+    <string name="ringtone_stop">Pause preview</string>
+    <string name="ringtone_try_again">Try Again</string>
+    <string name="ringtone_load_failed">This song couldn\'t be loaded. Check your connection and try again.</string>
+    <string name="ringtone_preview_failed">The preview stopped. Tap play to try again.</string>
+    <string name="ringtone_set_failed">Your phone didn\'t accept this sound. Try again.</string>
+    <string name="ringtone_needs_permission">Allow Shiny to change system settings, then try again.</string>
+    <string name="ringtone_needs_storage">Allow storage access to save the sound.</string>
+</resources>

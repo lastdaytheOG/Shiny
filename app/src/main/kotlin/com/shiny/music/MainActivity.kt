@@ -1417,6 +1417,8 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )
 
+                    com.shiny.music.export.RingtoneStudioHost()
+
                     sharedSong?.let { song ->
                         playerConnection?.let {
                             Dialog(

@@ -1,5 +1,6 @@
 package com.shiny.music.export
 
+import androidx.media3.datasource.DefaultDataSource
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -116,28 +117,88 @@ object AudioExporter {
     /** Every song can be exported: files on this device and streamed songs alike. */
     fun isEligible(songId: String): Boolean = songId.isNotBlank()
 
-    suspend fun prepareRingtoneSource(context: Context, request: Request): File = withContext(Dispatchers.IO) {
-        when (val prepared = prepare(context.applicationContext, request)) {
-            is State.ReadyToSave -> prepared.file
-            is State.Failed -> throw ExportException(prepared.message)
-            else -> throw ExportException("This song couldn't be prepared for a ringtone.")
+    class RingtoneAudio(val uri: Uri, val key: String?, val length: Long?, val factory: DataSource.Factory)
+
+    suspend fun openRingtoneAudio(context: Context, request: Request): RingtoneAudio = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        val id = request.songId
+        if (id.isLocalMediaId()) return@withContext RingtoneAudio(id.toUri(), null, null, DefaultDataSource.Factory(app))
+
+        val deps = EntryPointAccessors.fromApplication(app, Dependencies::class.java)
+        val store = deps.folderStore()
+        if (store.readableDocument(id) != null) {
+            return@withContext RingtoneAudio(DownloadFolderStore.playbackUri(id), id, null) {
+                OfflineFileDataSource(app, store, PlaceholderDataSource.INSTANCE)
+            }
+        }
+        for (cache in listOf(deps.downloadCache(), deps.playerCache())) {
+            val length = runCatching { ContentMetadata.getContentLength(cache.getContentMetadata(id)) }
+                .getOrDefault(C.LENGTH_UNSET.toLong())
+            if (length <= 0 || !runCatching { cache.isCached(id, 0, length) }.getOrDefault(false)) continue
+            return@withContext RingtoneAudio("shiny-export://$id".toUri(), id, length) { CacheDataSource(cache, null) }
+        }
+        val connectivity = app.getSystemService(ConnectivityManager::class.java) ?: throw ExportException(RINGTONE_OFFLINE)
+        val playback = YTPlayerUtils.playerResponseForPlayback(
+            videoId = id,
+            audioQuality = AudioQuality.OPUS,
+            connectivityManager = connectivity,
+        ).getOrElse { error ->
+            Timber.tag(TAG).w(error, "Could not resolve %s for a ringtone", id)
+            throw ExportException(RINGTONE_OFFLINE)
+        }
+        RingtoneAudio(
+            playback.streamUrl.toUri(), null, playback.format.contentLength?.takeIf { it > 0 },
+            RangeChunkedDataSource.Factory(OkHttpDataSource.Factory(http)),
+        )
+    }
+
+    suspend fun copyRingtoneAudio(context: Context, audio: RingtoneAudio): File = withContext(Dispatchers.IO) {
+        val folder = File(context.cacheDir, "ringtone").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        audio.length?.let { ensureSpace(context, it) }
+        val target = File(folder, "source")
+        val spec = DataSpec.Builder().setUri(audio.uri).setKey(audio.key).build()
+        if (!tryCopy(audio.factory.createDataSource(), spec, target, audio.length, null)) throw ExportException(RINGTONE_OFFLINE)
+        target
+    }
+
+    suspend fun ringtoneLevels(source: File): FloatArray = withContext(Dispatchers.IO) {
+        val raw = File(source.parentFile, "levels-${System.nanoTime()}.raw")
+        try {
+            runFfmpeg(
+                "-y", "-i", source.absolutePath, "-vn", "-ac", "1", "-ar", RINGTONE_LEVEL_RATE.toString(),
+                "-f", "s16le", "-c:a", "pcm_s16le", raw.absolutePath,
+            )
+            if (raw.length() == 0L) FloatArray(0) else ringtoneLevelsOf(raw.readBytes())
+        } finally {
+            raw.delete()
         }
     }
 
-    suspend fun makeRingtoneClip(source: File, startSeconds: Float): File = withContext(Dispatchers.IO) {
-        val output = File(source.parentFile, "ringtone-${System.nanoTime()}.mp3")
-        val args = arrayOf(
-            "-y", "-ss", startSeconds.coerceAtLeast(0f).toString(), "-i", source.absolutePath,
-            "-t", "15", "-vn", "-c:a", "libmp3lame", "-q:a", "2",
-            "-metadata", "title=Ringtone", output.absolutePath,
-        )
-        val session = FFmpegSession.create(args)
-        FFmpegKitConfig.ffmpegExecute(session)
-        if (!ReturnCode.isSuccess(session.returnCode) || !output.exists() || output.length() == 0L) {
+    suspend fun makeRingtoneClip(source: File, title: String, start: Float, length: Float, fade: Boolean): File = withContext(Dispatchers.IO) {
+        val output = File(source.parentFile, "clip-${System.nanoTime()}.mp3")
+        val args = buildList {
+            addAll(listOf("-y", "-ss", start.coerceAtLeast(0f).toString(), "-i", source.absolutePath, "-t", length.toString(), "-vn"))
+            if (fade) {
+                val out = ringtoneFadeOut(length)
+                addAll(listOf("-af", "afade=t=in:st=0:d=$RINGTONE_FADE_IN,afade=t=out:st=${length - out}:d=$out"))
+            }
+            addAll(listOf("-map_metadata", "-1", "-metadata", "title=$title", "-c:a", "libmp3lame", "-q:a", "0", output.absolutePath))
+        }
+        if (!runFfmpeg(*args.toTypedArray()) || output.length() == 0L) {
             output.delete()
-            throw ExportException("The 15-second ringtone couldn't be created.")
+            throw ExportException("This part of the song couldn't be saved. Try another part.")
         }
         output
+    }
+
+    private suspend fun runFfmpeg(vararg args: String): Boolean {
+        val session = FFmpegSession.create(args)
+        FFmpegKitConfig.ffmpegExecute(session)
+        coroutineContext.ensureActive()
+        return ReturnCode.isSuccess(session.returnCode)
     }
 
     @EntryPoint
@@ -616,6 +677,7 @@ object AudioExporter {
     const val MP3_MIME = "audio/mpeg"
     private const val SOURCE_UNAVAILABLE = "This song's file isn't on this device any more."
     private const val NETWORK_UNAVAILABLE = "This song couldn't be downloaded for export. Check your connection and try again."
+    private const val RINGTONE_OFFLINE = "This song couldn't be loaded. Check your connection and try again."
     private const val DESTINATION_UNAVAILABLE = "Shiny couldn't save to that location. Choose another one."
 }
 
