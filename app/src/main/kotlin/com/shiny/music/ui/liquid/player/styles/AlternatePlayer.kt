@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -196,15 +198,24 @@ internal fun AlternatePlayer(style: PlayerStyle, sheet: BottomSheetState, navCon
                 Color.White,
             )
         }
+        val splitRow = styleIsWide() && (style == PlayerStyle.Turntable || style == PlayerStyle.Dial)
         if (!posterLike) NowPlayingUtilityRow(
             lyricsActive = mode == StyleMode.Lyrics,
             queueActive = mode == StyleMode.Queue,
             onLyrics = { mode = if (mode == StyleMode.Lyrics) StyleMode.Stage else StyleMode.Lyrics },
             onOutput = { showOutput = true },
             onQueue = { mode = if (mode == StyleMode.Queue) StyleMode.Stage else StyleMode.Queue },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(start = 44.dp, end = 44.dp, bottom = navBottom + 8.dp),
+            modifier = if (splitRow) {
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                    .fillMaxWidth(0.5f)
+                    .padding(start = 24.dp, end = 44.dp, bottom = navBottom + 4.dp)
+            } else {
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 44.dp, end = 44.dp, bottom = navBottom + 8.dp)
+            },
         )
 
         StyleMenu(

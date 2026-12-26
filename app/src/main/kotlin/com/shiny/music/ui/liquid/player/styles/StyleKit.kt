@@ -1,5 +1,31 @@
 package com.shiny.music.ui.liquid.player.styles
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import com.shiny.music.R
+import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
+import com.shiny.music.ui.liquid.player.TransportMark
+import com.shiny.music.ui.liquid.player.titleMarquee
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -14,8 +40,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
@@ -92,9 +118,10 @@ internal class StyleClock(
 @Composable
 internal fun rememberStyleClock(expanded: Boolean, isPlaying: Boolean, metadata: MediaMetadata?, fast: Boolean): StyleClock {
     val playerConnection = LocalPlayerConnection.current
+    val live = playerConnection?.service?.playerFlow?.collectAsState()?.value
     val position = remember { mutableLongStateOf(0L) }
     val duration = remember { mutableLongStateOf(0L) }
-    DisposableEffect(playerConnection, metadata?.id) {
+    DisposableEffect(playerConnection, live, metadata?.id) {
         val player = playerConnection?.player ?: return@DisposableEffect onDispose {}
         fun syncOnce() {
             position.longValue = player.currentPosition
@@ -112,7 +139,7 @@ internal fun rememberStyleClock(expanded: Boolean, isPlaying: Boolean, metadata:
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
-    LaunchedEffect(expanded, isPlaying, metadata?.id, fast) {
+    LaunchedEffect(live, expanded, isPlaying, metadata?.id, fast) {
         val player = playerConnection?.player ?: return@LaunchedEffect
         position.longValue = player.currentPosition
         duration.longValue = player.duration.takeIf { it > 0 } ?: ((metadata?.duration ?: 0) * 1000L)
@@ -159,10 +186,16 @@ internal fun rememberSyncedLines(metadata: MediaMetadata?): List<LyricsEntry> {
 }
 
 @Composable
-internal fun rememberLineIndex(lines: List<LyricsEntry>, clock: StyleClock, offsetMs: Long = 0L): State<Int> =
-    remember(lines, clock, offsetMs) {
+internal fun rememberLineIndex(
+    lines: List<LyricsEntry>,
+    clock: StyleClock,
+    offsetMs: Long = 0L,
+    preview: () -> Long? = { null },
+): State<Int> {
+    val previewed by rememberUpdatedState(preview)
+    return remember(lines, clock, offsetMs) {
         derivedStateOf {
-            val t = clock.positionMs + offsetMs + 250L
+            val t = (previewed() ?: clock.positionMs) + offsetMs + 250L
             var lo = 0
             var hi = lines.lastIndex
             var found = -1
@@ -178,6 +211,7 @@ internal fun rememberLineIndex(lines: List<LyricsEntry>, clock: StyleClock, offs
             found
         }
     }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -195,6 +229,7 @@ internal fun StyleGlyphButton(
     val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val interaction = remember { MutableInteractionSource() }
     val press = rememberGlassPress(interaction)
+    val haptics = LocalHapticFeedback.current
     Box(
         modifier
             .size(size)
@@ -210,7 +245,10 @@ internal fun StyleGlyphButton(
                         enabled = enabled,
                         role = Role.Button,
                         onClickLabel = label,
-                        onClick = onClick,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            onClick()
+                        },
                     )
                 }
             )
@@ -220,6 +258,138 @@ internal fun StyleGlyphButton(
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(iconSize))
     }
 }
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun StylePlayButton(
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    fill: Color = Color.White.copy(alpha = 0.92f),
+    ink: Color = Color.Black,
+) {
+    val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberGlassPress(interaction)
+    val haptics = LocalHapticFeedback.current
+    val label = stringResource(if (isPlaying) R.string.pause else R.string.play)
+    val morph = animateFloatAsState(
+        targetValue = if (isPlaying) 0f else 1f,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 560f),
+        label = "stylePlay",
+    )
+    Box(
+        modifier
+            .size(size)
+            .glassPressScale(press, 0.05f)
+            .background(fill, CircleShape)
+            .semantics { contentDescription = label }
+            .then(
+                if (preview) {
+                    Modifier
+                } else {
+                    Modifier.combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            onClick()
+                        },
+                    )
+                }
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        TransportMark(size * 0.5f, ink) { morph.value }
+    }
+}
+
+@Immutable
+internal class StyleLike(val liked: Boolean, val toggle: () -> Unit, val approve: () -> Unit)
+
+@Composable
+internal fun rememberStyleLike(): StyleLike {
+    val connection = LocalPlayerConnection.current ?: return remember { StyleLike(false, {}, {}) }
+    val current by connection.currentSong.collectAsState()
+    val liked = current?.song?.liked == true
+    return remember(connection, liked) {
+        StyleLike(liked, { connection.toggleLike() }, { if (!liked) connection.toggleLike() })
+    }
+}
+
+@Composable
+internal fun StyleLikeButton(modifier: Modifier = Modifier, size: Dp = 44.dp, fill: Color = Color.White.copy(alpha = 0.12f)) {
+    val like = rememberStyleLike()
+    val pop = remember { Animatable(1f) }
+    val instant = rememberReducedMotion()
+    var seen by remember { mutableStateOf(like.liked) }
+    LaunchedEffect(like.liked) {
+        val turnedOn = like.liked && !seen
+        seen = like.liked
+        if (turnedOn && !instant) {
+            pop.snapTo(0.72f)
+            pop.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 520f))
+        }
+    }
+    StyleGlyphButton(
+        if (like.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+        stringResource(if (like.liked) R.string.action_remove_like else R.string.action_like),
+        onClick = like.toggle,
+        size = size,
+        iconSize = size * 0.48f,
+        fill = fill,
+        modifier = modifier.graphicsLayer {
+            scaleX = pop.value
+            scaleY = pop.value
+        },
+    )
+}
+
+@Composable
+internal fun StyleTitleRow(song: StyleSong, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                song.title,
+                color = StyleInk,
+                fontSize = 23.sp,
+                lineHeight = 28.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.5).sp,
+                maxLines = 1,
+                modifier = Modifier.titleMarquee(),
+            )
+            Text(
+                song.artist,
+                color = StyleInkSoft,
+                fontSize = 17.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 1.dp),
+            )
+        }
+        StyleLikeButton(Modifier.padding(start = 14.dp))
+    }
+}
+
+@Composable
+internal fun styleIsWide(): Boolean {
+    if (com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current) return false
+    val config = LocalConfiguration.current
+    return config.screenWidthDp > config.screenHeightDp
+}
+
+@Composable
+internal fun Modifier.stylePage(): Modifier =
+    if (com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current) {
+        padding(top = 18.dp, bottom = 14.dp)
+    } else {
+        windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+    }
 
 @Composable
 internal fun StyleTopBar(onClose: () -> Unit, onMore: () -> Unit, modifier: Modifier = Modifier) {
@@ -247,15 +417,7 @@ internal fun StyleTransport(
 ) {
     val buttons: @Composable () -> Unit = {
         StyleGlyphButton(Icons.Rounded.SkipPrevious, "Previous", actions.previous, size = size * 0.8f, iconSize = size * 0.46f)
-        StyleGlyphButton(
-            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-            if (isPlaying) "Pause" else "Play",
-            actions.playPause,
-            size = size,
-            iconSize = size * 0.56f,
-            fill = Color.White.copy(alpha = 0.9f),
-            tint = Color.Black,
-        )
+        StylePlayButton(isPlaying, actions.playPause, size = size)
         StyleGlyphButton(Icons.Rounded.SkipNext, "Next", actions.next, size = size * 0.8f, iconSize = size * 0.46f, enabled = canNext)
     }
     if (vertical) {

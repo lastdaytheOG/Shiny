@@ -480,6 +480,26 @@ music is on, and it says only what Android reports.
   cross-fades. The only repeating animation is the glyph's breath while a device is
   connecting or disconnecting, and it ends with that state.
 
+### Turntable and Dial (`player/styles/`)
+
+- **Turntable.** One object: a deck tinted 16% by the artwork, with the platter, the record and
+  the arm on it. The arm always lifts, moves, then lowers, for play, pause, seeks and song
+  changes; it never jumps. Drag it to seek (a time pill follows, one tick every 5 s). The record
+  slides with the finger: right is next, left is previous, and the bare platter shows beneath.
+  Geometry is `TurntableGeometry`, in fractions of the deck. Deck and vinyl are drawn once into
+  their own layers; only the label turns.
+- **Dial.** One ring of 120 ticks outside the cover is the progress, so nothing is drawn over the
+  picture. While held, the ticks swell under the finger, the time fills the cover and the lyrics
+  follow the finger. Corners: repeat, like, played, left. Lyric lines change scale and opacity,
+  never weight, so a line cannot rewrap as it is sung.
+- **Sideways** both put the object on the left and everything else on the right.
+
+### Audio page (`settings/audio/AudioSettingsScreen.kt`)
+
+The only home for sound: Equaliser, Effects and Crossfade as cards, then Quality, Sound and
+Output. Playback keeps the queue and behaviour. A new sound setting goes here, and its search
+entry names the page "Audio" (`SettingsCatalogTest` checks this).
+
 ### Ambient Mode (`ui/screens/ambient/AmbientModeScreen.kt`)
 Lyrics first, landscape. The cover (rounded 14dp, soft shadow, clipped so the living effect never
 smears past it) with title and artist sits centred in the left 40%; the karaoke pane fills the
