@@ -27,7 +27,7 @@ export function json(body, status = 200, headers = {}) {
 export function html(body, status = 200, headers = {}) {
   return new Response(body, {
     status,
-    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", ...headers },
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Robots-Tag": "noindex", ...headers },
   });
 }
 

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Shiny: free music app for Android</title>
-<meta name="description" content="Shiny is a free, open-source music app for Android. Millions of songs, synced lyrics, offline downloads and Listen Together. No ads, and no account needed.">
+<title>Shiny Music: free music app for Android, no ads</title>
+<meta name="description" content="Shiny Music is a free, open-source music app for Android. Millions of songs, synced lyrics, offline downloads, Spotify playlist import and Listen Together. No ads, no account.">
 <meta name="theme-color" content="#d32b2f">
 <meta name="color-scheme" content="light dark">
 <link rel="canonical" href="https://shinymusic.in/">
@@ -12,19 +12,20 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Shiny">
+<meta property="og:site_name" content="Shiny Music">
 <meta property="og:url" content="https://shinymusic.in/">
-<meta property="og:title" content="Shiny: free music app for Android">
+<meta property="og:title" content="Shiny Music: free music app for Android, no ads">
 <meta property="og:description" content="Millions of songs, synced lyrics, offline downloads and Listen Together. No ads, no account, open source.">
 <meta property="og:image" content="https://shinymusic.in/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Shiny Music on Android: every song in its own colour">
 <meta name="twitter:card" content="summary_large_image">
 <script>
 try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
 </script>
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Shiny","operatingSystem":"Android 8.0 or later","applicationCategory":"MultimediaApplication","url":"https://shinymusic.in/","offers":{"@type":"Offer","price":"0","priceCurrency":"INR"}}
+{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://shinymusic.in/#site","url":"https://shinymusic.in/","name":"Shiny Music","alternateName":["Shiny","shinymusic.in"],"inLanguage":"en","publisher":{"@id":"https://shinymusic.in/#org"}},{"@type":"Organization","@id":"https://shinymusic.in/#org","name":"Shiny Music","url":"https://shinymusic.in/","logo":"https://shinymusic.in/apple-touch-icon.png","sameAs":["https://github.com/lastdaytheOG/Shiny"]},{"@type":"MobileApplication","@id":"https://shinymusic.in/#app","name":"Shiny Music","alternateName":"Shiny","description":"Shiny Music is a free, open-source music app for Android. Millions of songs, synced lyrics, offline downloads, Spotify playlist import and Listen Together. No ads, no account.","url":"https://shinymusic.in/","image":"https://shinymusic.in/icon-512.webp","screenshot":["https://shinymusic.in/screens/album-720.webp","https://shinymusic.in/screens/player-720.webp","https://shinymusic.in/screens/home-720.webp"],"operatingSystem":"Android 8.0 or later","applicationCategory":"MultimediaApplication","downloadUrl":"https://shinymusic.in/download","installUrl":"https://shinymusic.in/install","releaseNotes":"https://shinymusic.in/#whats-new","license":"https://www.gnu.org/licenses/gpl-3.0.html","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"INR"},"publisher":{"@id":"https://shinymusic.in/#org"}}]}
 </script>
 <style>
 @font-face {
@@ -245,6 +246,7 @@ body[data-cover="3"] .ground i:nth-child(3) { opacity: 1; }
   color: var(--soft);
 }
 .lines b { font-weight: 650; color: var(--ink); }
+.lines a { text-decoration-thickness: .06em; text-underline-offset: .16em; }
 .lines li { text-wrap: pretty; }
 
 .news { scroll-margin-top: 0; }
@@ -312,6 +314,8 @@ footer {
   font-size: 15px;
 }
 footer a { text-underline-offset: 3px; }
+footer nav { display: flex; flex-wrap: wrap; gap: 4px 24px; flex-basis: 100%; font-weight: 600; }
+footer nav a { padding: 8px 0; }
 
 @media (min-width: 720px) {
   .lines { grid-template-columns: 1fr 1fr; row-gap: 36px; }
@@ -351,7 +355,7 @@ footer a { text-underline-offset: 3px; }
   <section class="hero" aria-labelledby="title">
     <div class="pitch">
       <h1 id="title"><span>Every song</span> <span>in its own</span> <span>colour.</span></h1>
-      <p>A free music app for Android that takes its look from whatever you’re playing. Millions of songs, no ads, no account.</p>
+      <p>Shiny Music is a free app for Android that takes its look from whatever you’re playing. Millions of songs, no ads, no account.</p>
       <a class="get" href="/download">Download for Android</a>
       <p class="fine">Version 1.3.3, 59 MB. Needs Android 8 or later.</p>
     </div>
@@ -380,8 +384,8 @@ footer a { text-underline-offset: 3px; }
       <li><b>Millions of songs.</b> Search, browse and see the charts for your country.</li>
       <li><b>Lyrics in time.</b> They follow the song, even after you seek.</li>
       <li><b>Offline downloads.</b> Keep songs, albums and playlists for when there’s no signal.</li>
-      <li><b>Listen Together.</b> Play the same song with friends, in sync.</li>
-      <li><b>Spotify import.</b> Bring your playlists over in a few taps.</li>
+      <li><b><a href="/listen-together">Listen Together.</a></b> Play the same song with friends, in sync.</li>
+      <li><b><a href="/spotify-import">Spotify import.</a></b> Bring your playlists over in a few taps.</li>
       <li><b>Your own files.</b> FLAC, MP3 and M4A on your phone, in one library.</li>
       <li><b>Name that song.</b> Hear something nearby and play it in one tap.</li>
       <li><b>Equaliser.</b> Bass, reverb, Slowed and 8D, all built in.</li>
@@ -597,6 +601,7 @@ footer a { text-underline-offset: 3px; }
     </div>
   </section>
   <footer>
+    <nav aria-label="Guides"><a href="/install">How to install</a><a href="/spotify-import">Spotify import</a><a href="/listen-together">Listen Together</a></nav>
     <span>Your history and playlists stay on your phone. Crash reports are anonymous.</span>
     <span>Open source under <a href="https://github.com/lastdaytheOG/Shiny/blob/main/LICENSE" rel="noopener">GPL-3.0</a></span>
   </footer>

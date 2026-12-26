@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Download Shiny Music: how to install the APK on Android</title>
+<meta name="description" content="How to download and install Shiny Music on Android 8 or later, in three steps. Free, open source, no account. Plus how to check the APK and get updates.">
+<meta name="theme-color" content="#24428c">
+<meta name="color-scheme" content="light dark">
+<link rel="canonical" href="https://shinymusic.in/install">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Shiny Music">
+<meta property="og:url" content="https://shinymusic.in/install">
+<meta property="og:title" content="Download Shiny Music: how to install the APK on Android">
+<meta property="og:description" content="How to download and install Shiny Music on Android 8 or later, in three steps. Free, open source, no account. Plus how to check the APK and get updates.">
+<meta property="og:image" content="https://shinymusic.in/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Shiny Music","item":"https://shinymusic.in/"},{"@type":"ListItem","position":2,"name":"How to install","item":"https://shinymusic.in/install"}]}
+</script>
+<style>
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter Fallback";
+  src: local("Roboto"), local("Arial");
+  size-adjust: 107%;
+  ascent-override: 90%;
+  descent-override: 22.5%;
+  line-gap-override: 0%;
+}
+
+:root { --page: #fff; --ink: #000; --soft: #5f5f65; --gutter: max(clamp(20px, 5vw, 80px), calc(50vw - 700px)); color-scheme: light; }
+:root[data-theme="dark"] { --page: #000; --ink: #fff; --soft: #a1a1a8; color-scheme: dark; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --page: #000; --ink: #fff; --soft: #a1a1a8; color-scheme: dark; } }
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 400 18px/1.5 "Inter", "Inter Fallback", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ol { margin: 0; }
+ol { padding: 0; list-style: none; }
+a { color: inherit; text-underline-offset: 3px; }
+h1, h2 { font-weight: 700; letter-spacing: -.045em; line-height: 1; text-wrap: balance; }
+:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+.colour { background: var(--c); color: #fff; }
+.top { display: flex; align-items: center; justify-content: space-between; padding: max(16px, env(safe-area-inset-top)) var(--gutter) 16px; }
+.top a { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-size: 16px; font-weight: 600; text-decoration: none; }
+.top .brand { font-size: 21px; font-weight: 700; letter-spacing: -.035em; }
+.top img { display: block; width: 36px; height: 36px; border-radius: 9px; }
+.top svg { width: 20px; height: 20px; }
+.head { padding: clamp(36px, 7vw, 110px) var(--gutter) clamp(56px, 8vw, 120px); }
+h1 { max-width: 11em; font-size: clamp(46px, 8vw, 124px); }
+.head p { max-width: 30em; margin-top: 24px; font-size: clamp(18px, 1.6vw, 23px); line-height: 1.4; text-wrap: pretty; }
+.get { display: inline-flex; align-items: center; justify-content: center; min-height: 60px; margin-top: 32px; padding: 0 32px; border-radius: 30px; background: #fff; color: #000; font-weight: 650; letter-spacing: -.015em; text-decoration: none; }
+main { padding: clamp(64px, 9vw, 136px) var(--gutter); }
+h2 { font-size: clamp(34px, 4.4vw, 64px); }
+.steps { counter-reset: s; display: grid; gap: 36px clamp(32px, 5vw, 88px); margin-top: clamp(32px, 4vw, 56px); }
+.steps li { counter-increment: s; }
+.steps li::before { content: counter(s); display: block; font-size: clamp(40px, 4.4vw, 64px); font-weight: 700; letter-spacing: -.045em; line-height: 1.1; color: var(--t); }
+h3 { font-size: 21px; font-weight: 650; line-height: 1.25; letter-spacing: -.02em; }
+.steps p, .qa p { margin-top: 8px; color: var(--soft); text-wrap: pretty; }
+.more { margin-top: clamp(72px, 9vw, 136px); }
+.qa { display: grid; gap: 40px clamp(40px, 7vw, 120px); margin-top: clamp(32px, 4vw, 56px); }
+.key { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; font-size: 15px; }
+footer { display: flex; flex-wrap: wrap; gap: 4px 28px; padding: 28px var(--gutter) max(36px, env(safe-area-inset-bottom)); font-size: 16px; font-weight: 600; }
+footer a { padding: 8px 0; }
+@media (min-width: 720px) { .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); } .qa { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body style="--c: #24428c; --t: #3f66c8">
+<div class="colour">
+  <header class="top">
+    <a class="brand" href="/"><img src="/icon-256.webp" alt="" width="36" height="36">Shiny</a>
+    <a href="https://github.com/lastdaytheOG/Shiny" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+  </header>
+  <div class="head">
+    <h1>Install Shiny Music</h1>
+    <p>Shiny is free, needs Android 8 or later, and one download works on every phone.</p>
+    <a class="get" href="/download">Download for Android</a>
+  </div>
+</div>
+<main>
+  <h2>Three steps</h2>
+  <ol class="steps">
+    <li><h3>Download the APK</h3><p>On your Android phone, tap <a href="/download">Download for Android</a>. The file comes from Shiny’s <a href="https://github.com/lastdaytheOG/Shiny/releases" rel="noopener">releases on GitHub</a>.</p></li>
+    <li><h3>Open the file</h3><p>Tap it in your browser’s downloads. If Android asks, allow your browser to install apps. It asks this for any app from outside Google Play.</p></li>
+    <li><h3>Play something</h3><p>Open Shiny, search for a song and tap it. There’s no account to make.</p></li>
+  </ol>
+  <section class="more">
+    <h2>Good to know</h2>
+    <div class="qa">
+      <div><h3>Is Shiny Music free?</h3><p>Yes. There are no ads, no subscription and no paid features.</p></div>
+      <div><h3>Is it on Google Play?</h3><p>No. Download it from this site or from GitHub.</p></div>
+      <div><h3>How do updates work?</h3><p>Shiny checks for a new version and tells you when there is one. Install it over the old one and your library stays as it is.</p></div>
+      <div><h3>Does it work on iPhone?</h3><p>No. Shiny is made for Android only.</p></div>
+      <div><h3>How do I know the APK is genuine?</h3><p>Shiny is open source, and every official release is signed with the same key. Its SHA-256 certificate fingerprint is <span class="key">F3:70:1C:9C:1C:87:54:F4:79:A9:D2:20:D6:E6:56:B1:12:1C:CA:43:B6:1C:7B:BE:FD:15:D8:32:A8:2B:19:46</span></p></div>
+      <div><h3>Can I bring my playlists?</h3><p>Yes. You can <a href="/spotify-import">import playlists and Liked Songs from Spotify</a>, and Shiny also plays the music files already on your phone.</p></div>
+    </div>
+  </section>
+</main>
+<footer>
+  <a href="/">Shiny Music</a>
+  <a href="/spotify-import">Spotify import</a>
+  <a href="/listen-together">Listen Together</a>
+  <a href="/#whats-new">What’s new</a>
+</footer>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# Sends the two duplicate addresses of the home page to https://shinymusic.in/ so search engines count one site.
+# Only the home page: every other www link still goes to shiny-social. Deploy with `npm run www:deploy`.
+name = "shiny-www"
+main = "index.js"
+compatibility_date = "2024-09-23"
+workers_dev = false
+routes = [
+  { pattern = "www.shinymusic.in/", zone_name = "shinymusic.in" },
+  { pattern = "http://shinymusic.in/", zone_name = "shinymusic.in" },
+]

@@ -8,6 +8,7 @@
     "db:local": "wrangler d1 execute shiny-social --local --file=schema.sql",
     "db:remote": "wrangler d1 execute shiny-social --remote --file=schema.sql",
     "deploy": "wrangler deploy",
+    "www:deploy": "wrangler deploy -c www/wrangler.toml",
     "together:dev": "wrangler dev -c together/wrangler.toml --port 8788 --ip 0.0.0.0",
     "together:deploy": "wrangler deploy -c together/wrangler.toml",
     "together:test": "node together/test/smoke.mjs"
