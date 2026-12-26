@@ -145,8 +145,10 @@ lens; *Frosted* blurs harder with a calmer lens and no dispersion. The finish co
   in once the header has gone.
 - **Collection pages** (`screens/LiquidCollectionPage.kt`) — albums and every playlist:
   page coloured from the cover (`rememberArtworkTones`), cover centred with a deep shadow,
-  title, tappable artist, meta, **Play** (filled white) and **Shuffle** (glass) capsules,
-  tracks, a facts footer, related shelves.
+  title, tappable artist, meta, equal-width **Play** (white) and **Shuffle** (white 16%) capsules
+  at 48dp with a round Smart Shuffle, tracks, a facts footer, related shelves. Classic is centred,
+  Flow runs the cover edge to edge, Minimal drops it for a large title. Customise previews draw
+  this same header and these same rows with the user's songs.
 - **Artist page** (iOS 27) — the photo (or Apple Music motion video) melts into a
   full-screen field of its colour; name centred on it; info · Play · follow beneath;
   "Latest Release" in its own box; Top Songs as a 4-row paged grid; shelves; About.
@@ -326,7 +328,8 @@ One screen, three modes, one gesture each (the mode-driven design):
   auto-follow that yields to the finger until a clear-glass **Sync lyrics** capsule (low,
   centred, arrow pointing to the sung line; only there while scrolled away) hands it back;
   tap a line or seek to resume too.
-- **Queue** — the only place Shuffle / Repeat / Autoplay live: three tiles (18dp, glyph over
+- **Queue** — where Shuffle / Repeat / Autoplay live (the other player styles also carry them in
+  their button menu): three tiles (18dp, glyph over
   a label that names the mode — Repeat / Repeat all / Repeat one), lit in the accent at 24%
   with an accent rim. *Playing Next* (22sp) with "N songs · time" on its baseline, then one
   list: played (50%) → current (accent bars over its thumbnail, no menu) → upcoming. Rows
@@ -445,6 +448,18 @@ and a press blooms the disc. No ripples, no icon buttons.
 (`RDAMVM<id>`), de-duplicated, so *Playing Next* is a real run of songs rather than the
 two or three left in the queue. It runs on open and on every index change, and **only with
 Autoplay on** — with Autoplay off the queue stays exactly what the user built.
+Autoplay and Repeat exclude each other: Autoplay shows as off while Repeat is on, and tapping it
+turns Repeat off. Turning it off removes the upcoming songs it added, with Undo; songs the user
+moved or queued stay. A lookup that could not reach the network is retried (8 s, doubling, five
+times) instead of ending Autoplay for that queue.
+
+### Ringtone studio (`export/RingtoneStudio.kt` · `export/RingtoneWindow.kt`)
+
+A full-height sheet: the preview streams at once while the song is copied and measured for the
+waveform. Drag the wave under a fixed window, tap the small overview to jump, nudge by half a
+second; letting go plays the choice, looped, with the same fades the saved clip gets. It opens on
+the loudest stretch until the user picks a part. The music pauses for a preview and comes back on
+closing. Saves as Ringtone, Notification or Alarm.
 
 ### Audio output (`player/LiquidOutputSheet.kt` · `playback/output/`)
 
