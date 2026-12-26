@@ -142,9 +142,10 @@ internal fun LazyListScope.discoverCharts(
                             val waiting = busy == vm.songKey(entry)
                             val play: () -> Unit = { if (active) ui.actions.togglePlayPause() else vm.playSong(entry, songs, title) }
                             if (index == 0) {
-                                ChartHero(entry, active && isPlaying, waiting, play) { vm.songMenu(entry) }
+                                LaunchedEffect(entry.id) { vm.warm(entry) }
+                                ChartHero(entry, active && isPlaying, waiting, play) { ui.actions.chartSongMenu(entry, vm) }
                             } else {
-                                ChartSongRow(entry, active, isPlaying, waiting, play, { vm.songMenu(entry) },
+                                ChartSongRow(entry, active, isPlaying, waiting, play, { ui.actions.chartSongMenu(entry, vm) },
                                     showSeparator = false, artworkSize = 52.dp, highestRank = 10)
                             }
                         }

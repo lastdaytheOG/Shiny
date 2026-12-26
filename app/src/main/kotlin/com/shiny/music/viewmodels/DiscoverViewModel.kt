@@ -76,7 +76,6 @@ data class DiscoverCharts(
 sealed interface DiscoverEvent {
     data class Play(val queue: Queue) : DiscoverEvent
     data class Open(val item: YTItem) : DiscoverEvent
-    data class SongMenu(val song: SongItem) : DiscoverEvent
 }
 
 @Immutable
@@ -256,12 +255,16 @@ class DiscoverViewModel @Inject constructor(
         }
     }
 
-    fun songMenu(entry: ChartEntry, kind: ChartKind = ChartKind.Songs) {
-        resolve(resolver.songKey(entry), entry.title) {
-            val r = resolver.song(entry, kind)
-            if (r is Resolution.Found) _events.send(DiscoverEvent.SongMenu(r.item))
-            if (r is Resolution.Found) null else r
-        }
+    fun knownSong(entry: ChartEntry): SongItem? = resolver.knownSong(entry)
+
+    suspend fun findSong(entry: ChartEntry, kind: ChartKind): Resolution<SongItem> = resolver.song(entry, kind)
+
+    fun report(resolution: Resolution<*>, title: String) {
+        _notice.value = noticeFor(resolution, title, ++noticeId)
+    }
+
+    fun warm(entry: ChartEntry) {
+        if (resolver.knownSong(entry) == null) viewModelScope.launch { resolver.song(entry, ChartKind.Songs) }
     }
 
     fun openAlbum(entry: ChartEntry) {

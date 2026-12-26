@@ -73,6 +73,11 @@ class LiquidActions internal constructor(
         }
     }
 
+    fun sheet(content: @Composable (dismiss: () -> Unit) -> Unit) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        menuState.show { content(menuState::dismiss) }
+    }
+
     fun menu(item: YTItem) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         menuState.show {

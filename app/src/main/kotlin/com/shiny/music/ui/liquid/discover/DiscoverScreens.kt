@@ -204,7 +204,7 @@ fun DiscoverSongsScreen(navController: NavController, viewModel: DiscoverViewMod
                 isPlaying = isPlaying,
                 busy = busy == viewModel.songKey(entry),
                 onClick = { if (active) actions.togglePlayPause() else viewModel.playSong(entry, songs, title) },
-                onMore = { viewModel.songMenu(entry) },
+                onMore = { actions.chartSongMenu(entry, viewModel) },
                 showSeparator = index < songs.lastIndex,
                 highestRank = highest,
             )
@@ -369,7 +369,7 @@ fun DiscoverVideosScreen(navController: NavController, viewModel: DiscoverViewMo
                 busy = busy == viewModel.songKey(entry),
                 showSeparator = index < videos.lastIndex,
                 onPlay = { if (active) actions.togglePlayPause() else viewModel.playSong(entry, videos, title, ChartKind.Videos) },
-                onMore = { viewModel.songMenu(entry, ChartKind.Videos) },
+                onMore = { actions.chartSongMenu(entry, viewModel, ChartKind.Videos) },
             )
         }
     }

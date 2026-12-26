@@ -160,7 +160,6 @@ internal fun DiscoverEvents(viewModel: DiscoverViewModel, actions: LiquidActions
             when (event) {
                 is DiscoverEvent.Play -> current.playerConnection.playQueue(event.queue)
                 is DiscoverEvent.Open -> current.open(event.item)
-                is DiscoverEvent.SongMenu -> current.menu(event.song)
             }
         }
     }
