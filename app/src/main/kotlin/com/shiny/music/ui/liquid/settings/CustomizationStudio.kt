@@ -418,8 +418,9 @@ private fun CustomiseSectionContent(section: CustomiseSection) {
         }
         CustomiseSection.Playlist -> {
             val (style, setStyle) = rememberEnumPreference(CustomizePrefs.PlaylistStyle, PlaylistStyle.Classic)
-            StylePagerSection(PlaylistStyle.entries, style, { it.title }, setStyle, pagerBleed) {
-                com.shiny.music.ui.liquid.customize.PlaylistStylePreview(it)
+            val tracks = rememberHomePreviewTracks()
+            StylePagerSection(PlaylistStyle.entries, style, { it.title }, setStyle, pagerBleed, phone = true) {
+                com.shiny.music.ui.liquid.customize.PlaylistStylePreview(it, tracks)
             }
         }
         CustomiseSection.Player -> Unit

@@ -1,5 +1,11 @@
 package com.shiny.music.ui.liquid.customize
 
+import com.shiny.music.ui.liquid.screens.CollectionPagePreview
+import com.shiny.music.models.MediaMetadata
+import com.shiny.music.R
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -282,50 +288,16 @@ private fun <T> StyleTile(
 }
 
 @Composable
-internal fun PlaylistStylePreview(style: PlaylistStyle) {
-    val title = LocalPreviewTitle.current
-    val artist = LocalPreviewArtist.current.ifBlank { "Shiny Music" }
-    when (style) {
-        PlaylistStyle.Classic -> Column(Modifier.fillMaxSize().background(ArtSoft).padding(top = 16.dp)) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .fillMaxWidth(0.62f)
-                    .aspectRatio(1f)
-            ) { PreviewArtwork(Modifier.fillMaxSize(), RoundedCornerShape(6.dp)) }
-            Spacer(Modifier.height(9.dp))
-            PreviewTitle(title, artist, Modifier.padding(horizontal = 9.dp))
-            Spacer(Modifier.height(7.dp))
-            ActionChips(Modifier.padding(start = 9.dp))
-            Spacer(Modifier.height(8.dp))
-            PreviewSongRow(title, artist)
-        }
-        PlaylistStyle.Flow -> Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-                PreviewArtwork(Modifier.fillMaxSize())
-                Box(Modifier.fillMaxWidth().height(62.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f)))))
-                PreviewTitle(title, artist, Modifier.align(Alignment.BottomStart).padding(start = 9.dp, bottom = 8.dp))
-            }
-            Spacer(Modifier.height(7.dp))
-            ActionChips(Modifier.padding(start = 9.dp))
-            Spacer(Modifier.height(9.dp))
-            PreviewSongRow(title, artist)
-            PreviewSongRow("A song for the drive", "Shiny Music")
-        }
-        PlaylistStyle.Minimal -> Column(
-            Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(0f to Color(0xFF5A5A60), 0.55f to FrameDark))
-                .padding(top = 22.dp),
-        ) {
-            PreviewTitle(title, artist, Modifier.padding(horizontal = 9.dp))
-            Spacer(Modifier.height(8.dp))
-            ActionChips(Modifier.padding(start = 9.dp))
-            Spacer(Modifier.height(10.dp))
-            PreviewSongRow(title, artist)
-            PreviewSongRow("A song for the drive", "Shiny Music")
-        }
-    }
+internal fun PlaylistStylePreview(style: PlaylistStyle, tracks: List<MediaMetadata>) {
+    val artists = remember(tracks) { tracks.flatMap { it.artists }.map { it.name }.filter { it.isNotBlank() }.distinct().take(2).joinToString() }
+    CollectionPagePreview(
+        style = style,
+        title = stringResource(R.string.customise_sample_playlist),
+        subtitle = artists.ifBlank { "Shiny Music" },
+        meta = pluralStringResource(R.plurals.liquid_songs_count, tracks.size, tracks.size),
+        artwork = tracks.firstOrNull()?.thumbnailUrl,
+        songs = tracks.take(6),
+    )
 }
 
 @Composable
@@ -394,37 +366,8 @@ internal fun BlurPreview(on: Boolean, progressive: Boolean, strength: Float, tit
                 Text(artist.ifBlank { "Shiny Music" }, color = Color.White.copy(alpha = 0.74f), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.weight(1f))
-            Text("â…¡", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Icon(Icons.Rounded.Pause, null, tint = Color.White, modifier = Modifier.size(20.dp))
         }
-    }
-}
-
-@Composable
-private fun PreviewTitle(title: String, artist: String, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(title, color = Ink, fontSize = 7.sp, lineHeight = 8.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(artist, color = Bone, fontSize = 5.5.sp, lineHeight = 7.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun ActionChips(modifier: Modifier = Modifier) {
-    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = modifier) {
-        Text("Play", color = Color(0xFF171316), fontSize = 5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(Pill).background(Ink).padding(horizontal = 7.dp, vertical = 3.dp))
-        Text("Save", color = Ink, fontSize = 5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(Pill).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 3.dp))
-    }
-}
-
-@Composable
-private fun PreviewSongRow(title: String, artist: String) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        PreviewArtwork(Modifier.size(14.dp), RoundedCornerShape(3.dp))
-        Spacer(Modifier.width(4.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(title, color = Ink, fontSize = 5.5.sp, lineHeight = 6.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(artist, color = Bone, fontSize = 4.5.sp, lineHeight = 5.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Text("â€¢â€¢â€¢", color = Bone, fontSize = 5.sp)
     }
 }
 
