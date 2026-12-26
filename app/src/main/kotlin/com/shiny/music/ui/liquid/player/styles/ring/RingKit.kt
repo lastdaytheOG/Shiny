@@ -1,5 +1,7 @@
 package com.shiny.music.ui.liquid.player.styles.ring
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
 import android.graphics.Shader
 import android.os.Build
 import android.os.SystemClock
@@ -360,7 +362,11 @@ fun BoxScope.StyleMenu(
                         scaleX = s
                         scaleY = s
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)
-                    },
+                    }.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = item.onClick,
+                    ),
                 ) {
                     Text(
                         text = item.label,
