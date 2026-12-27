@@ -50,7 +50,7 @@ class HomeSignalsLoader(
         val daypartFrom = now - HomeRanking.DAYPART_WINDOW_DAYS * HOME_DAY_MS
         val hours = ctx.daypart.hours
 
-        val counts = database.homeLibraryCounts(ctx.hideExplicit, ctx.hideVideoSongs)
+        val ownCounts = database.homeLibraryCounts(ctx.hideExplicit, ctx.hideVideoSongs)
         val pinned = database.speedDialDao.getAll().first()
         val pinnedPlaylists = pinned.filter { it.type == "PLAYLIST" }
             .mapNotNull { database.getPlaylistById(it.id) }
@@ -61,7 +61,7 @@ class HomeSignalsLoader(
         val latestAddedCover = database.latestLibraryCover()
         // What leads each service's row: the imported Spotify Liked Songs and the likes' covers.
         val spotifyLiked = database.getPlaylistById(SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID)
-        val likedCovers = if (counts.likedSongs > 0) database.homeLikedCovers(limit = LIKED_COVERS) else emptyList()
+        val likedCovers = if (ownCounts.likedSongs > 0) database.homeLikedCovers(limit = LIKED_COVERS) else emptyList()
 
         // What the listener chose without playing: the taste Shiny can read on day one.
         // Read before the first-launch check, since a Spotify or YouTube import can bring
@@ -73,6 +73,7 @@ class HomeSignalsLoader(
         )
 
         val snapshot = pendingSnapshot.await()
+        val counts = ownCounts.copy(events = ownCounts.events + (snapshot.homeReads?.importedPlays ?: 0))
         if (counts.events == 0 && counts.localSongs == 0 && counts.downloadedSongs == 0 &&
             counts.librarySongs == 0 && counts.likedSongs == 0 && saved.isEmpty() &&
             snapshot.taste.seedArtists.isEmpty()

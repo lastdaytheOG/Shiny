@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.transformLatest
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.time.temporal.TemporalAdjusters
 import java.time.temporal.WeekFields
 import java.util.Locale
@@ -44,12 +45,16 @@ class HistoryDay(val date: LocalDate, val ms: Long, val plays: List<HistoryPlay>
 }
 
 @Immutable
+class ImportedShare(val ms: Map<StatsPeriod, Long>, val sources: List<String>, val estimated: Boolean)
+
+@Immutable
 class ListeningSummary(
     val totals: List<PeriodTotal>,
     val days: List<HistoryDay>,
     val topSongs: Map<StatsPeriod, List<PeriodTopSong>> = emptyMap(),
+    val imported: ImportedShare? = null,
 ) {
-    val isEmpty get() = days.isEmpty()
+    val isEmpty get() = days.isEmpty() && imported == null
 }
 
 private data class MutableSongTotal(
@@ -64,7 +69,9 @@ object StatsReport {
     private const val REFRESH_MS = 5_000L
 
     fun summary(database: MusicDatabase): Flow<ListeningSummary> =
-        combine(PlayHistory.events(database), clock()) { events, (today, live) -> summarise(events, today, live) }
+        combine(PlayHistory.events(database), ImportedListening.flow(database), clock()) { events, imported, (today, live) ->
+            summarise(events, today, live, imported)
+        }
             .flowOn(Dispatchers.Default)
 
     private fun clock(): Flow<Pair<LocalDate, Map<Long, Long>>> =
@@ -87,7 +94,12 @@ object StatsReport {
             }
         }.distinctUntilChanged()
 
-    fun summarise(events: List<EventWithSong>, today: LocalDate, live: Map<Long, Long> = emptyMap()): ListeningSummary {
+    fun summarise(
+        events: List<EventWithSong>,
+        today: LocalDate,
+        live: Map<Long, Long> = emptyMap(),
+        imported: ImportedListening = ImportedListening.None,
+    ): ListeningSummary {
         val weekStart = today.with(TemporalAdjusters.previousOrSame(WeekFields.of(Locale.getDefault()).firstDayOfWeek))
         val starts = mapOf(
             StatsPeriod.Today to today,
@@ -145,7 +157,30 @@ object StatsReport {
             dayMs.merge(date, played, Long::plus)
         }
 
+        val added = if (imported.isEmpty) null else imported.totals(starts, today)
+        if (added != null) StatsPeriod.entries.forEach { period ->
+            val extra = added[period]?.takeIf { it.tracks.isNotEmpty() } ?: return@forEach
+            ms.merge(period, extra.ms, Long::plus)
+            songs.getOrPut(period) { HashSet() }.addAll(extra.tracks)
+            artists.getOrPut(period) { HashSet() }.apply {
+                addAll(extra.artistIds)
+                addAll(extra.artistNames)
+            }
+            albums.getOrPut(period) { HashSet() }.addAll(extra.albums)
+            val into = topSongs.getOrPut(period) { HashMap() }
+            extra.songs.forEach { (id, heard) ->
+                val total = into.getOrPut(id) { MutableSongTotal(heard.song) }
+                total.listenedMs += heard.ms
+                total.plays += heard.plays
+                val last = LocalDateTime.ofEpochSecond(Math.floorDiv(heard.last, 1000L), 0, ZoneOffset.UTC)
+                if (last > total.lastPlayed) total.lastPlayed = last
+            }
+        }
+
         return ListeningSummary(
+            imported = added?.let { totals ->
+                ImportedShare(StatsPeriod.entries.associateWith { totals[it]?.ms ?: 0L }, imported.sources, imported.estimated)
+            },
             totals = StatsPeriod.entries.map {
                 PeriodTotal(
                     period = it,

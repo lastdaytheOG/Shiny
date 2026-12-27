@@ -111,13 +111,16 @@ fun PrivacySettingsScreen(navController: NavController) {
     if (confirmClearListens) {
         LiquidAlert(
             title = "Clear listening history?",
-            message = "Your stats, top songs and recommendations will start again from nothing. " +
+            message = "Your stats, top songs and recommendations will start again from nothing, including history you imported. " +
                 "This can't be undone.",
             confirmLabel = "Clear",
             destructive = true,
             onConfirm = {
                 confirmClearListens = false
-                database.query { clearListenHistory() }
+                database.query {
+                    clearListenHistory()
+                    importDao.deleteHistories()
+                }
                 intelligence.clearLearned()
                 Toast.makeText(context, "Listening history cleared", Toast.LENGTH_SHORT).show()
             },

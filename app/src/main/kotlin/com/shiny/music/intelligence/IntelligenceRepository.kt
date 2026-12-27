@@ -23,6 +23,7 @@ import com.shiny.music.home.HomeRanking
 import com.shiny.music.home.HomeRules
 import com.shiny.music.home.HomeSignals
 import com.shiny.music.home.HomeTaste
+import com.shiny.music.importer.ImportedTaste
 import com.shiny.music.home.homeWallNowMs
 import com.shiny.music.models.MediaMetadata
 import com.shiny.music.utils.PerfTrace
@@ -164,8 +165,9 @@ class IntelligenceRepository @Inject constructor(
         val weekFrom = wallNow - HomeRanking.WEEK_DAYS * HOME_DAY_MS
         val monthFrom = wallNow - HomeRanking.MONTH_DAYS * HOME_DAY_MS
         val daypartFrom = wallNow - HomeRanking.DAYPART_WINDOW_DAYS * HOME_DAY_MS
-        val counts = database.homeLibraryCounts(hideExplicit = false, hideVideos = false)
-        val played = counts.events > 0
+        val ownCounts = database.homeLibraryCounts(hideExplicit = false, hideVideos = false)
+        val played = ownCounts.events > 0
+        val pendingImported = async { ImportedTaste.read(database.importDao, weekFrom, monthFrom) }
         val bucketMs = TasteProfileBuilder.BUCKET_DAYS * HOME_DAY_MS
         val pendingSongStats = async { if (played) database.homeSongStats(weekFrom, monthFrom, daypartFrom, daypart.hours) else emptyList() }
         val pendingArtistStats = async { if (played) database.homeArtistStats(weekFrom, monthFrom, limit = 300) else emptyList() }
@@ -190,9 +192,11 @@ class IntelligenceRepository @Inject constructor(
         val pendingSearches = async { dao.recentSearches(limit = 8) }
         val pendingBundle = async { graphBundle(graphKey) }
 
-        val songStats = pendingSongStats.await()
-        val artistStats = pendingArtistStats.await()
-        val albumStats = pendingAlbumStats.await()
+        val imported = pendingImported.await()
+        val counts = if (imported.plays == 0) ownCounts else ownCounts.copy(events = ownCounts.events + imported.plays)
+        val songStats = imported.songs(pendingSongStats.await())
+        val artistStats = imported.artists(pendingArtistStats.await(), limit = 300)
+        val albumStats = imported.albums(pendingAlbumStats.await(), limit = 60)
         val daypartDays = pendingDaypartDays.await()
         val saved = pendingSaved.await()
 
@@ -239,7 +243,7 @@ class IntelligenceRepository @Inject constructor(
             embeddings = ArtistEmbeddings.Empty,
             tasteVector = null,
             badTransitions = bundle.badTransitions,
-            homeReads = HomeReads(daypart, songStats, artistStats, albumStats, daypartDays),
+            homeReads = HomeReads(daypart, songStats, artistStats, albumStats, daypartDays, imported.plays),
         )
     }
 

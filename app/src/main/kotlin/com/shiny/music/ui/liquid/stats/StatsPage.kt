@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.shiny.music.R
 import com.shiny.music.db.MusicDatabase
 import com.shiny.music.db.entities.Song
+import com.shiny.music.stats.ImportedShare
 import com.shiny.music.stats.PeriodTotal
 import com.shiny.music.stats.StatsPeriod
 import com.shiny.music.stats.StatsReport
@@ -32,6 +33,12 @@ import com.shiny.music.ui.liquid.LiquidSegmentedControl
 import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.PageMargin
 import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
+import com.shiny.music.ui.liquid.importing.listened
+
+internal fun importedLine(ms: Long, share: ImportedShare): String {
+    val about = if (share.estimated) "about " else ""
+    return "Includes $about${listened(ms)} from ${share.sources.distinct().joinToString(" and ")}"
+}
 
 private fun rowDelay(order: Int) = 180 + 40 * order.coerceAtMost(9)
 
@@ -106,6 +113,17 @@ fun StatsPage(
             }
 
             val loaded = summary ?: return@LargeTitlePage
+            loaded.imported?.let { share ->
+                val ms = share.ms[selectedPeriod] ?: 0L
+                if (ms >= 60_000) item(key = "imported", contentType = "imported") {
+                    Text(
+                        importedLine(ms, share),
+                        style = LiquidTypography.footnote,
+                        color = Liquid.colors.secondaryLabel,
+                        modifier = Modifier.padding(horizontal = PageMargin).padding(top = 10.dp),
+                    )
+                }
+            }
             if (loaded.isEmpty) {
                 item(key = "empty", contentType = "empty") {
                     Rise(140) {

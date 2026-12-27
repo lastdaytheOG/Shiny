@@ -108,6 +108,7 @@ import com.shiny.music.LocalDatabase
 import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.R
 import com.shiny.music.db.entities.Song
+import com.shiny.music.stats.ImportedListening
 import com.shiny.music.stats.LiveListens
 import com.shiny.music.stats.PlayHistory
 import com.shiny.music.stats.Recap
@@ -161,7 +162,7 @@ fun RecapScreen(navController: NavController, key: String?) {
     val report by produceState<RecapReport?>(null, key) {
         val period = RecapPeriod.parse(key)
         value = period?.let {
-            withContext(Dispatchers.Default) { Recap.report(PlayHistory.events(database).first(), it, today, LiveListens.heard()) }
+            withContext(Dispatchers.Default) { Recap.report(PlayHistory.events(database).first(), it, today, LiveListens.heard(), ImportedListening.flow(database).first()) }
         }
         missing = value == null
     }

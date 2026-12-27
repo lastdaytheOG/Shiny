@@ -6,6 +6,7 @@ import com.shiny.music.db.entities.Song
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
@@ -130,6 +131,15 @@ object Recap {
             }
         }
 
+        fun add(from: Song, at: LocalDateTime, played: Long, times: Int) {
+            ms += played
+            plays += times
+            if (at >= last) {
+                last = at
+                song = from
+            }
+        }
+
         fun toSong() = RecapSong(song, ms, plays)
     }
 
@@ -141,7 +151,7 @@ object Recap {
         return title + "|" + song.artists.firstOrNull()?.name?.trim()?.lowercase(Locale.ROOT).orEmpty()
     }
 
-    fun available(events: List<EventWithSong>, today: LocalDate, firstDay: DayOfWeek, live: Map<Long, Long> = emptyMap()): List<RecapSummary> {
+    fun available(events: List<EventWithSong>, today: LocalDate, firstDay: DayOfWeek, live: Map<Long, Long> = emptyMap(), imported: ImportedListening = ImportedListening.None): List<RecapSummary> {
         val oldestWeek = RecapPeriod.of(RecapSpan.Week, today, firstDay).start.minusWeeks(1)
         val totals = HashMap<RecapPeriod, HashMap<String, Tally>>()
         events.forEach { e ->
@@ -156,11 +166,31 @@ object Recap {
                 }
             }
         }
+        val unknownMs = HashMap<RecapPeriod, Long>()
+        val unknownSongs = HashMap<RecapPeriod, HashSet<String>>()
+        val keys = arrayOfNulls<String>(imported.tracks.size)
+        for (i in imported.at.indices) {
+            val date = LocalDate.ofEpochDay(imported.day(i))
+            if (date.isAfter(today)) continue
+            val heard = imported.tracks[imported.track[i]]
+            val song = heard.song
+            val key = keys[imported.track[i]] ?: (song?.let(::songKey) ?: heard.key).also { keys[imported.track[i]] = it }
+            RecapSpan.entries.forEach { span ->
+                if (span == RecapSpan.Week && (imported.byMonth(i) || date.isBefore(oldestWeek))) return@forEach
+                val period = RecapPeriod.of(span, date, firstDay)
+                if (song != null) {
+                    totals.getOrPut(period) { HashMap() }.getOrPut(key) { Tally(song) }.add(song, wall(imported.at[i]), imported.ms[i], imported.plays[i])
+                } else {
+                    unknownMs.merge(period, imported.ms[i], Long::plus)
+                    unknownSongs.getOrPut(period) { HashSet() } += key
+                }
+            }
+        }
         return totals.mapNotNull { (period, songs) ->
-            val ms = songs.values.sumOf { it.ms }
+            val ms = songs.values.sumOf { it.ms } + (unknownMs[period] ?: 0L)
             if (songs.size < MinSongs || ms < MinMs) return@mapNotNull null
             val covers = songs.values.sortedWith(byPlays).mapNotNull { it.song.thumbnailUrl?.takeIf(String::isNotBlank) }.distinct().take(5)
-            RecapSummary(period, ms, songs.size, covers)
+            RecapSummary(period, ms, songs.size + (unknownSongs[period]?.count { it !in songs } ?: 0), covers)
         }.sortedWith(compareBy<RecapSummary> { it.period.span }.thenByDescending { it.period.start })
     }
 
@@ -178,7 +208,7 @@ object Recap {
         return latest(RecapSpan.Month) ?: latest(RecapSpan.Week) ?: latest(RecapSpan.Year)
     }
 
-    fun report(events: List<EventWithSong>, period: RecapPeriod, today: LocalDate, live: Map<Long, Long> = emptyMap()): RecapReport? {
+    fun report(events: List<EventWithSong>, period: RecapPeriod, today: LocalDate, live: Map<Long, Long> = emptyMap(), imported: ImportedListening = ImportedListening.None): RecapReport? {
         val songs = HashMap<String, Tally>()
         val cellSongs = HashMap<LocalDate, HashMap<String, Tally>>()
         val daySongs = HashMap<LocalDate, HashMap<String, Tally>>()
@@ -204,6 +234,40 @@ object Recap {
             daySongs.getOrPut(date) { HashMap() }.getOrPut(key) { Tally(e.song) }.add(e, played)
             hourSongs[e.event.timestamp.hour].getOrPut(key) { Tally(e.song) }.add(e, played)
         }
+        val unknown = HashSet<String>()
+        val unknownArtists = HashSet<String>()
+        val unknownCells = HashMap<LocalDate, Long>()
+        val unknownHours = LongArray(24)
+        val importedKeys = arrayOfNulls<String>(imported.tracks.size)
+        for (i in imported.at.indices) {
+            val date = LocalDate.ofEpochDay(imported.day(i))
+            val heard = imported.tracks[imported.track[i]]
+            val song = heard.song
+            val key = importedKeys[imported.track[i]] ?: (song?.let(::songKey) ?: heard.key).also { importedKeys[imported.track[i]] = it }
+            firstSeen.merge(key, date) { a, b -> if (a.isBefore(b)) a else b }
+            val loose = imported.byMonth(i)
+            if (loose && period.span == RecapSpan.Week) continue
+            val played = imported.ms[i]
+            if (!date.isBefore(previous.start) && date.isBefore(previousEnd)) previousMs += played
+            if (date !in period || date.isAfter(today)) continue
+            ms += played
+            val cell = if (period.span == RecapSpan.Year) date.withDayOfMonth(1) else date
+            val placed = !loose || period.span == RecapSpan.Year
+            val hour = imported.hour(i)
+            if (song == null) {
+                unknown += key
+                artistKey(heard.artistName)?.let(unknownArtists::add)
+                if (placed) unknownCells.merge(cell, played, Long::plus)
+                if (hour >= 0) unknownHours[hour] += played
+                continue
+            }
+            val at = wall(imported.at[i])
+            val times = imported.plays[i]
+            songs.getOrPut(key) { Tally(song) }.add(song, at, played, times)
+            if (placed) cellSongs.getOrPut(cell) { HashMap() }.getOrPut(key) { Tally(song) }.add(song, at, played, times)
+            if (!loose) daySongs.getOrPut(date) { HashMap() }.getOrPut(key) { Tally(song) }.add(song, at, played, times)
+            if (hour >= 0) hourSongs[hour].getOrPut(key) { Tally(song) }.add(song, at, played, times)
+        }
         if (songs.isEmpty()) return null
 
         val ranked = songs.values.sortedWith(byPlays)
@@ -217,7 +281,7 @@ object Recap {
         )?.firstOrNull()?.value?.song
         val cells = generateSequence(period.start) { it.plus(1, step) }.takeWhile { it.isBefore(period.end) }.map { date ->
             val inside = cellSongs[date]
-            RecapCell(date, inside?.values?.sumOf { it.ms } ?: 0L, standout(inside), date.isAfter(today))
+            RecapCell(date, (inside?.values?.sumOf { it.ms } ?: 0L) + (unknownCells[date] ?: 0L), standout(inside), date.isAfter(today))
         }.toList()
         val repeat = daySongs.flatMap { (date, tallies) -> tallies.values.map { date to it } }
             .filter { it.second.plays >= MinRepeats }
@@ -230,13 +294,13 @@ object Recap {
         return RecapReport(
             period = period,
             ms = ms,
-            songCount = songs.size,
-            artistCount = songs.values.flatMapTo(HashSet()) { t -> t.song.artists.mapNotNull { artistKey(it.name) } }.size,
+            songCount = songs.size + unknown.count { it !in songs },
+            artistCount = songs.values.flatMapTo(unknownArtists) { t -> t.song.artists.mapNotNull { artistKey(it.name) } }.size,
             topSongs = ranked.take(50).map { it.toSong() },
             topArtists = artists(ranked),
             cells = cells,
             hours = hourSongs.mapIndexed { hour, tallies ->
-                RecapHour(hour, tallies.values.sumOf { it.ms }, standout(tallies))
+                RecapHour(hour, tallies.values.sumOf { it.ms } + unknownHours[hour], standout(tallies))
             },
             repeat = repeat,
             newSongs = fresh.map { it.toSong() },
@@ -244,6 +308,8 @@ object Recap {
             firstHeard = if (knownBefore) firstSeen[songKey(ranked.first().song)] else null,
         )
     }
+
+    private fun wall(at: Long): LocalDateTime = LocalDateTime.ofEpochSecond(Math.floorDiv(at, 1000L), 0, ZoneOffset.UTC)
 
     private fun heard(e: EventWithSong, live: Map<Long, Long>): Long = maxOf(e.event.playTime, live[e.event.id] ?: 0L, 0L)
 

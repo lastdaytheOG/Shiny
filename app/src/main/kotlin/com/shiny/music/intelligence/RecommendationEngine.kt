@@ -13,6 +13,7 @@ class HomeReads(
     val artistStats: List<HomeArtistStat>,
     val albumStats: List<HomeAlbumStat>,
     val daypartDays: Int,
+    val importedPlays: Int = 0,
 )
 
 data class IntelligenceSnapshot(

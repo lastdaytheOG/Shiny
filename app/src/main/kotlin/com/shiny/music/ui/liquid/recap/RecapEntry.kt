@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shiny.music.LocalDatabase
 import com.shiny.music.R
+import com.shiny.music.stats.ImportedListening
 import com.shiny.music.stats.LiveListens
 import com.shiny.music.stats.PlayHistory
 import com.shiny.music.stats.Recap
@@ -73,7 +74,7 @@ internal fun RecapEntry(onOpen: (RecapPeriod) -> Unit, modifier: Modifier = Modi
         value = withContext(Dispatchers.Default) {
             val today = LocalDate.now()
             val firstDay = WeekFields.of(context.resources.configuration.locales[0]).firstDayOfWeek
-            val all = Recap.available(PlayHistory.events(database).first(), today, firstDay, LiveListens.heard())
+            val all = Recap.available(PlayHistory.events(database).first(), today, firstDay, LiveListens.heard(), ImportedListening.flow(database).first())
             val featured = Recap.featured(all, today)
             Offered(featured, all.filter { it !== featured }.sortedByDescending { it.period.end })
         }
