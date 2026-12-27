@@ -1,6 +1,8 @@
 package com.shiny.music.utils
 
+import android.os.Build
 import android.os.Trace
+import androidx.annotation.ChecksSdkIntAtLeast
 import java.util.concurrent.atomic.AtomicInteger
 
 object PerfTrace {
@@ -19,6 +21,9 @@ object PerfTrace {
     @Volatile private var homeReadyOpen = false
     private var openControl: String? = null
 
+    @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.Q)
+    private fun tracing(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && Trace.isEnabled()
+
     inline fun <T> async(name: String, block: () -> T): T {
         val cookie = begin(name)
         try {
@@ -29,36 +34,37 @@ object PerfTrace {
     }
 
     fun begin(name: String): Int {
-        if (!Trace.isEnabled()) return 0
+        if (!tracing()) return 0
         val cookie = cookies.incrementAndGet()
         Trace.beginAsyncSection(name, cookie)
         return cookie
     }
 
     fun end(name: String, cookie: Int) {
-        if (cookie != 0) Trace.endAsyncSection(name, cookie)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cookie != 0) Trace.endAsyncSection(name, cookie)
     }
 
     fun homeReadyBegin() {
-        if (!Trace.isEnabled()) return
+        if (!tracing()) return
         homeReadyOpen = true
         Trace.beginAsyncSection(HOME_READY, HOME_READY_COOKIE)
     }
 
     fun homeReadyEnd() {
-        if (!homeReadyOpen) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !homeReadyOpen) return
         homeReadyOpen = false
         Trace.endAsyncSection(HOME_READY, HOME_READY_COOKIE)
     }
 
     fun controlBegin(name: String) {
-        if (!Trace.isEnabled()) return
+        if (!tracing()) return
         controlEnd()
         openControl = name
         Trace.beginAsyncSection(name, CONTROL_COOKIE)
     }
 
     fun controlEnd(name: String? = null) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val open = openControl ?: return
         if (name != null && name != open) return
         openControl = null
