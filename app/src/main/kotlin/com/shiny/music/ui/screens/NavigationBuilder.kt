@@ -420,6 +420,10 @@ fun NavGraphBuilder.navigationBuilder(
         com.shiny.music.ui.liquid.settings.CustomizeSettingsScreen(navController)
     }
 
+    screen("settings/lockscreen") {
+        com.shiny.music.ui.liquid.lockscreen.LockScreenEditor(navController)
+    }
+
     screen("settings/customize/player") {
         com.shiny.music.ui.liquid.settings.PlayerStylesScreen(navController)
     }

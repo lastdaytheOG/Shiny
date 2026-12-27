@@ -996,7 +996,22 @@ class MusicService :
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF, Intent.ACTION_SCREEN_ON -> scheduleDiscordPresenceSync()
             }
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> offerLockScreen()
+                Intent.ACTION_SCREEN_ON -> com.shiny.music.ui.liquid.lockscreen.LockScreenGate.onScreenOn(context, isPhoneCallActive())
+                Intent.ACTION_USER_PRESENT -> com.shiny.music.ui.liquid.lockscreen.LockScreenGate.onUnlocked(context)
+            }
         }
+    }
+
+    private fun offerLockScreen() {
+        if (!::player.isInitialized) return
+        com.shiny.music.ui.liquid.lockscreen.LockScreenGate.onScreenOff(
+            context = this,
+            playing = player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING),
+            hasSong = player.currentMediaItem != null,
+            inCall = isPhoneCallActive(),
+        )
     }
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
@@ -1330,6 +1345,7 @@ class MusicService :
         val screenStateFilter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
         }
         registerReceiver(screenStateReceiver, screenStateFilter)
 
@@ -3412,6 +3428,7 @@ class MusicService :
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        com.shiny.music.ui.liquid.lockscreen.LockScreenGate.onPlayingChanged(playWhenReady)
 
         if (playWhenReady && player.playbackState == STATE_IDLE && player.mediaItemCount > 0 &&
             (restoredQueueAwaitingPrepare || player.playerError != null)
@@ -4854,6 +4871,7 @@ class MusicService :
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (rootIntent?.component?.className == com.shiny.music.ui.liquid.lockscreen.LockScreenActivity::class.java.name) return
 
         if (!::player.isInitialized) {
             stopSelf()

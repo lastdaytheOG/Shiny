@@ -271,6 +271,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_LIBRARY = "com.shiny.music.action.LIBRARY"
         const val ACTION_RECOGNITION = "com.shiny.music.action.RECOGNITION"
         const val ACTION_OPEN_UPDATE = "com.shiny.music.action.OPEN_UPDATE"
+        const val ACTION_LOCK_SCREEN = "com.shiny.music.action.LOCK_SCREEN"
         const val EXTRA_AUTO_START_RECOGNITION = "auto_start_recognition"
 
         private val LinkIdPattern = Regex("[A-Za-z0-9_.-]+")
@@ -1102,6 +1103,8 @@ class MainActivity : ComponentActivity() {
                         handleDeepLinkIntent(intent, navController)
                     } else if (intent != null && intent.action == ACTION_OPEN_UPDATE) {
                         handleUpdateIntent(intent, navController)
+                    } else if (intent != null && intent.action == ACTION_LOCK_SCREEN) {
+                        handleLockScreenIntent(intent, navController)
                     } else if (intent != null && intent.action == ACTION_RECOGNITION) {
                         handleRecognitionIntent(intent, navController)
                     } else if (intent != null && intent.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
@@ -1467,10 +1470,16 @@ class MainActivity : ComponentActivity() {
     private fun handleLaunchIntent(intent: Intent, navController: NavHostController) {
         when {
             intent.action == ACTION_OPEN_UPDATE -> handleUpdateIntent(intent, navController)
+            intent.action == ACTION_LOCK_SCREEN -> handleLockScreenIntent(intent, navController)
             intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND -> handleDeepLinkIntent(intent, navController)
             intent.action == ACTION_RECOGNITION -> handleRecognitionIntent(intent, navController)
             intent.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> handleAssistantSearchIntent(intent, navController)
         }
+    }
+
+    private fun handleLockScreenIntent(intent: Intent, navController: NavHostController) {
+        intent.action = null
+        navController.navigate("settings/lockscreen") { launchSingleTop = true }
     }
 
     private fun handleUpdateIntent(intent: Intent, navController: NavHostController) {
