@@ -27,6 +27,9 @@ class ShinyNotificationProvider(
         channelNameResourceId
     )
 
+    var latest: Notification? = null
+        private set
+
     fun setSmallIcon(iconResId: Int): ShinyNotificationProvider {
         defaultProvider.setSmallIcon(iconResId)
         return this
@@ -51,6 +54,7 @@ class ShinyNotificationProvider(
             player.playbackState != Player.STATE_ENDED
 
         val notification = mediaNotification.notification
+        latest = notification
         if (shouldBeOngoing) {
             notification.flags = notification.flags or Notification.FLAG_ONGOING_EVENT
         } else {

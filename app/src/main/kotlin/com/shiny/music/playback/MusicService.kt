@@ -1084,6 +1084,58 @@ class MusicService :
         }
     }
 
+    private var notificationProvider: ShinyNotificationProvider? = null
+
+    private var foregroundSettleJob: Job? = null
+
+    private fun placeholderNotification(): Notification {
+        getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.music_player),
+                NotificationManager.IMPORTANCE_LOW
+            )
+        )
+        val pending = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.music_player))
+            .setContentText("")
+            .setSmallIcon(R.drawable.music_note)
+            .setContentIntent(pending)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun enterForeground(): Exception? = try {
+        startForeground(NOTIFICATION_ID, notificationProvider?.latest ?: placeholderNotification())
+        null
+    } catch (e: Exception) {
+        Timber.tag(TAG).e(e, "Could not enter the foreground")
+        e
+    }
+
+    private fun answerForegroundStart() {
+        if (isPlaybackOngoing) return
+        enterForeground()
+        foregroundSettleJob?.cancel()
+        foregroundSettleJob = scope.launch {
+            delay(FOREGROUND_SETTLE_MS)
+            if (!shuttingDown && !isPlaybackOngoing && !player.playWhenReady) onUpdateNotification(mediaSession, false)
+        }
+    }
+
+    private fun stopSelfSafely() {
+        foregroundSettleJob?.cancel()
+        if (!isPlaybackOngoing) enterForeground()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     private fun seedCachedPreferences() {
         val prefs = runCatching {
             runBlocking(Dispatchers.IO) { dataStore.data.first() }
@@ -1184,6 +1236,7 @@ class MusicService :
     }
 
     override fun onCreate() {
+        enterForeground()?.let(::reportException)
         super.onCreate()
         isRunning = true
 
@@ -1201,45 +1254,14 @@ class MusicService :
 
         playerInitialized.value = false
 
-        try {
-            val nm = getSystemService(NotificationManager::class.java)
-            nm?.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    getString(R.string.music_player),
-                    NotificationManager.IMPORTANCE_LOW
-                )
-            )
-            val pending = PendingIntent.getActivity(
-                this,
-                0,
-                Intent(this, MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE
-            )
-            val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle(getString(R.string.music_player))
-                .setContentText("")
-                .setSmallIcon(R.drawable.music_note)
-                .setContentIntent(pending)
-                .setOngoing(true)
-                .build()
-            startForeground(NOTIFICATION_ID, notification)
-        } catch (e: Exception) {
-            Timber.tag(TAG).e(e, "Failed to create foreground notification")
-            reportException(e)
-        }
-
-        setMediaNotificationProvider(
-            ShinyNotificationProvider(
-                this,
-                { NOTIFICATION_ID },
-                CHANNEL_ID,
-                R.string.music_player
-            )
-                .apply {
-                    setSmallIcon(R.drawable.music_note)
-                },
-        )
+        val provider = ShinyNotificationProvider(
+            this,
+            { NOTIFICATION_ID },
+            CHANNEL_ID,
+            R.string.music_player
+        ).apply { setSmallIcon(R.drawable.music_note) }
+        notificationProvider = provider
+        setMediaNotificationProvider(provider)
         player = createExoPlayer()
         resolveScope.launch {
             ProviderStore.revision.collect {
@@ -4822,6 +4844,7 @@ class MusicService :
 
     override fun onDestroy() {
         isRunning = false
+        foregroundSettleJob?.cancel()
         handoff?.cancel()
         if (PlaybackPrewarm.target === prewarmTarget) PlaybackPrewarm.target = null
         likelyJob?.cancel()
@@ -4905,7 +4928,7 @@ class MusicService :
         if (rootIntent?.component?.className == com.shiny.music.ui.liquid.lockscreen.LockScreenActivity::class.java.name) return
 
         if (!::player.isInitialized) {
-            stopSelf()
+            stopSelfSafely()
             return
         }
         val playing = player.isPlaying ||
@@ -4932,14 +4955,13 @@ class MusicService :
 
         restoredQueueAwaitingPrepare = true
 
-        stopForeground(STOP_FOREGROUND_REMOVE)
         val notifications = getSystemService(NotificationManager::class.java)
         notifications?.cancel(NOTIFICATION_ID)
 
         Handler(Looper.getMainLooper()).post { notifications?.cancel(NOTIFICATION_ID) }
 
         releaseSelfController()
-        stopSelf()
+        stopSelfSafely()
     }
 
     private fun watchHeadlessPause() {
@@ -4975,6 +4997,7 @@ class MusicService :
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = mediaSession
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == Intent.ACTION_MEDIA_BUTTON) answerForegroundStart()
         when (intent?.action) {
             MusicWidgetReceiver.ACTION_PLAY_PAUSE -> {
                 if (player.isPlaying) player.pause() else resumePlayback()
@@ -5676,6 +5699,8 @@ class MusicService :
         private const val RETRY_BUDGET_REFILL_MS = 30_000L
 
         private const val HEADLESS_STOP_GRACE_MS = 600L
+
+        private const val FOREGROUND_SETTLE_MS = 8_000L
 
         private const val MAX_GAIN_MB = 300 
         private const val GAIN_STEP_MB = 25
