@@ -20,6 +20,7 @@ object TasteVersions {
 
     private val watches = buildList {
         addAll(all("history", "event"))
+        addAll(all("history", "import_batch"))
         addAll(all("outcomes", "listen_outcome"))
         addAll(all("feedback", "music_feedback"))
         addAll(all("features", "beat_info"))

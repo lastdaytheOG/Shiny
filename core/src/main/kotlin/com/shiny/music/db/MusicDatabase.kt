@@ -18,6 +18,7 @@ import androidx.room.migration.AutoMigrationSpec
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
+import com.shiny.music.db.daos.ImportDao
 import com.shiny.music.db.daos.IntelligenceDao
 import com.shiny.music.db.daos.LibraryDao
 import com.shiny.music.db.daos.OrganiseDao
@@ -28,6 +29,9 @@ import com.shiny.music.db.entities.ArtistEntity
 import com.shiny.music.db.entities.BeatInfoEntity
 import com.shiny.music.db.entities.Event
 import com.shiny.music.db.entities.FormatEntity
+import com.shiny.music.db.entities.ImportBatch
+import com.shiny.music.db.entities.ImportTrack
+import com.shiny.music.db.entities.ImportedPlay
 import com.shiny.music.db.entities.ListenOutcome
 import com.shiny.music.db.entities.LyricsEntity
 import com.shiny.music.db.entities.MusicFeedback
@@ -78,6 +82,9 @@ class MusicDatabase(
 
     val organiseDao: OrganiseDao
         get() = delegate.organiseDao
+
+    val importDao: ImportDao
+        get() = delegate.importDao
 
     val openHelper: SupportSQLiteOpenHelper
         get() = delegate.openHelper
@@ -165,13 +172,16 @@ class MusicDatabase(
         SmartPlaylistEntity::class,
         PlaylistFolder::class,
         PlaylistFolderItem::class,
+        ImportBatch::class,
+        ImportTrack::class,
+        ImportedPlay::class,
     ],
     views = [
         SortedSongArtistMap::class,
         SortedSongAlbumMap::class,
         PlaylistSongMapPreview::class,
     ],
-    version = 48,
+    version = 49,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 2, to = 3),
@@ -216,6 +226,7 @@ abstract class InternalDatabase : RoomDatabase() {
     abstract val intelligenceDao: IntelligenceDao
     abstract val libraryDao: LibraryDao
     abstract val organiseDao: OrganiseDao
+    abstract val importDao: ImportDao
 
     companion object {
         const val DB_NAME = "song.db"
@@ -270,6 +281,7 @@ fun allMigrations(): Array<Migration> = arrayOf(
     MIGRATION_45_46,
     MIGRATION_46_47,
     MIGRATION_47_48,
+    MIGRATION_48_49,
 )
 
 val MIGRATION_1_2 =
@@ -1071,6 +1083,19 @@ val MIGRATION_44_45 = object : Migration(44, 45) {
             db.execSQL("ALTER TABLE `playlist` ADD COLUMN `isLocal` INTEGER NOT NULL DEFAULT 0")
             Timber.tag("MIGRATION_44_45").i("Added missing isLocal column to playlist")
         }
+    }
+}
+
+val MIGRATION_48_49 = object : Migration(48, 49) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `import_batch` (`id` TEXT NOT NULL, `source` TEXT NOT NULL, `title` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `history` INTEGER NOT NULL DEFAULT 0, `estimated` INTEGER NOT NULL DEFAULT 0, `revision` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `import_track` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `batchId` TEXT NOT NULL, `playlistId` TEXT, `trackKey` TEXT NOT NULL, `position` INTEGER NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT, `seconds` INTEGER NOT NULL, `explicit` INTEGER NOT NULL DEFAULT 0, `videoId` TEXT, `state` TEXT NOT NULL, `songId` TEXT, `options` TEXT, `attempts` INTEGER NOT NULL DEFAULT 0, `plays` INTEGER NOT NULL DEFAULT 0, `listenedMs` INTEGER NOT NULL DEFAULT 0, `weight` REAL NOT NULL DEFAULT 0, `firstAt` INTEGER NOT NULL DEFAULT 0, `lastAt` INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(`batchId`) REFERENCES `import_batch`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`playlistId`) REFERENCES `playlist`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_import_track_batchId_state` ON `import_track` (`batchId`, `state`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_import_track_playlistId` ON `import_track` (`playlistId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_import_track_songId` ON `import_track` (`songId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_import_track_state` ON `import_track` (`state`)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `imported_play` (`trackId` INTEGER NOT NULL, `playKey` INTEGER NOT NULL, `at` INTEGER NOT NULL, `playTime` INTEGER NOT NULL, `plays` INTEGER NOT NULL, `timing` INTEGER NOT NULL, PRIMARY KEY(`trackId`, `playKey`), FOREIGN KEY(`trackId`) REFERENCES `import_track`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_imported_play_at` ON `imported_play` (`at`)")
     }
 }
 

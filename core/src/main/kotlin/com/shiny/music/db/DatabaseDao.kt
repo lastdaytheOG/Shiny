@@ -2214,6 +2214,7 @@ interface DatabaseDao {
                (SELECT COUNT(*) FROM playlist WHERE bookmarkedAt IS NOT NULL) || ':' ||
                (SELECT COUNT(*) FROM playlist_song_map) || ':' ||
                (SELECT COUNT(*) FROM music_feedback) || ':' ||
+               (SELECT IFNULL(SUM(revision), 0) || '/' || COUNT(*) FROM import_batch WHERE history = 1) || ':' ||
                (SELECT COUNT(*) FROM speed_dial_item) || ':' ||
                IFNULL((SELECT MAX(lastUpdateTime) FROM playlist WHERE bookmarkedAt IS NOT NULL), 0)
         """
