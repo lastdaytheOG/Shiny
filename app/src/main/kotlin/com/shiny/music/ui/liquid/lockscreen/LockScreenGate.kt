@@ -7,12 +7,15 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Display
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.datastore.preferences.core.edit
@@ -48,6 +51,7 @@ object LockScreenGate {
     private var showing = WeakReference<Activity>(null)
     private var blockedCheck: Runnable? = null
     private var waiting = false
+    private var light: DisplayManager.DisplayListener? = null
 
     fun allowed(context: Context): Boolean = Settings.canDrawOverlays(context) || canAnnounce(context)
 
@@ -71,7 +75,7 @@ object LockScreenGate {
         pausedAt = if (playing) null else SystemClock.elapsedRealtime()
     }
 
-    fun onScreenOff(context: Context, playing: Boolean, hasSong: Boolean, inCall: Boolean) {
+    fun onScreenOff(context: Context, playing: Boolean, hasSong: Boolean, inCall: Boolean, artwork: String?) {
         val wanted = supported && LockScreenPolicy.wanted(
             enabled = PreferencesSnapshot.read(LockScreenPrefs.Enabled, false),
             allowed = allowed(context),
@@ -85,16 +89,39 @@ object LockScreenGate {
             showing.get()?.finish()
             return
         }
+        scope.launch { LockWarmth.prepare(context.applicationContext, artwork) }
         if (Settings.canDrawOverlays(context)) {
             runCatching { context.startActivity(opening(context)) }
                 .onFailure { Timber.tag(Tag).w(it, "Could not open the lock screen player") }
         }
         if (showing.get() != null) return
         waiting = canAnnounce(context)
-        if (!waiting) expectOpening(context.applicationContext)
+        if (waiting) watchForLight(context.applicationContext, inCall) else expectOpening(context.applicationContext)
+    }
+
+    private fun watchForLight(context: Context, inCall: Boolean) {
+        stopWatching(context)
+        val displays = context.getSystemService(DisplayManager::class.java) ?: return
+        val watch = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(id: Int) = Unit
+            override fun onDisplayRemoved(id: Int) = Unit
+            override fun onDisplayChanged(id: Int) {
+                if (id != Display.DEFAULT_DISPLAY || displays.getDisplay(id)?.state != Display.STATE_ON) return
+                if (context.getSystemService(PowerManager::class.java)?.isInteractive != true) return
+                onScreenOn(context, inCall)
+            }
+        }
+        light = watch
+        displays.registerDisplayListener(watch, main)
+    }
+
+    private fun stopWatching(context: Context) {
+        light?.let { context.getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(it) }
+        light = null
     }
 
     fun onScreenOn(context: Context, inCall: Boolean) {
+        stopWatching(context.applicationContext)
         if (!waiting) return
         waiting = false
         if (inCall || showing.get() != null) return
@@ -104,6 +131,7 @@ object LockScreenGate {
     }
 
     fun onUnlocked(context: Context) {
+        stopWatching(context.applicationContext)
         waiting = false
         settle(context)
     }

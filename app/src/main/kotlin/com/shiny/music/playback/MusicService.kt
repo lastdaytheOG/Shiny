@@ -1011,6 +1011,7 @@ class MusicService :
             playing = player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING),
             hasSong = player.currentMediaItem != null,
             inCall = isPhoneCallActive(),
+            artwork = player.currentMediaItem?.metadata?.thumbnailUrl,
         )
     }
 

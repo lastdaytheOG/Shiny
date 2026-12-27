@@ -162,6 +162,7 @@ private fun typesetNumerals(text: String, look: LockScreenLook, unit: Float, fac
     }
     val path = android.graphics.Path()
     pen.getTextPath(text, 0, text.length, 0f, 0f, path)
+    path.op(android.graphics.Path(), android.graphics.Path.Op.UNION)
     val bounds = android.graphics.RectF()
     path.computeBounds(bounds, true)
     path.offset(-bounds.left, -bounds.top)

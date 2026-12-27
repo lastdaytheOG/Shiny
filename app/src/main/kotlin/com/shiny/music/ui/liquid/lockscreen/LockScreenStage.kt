@@ -130,17 +130,21 @@ internal fun LockScreenStage(
     nextTitle: String?,
     visible: Boolean,
     modifier: Modifier = Modifier,
+    motion: LockMotion = LockMotion.Still,
     onOpen: (() -> Unit)? = null,
 ) {
     val preview = LocalPreviewOnly.current
+    val clockPart = Modifier.lockPart(LockPart.Clock, motion)
+    val middlePart = Modifier.lockPart(LockPart.Middle, motion)
+    val footPart = Modifier.lockPart(LockPart.Foot, motion)
     val facts = rememberLockFacts(look, ticking = visible)
     val layout = look.layoutFor(song.metadata?.id)
     val ink = lockClockInk(look, song.tones.vivid)
     val backdrop = rememberLayerBackdrop { drawContent() }
     val wide = !preview && LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
 
-    Box(modifier.fillMaxSize().background(Color.Black)) {
-        Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+    Box(if (motion === LockMotion.Still) modifier.fillMaxSize().background(Color.Black) else modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().lockGround(motion).layerBackdrop(backdrop)) {
             Crossfade(layout == LockLayout.Full, animationSpec = tween(420), label = "lockGround") { full ->
                 if (full) FullCover(song, look, visible) else Ground(song, look)
             }
@@ -152,43 +156,53 @@ internal fun LockScreenStage(
         if (wide) {
             Row(frame.padding(horizontal = 32.dp), horizontalArrangement = Arrangement.spacedBy(36.dp)) {
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
-                    Head(facts, look.copy(stretch = look.stretch.coerceAtMost(1.35f)), ink, glass, Modifier.padding(horizontal = 12.dp))
+                    Head(facts, look.copy(stretch = look.stretch.coerceAtMost(1.35f)), ink, glass, clockPart.padding(horizontal = 12.dp))
                 }
-                Column(Modifier.weight(1f).fillMaxHeight().padding(bottom = 20.dp), verticalArrangement = Arrangement.Center) {
+                Column(Modifier.weight(1f).fillMaxHeight().then(footPart).padding(bottom = 20.dp), verticalArrangement = Arrangement.Center) {
                     Controls(song, look, lines, nextTitle, onOpen, words = true, art = layout != LockLayout.Full)
                 }
             }
         } else {
             Crossfade(layout, frame, tween(320), label = "lockLayout") { shown ->
                 Column(Modifier.fillMaxSize().padding(bottom = 34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Head(facts, look, ink, glass, Modifier.padding(horizontal = 34.dp).padding(top = if (shown == LockLayout.Minimal) 64.dp else 18.dp))
+                    Head(facts, look, ink, glass, clockPart.padding(horizontal = 34.dp).padding(top = if (shown == LockLayout.Minimal) 64.dp else 18.dp))
                     when (shown) {
                         LockLayout.Cover -> {
                             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                                 val side = minOf(maxWidth - Margin * 2, maxHeight - 34.dp, 420.dp)
-                                if (side >= 72.dp) SongCover(song, look, visible, side, Modifier.padding(bottom = 20.dp))
+                                if (side >= 72.dp) SongCover(song, look, visible, side, middlePart.padding(bottom = 20.dp))
                             }
-                            Controls(song, look, lines, nextTitle, onOpen, words = true)
+                            Column(footPart.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Controls(song, look, lines, nextTitle, onOpen, words = true)
+                            }
                         }
                         LockLayout.Full -> {
                             Spacer(Modifier.weight(1f).fillMaxWidth().songGestures(song))
-                            Controls(song, look, lines, nextTitle, onOpen, words = true)
+                            Column(footPart.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Controls(song, look, lines, nextTitle, onOpen, words = true)
+                            }
                         }
                         LockLayout.Lyrics -> {
-                            LockWords(song, lines, Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp, bottom = 14.dp))
-                            Controls(song, look, lines, nextTitle, onOpen, words = false, art = true)
+                            LockWords(song, lines, Modifier.weight(1f).fillMaxWidth().then(middlePart).padding(top = 18.dp, bottom = 14.dp))
+                            Column(footPart.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Controls(song, look, lines, nextTitle, onOpen, words = false, art = true)
+                            }
                         }
                         LockLayout.Vinyl -> {
-                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(middlePart), contentAlignment = Alignment.Center) {
                                 val side = minOf(maxWidth - 40.dp, maxHeight - 28.dp, 440.dp)
                                 if (side >= 72.dp) Record(song, visible, side)
                             }
-                            Controls(song, look, lines, nextTitle, onOpen, words = true)
+                            Column(footPart.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Controls(song, look, lines, nextTitle, onOpen, words = true)
+                            }
                         }
                         LockLayout.Minimal -> {
                             Spacer(Modifier.weight(1f).fillMaxWidth().songGestures(song))
-                            if (look.words && lines.isNotEmpty()) SungLine(song, lines, Modifier.widthIn(max = ContentMax).padding(horizontal = Margin).padding(bottom = 18.dp))
-                            Capsule(song, look, onOpen)
+                            if (look.words && lines.isNotEmpty()) SungLine(song, lines, middlePart.widthIn(max = ContentMax).padding(horizontal = Margin).padding(bottom = 18.dp))
+                            Column(footPart.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Capsule(song, look, onOpen)
+                            }
                         }
                     }
                 }
@@ -269,6 +283,7 @@ private fun FullCover(song: StyleSong, look: LockScreenLook, visible: Boolean) {
         val tall = minOf(maxWidth * 1.36f, maxHeight)
         val px = with(LocalDensity.current) { IntSize(maxWidth.roundToPx(), tall.roundToPx()) }
         val side = if (preview) 480 else px.height.coerceAtMost(1440)
+        if (!preview) SideEffect { LockWarmth.remember(side) }
         val foot = song.tones.dark
         Box(
             Modifier
@@ -346,6 +361,7 @@ private fun SongCover(song: StyleSong, look: LockScreenLook, visible: Boolean, s
     val preview = LocalPreviewOnly.current
     val still = rememberReducedMotion()
     val px = with(LocalDensity.current) { side.roundToPx() }
+    if (!preview) SideEffect { LockWarmth.remember(px) }
     val breath = animateFloatAsState(
         if (song.isPlaying || preview || still) 1f else 0.9f,
         spring(dampingRatio = 0.78f, stiffness = 190f),
@@ -403,6 +419,7 @@ private fun Record(song: StyleSong, visible: Boolean, side: Dp) {
     }
     val label = side * 0.56f
     val px = with(LocalDensity.current) { label.roundToPx() }
+    if (!preview) SideEffect { LockWarmth.remember(px) }
     val played = lerp(song.tones.vivid, Color.White, 0.82f)
     Box(
         Modifier.size(side).then(if (preview) Modifier else Modifier.songGesturesFor(song, side + 60.dp)),

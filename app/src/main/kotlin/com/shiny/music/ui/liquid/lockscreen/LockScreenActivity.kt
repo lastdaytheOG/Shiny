@@ -16,7 +16,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -58,6 +58,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.withFrameNanos
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -66,6 +69,7 @@ import androidx.lifecycle.lifecycleScope
 import com.shiny.music.LocalDatabase
 import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.MainActivity
+import com.shiny.music.R
 import com.shiny.music.constants.DisableScreenshotKey
 import com.shiny.music.constants.LiquidGlassGlobalEnabledKey
 import com.shiny.music.db.MusicDatabase
@@ -102,6 +106,7 @@ class LockScreenActivity : ComponentActivity() {
     private var trying by mutableStateOf(false)
     private var lifted by mutableIntStateOf(0)
     private val arrival = mutableFloatStateOf(0f)
+    private var dissolves = false
     private var bound = false
 
     private val playback = object : ServiceConnection {
@@ -128,6 +133,8 @@ class LockScreenActivity : ComponentActivity() {
                 Intent.ACTION_SCREEN_OFF -> {
                     awake = false
                     arrival.floatValue = 0f
+                    dissolves = false
+                    settleWindow()
                     if (trying) finish()
                 }
             }
@@ -137,6 +144,7 @@ class LockScreenActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         trying = intent.getBooleanExtra(ExtraTry, false)
+        dissolves = getSystemService(PowerManager::class.java)?.isInteractive == true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) setShowWhenLocked(true)
         if (!trying) LockScreenGate.opened(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -171,7 +179,7 @@ class LockScreenActivity : ComponentActivity() {
                     LocalPlayerConnection provides connection,
                     LocalGlassEffectConfig provides remember(glass) { GlassEffectConfig(globalEnabled = glass, glassAvailable = glass) },
                 ) {
-                    Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    Box(Modifier.fillMaxSize()) {
                         connection?.let { LockScreen(it) }
                     }
                 }
@@ -217,14 +225,18 @@ class LockScreenActivity : ComponentActivity() {
         }
     }
 
+    private fun settleWindow() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setTranslucent(false)
+    }
+
     private fun leave() {
         if (isFinishing) return
         finish()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, android.R.anim.fade_out)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, R.anim.lock_screen_leave)
         } else {
             @Suppress("DEPRECATION")
-            overridePendingTransition(0, android.R.anim.fade_out)
+            overridePendingTransition(0, R.anim.lock_screen_leave)
         }
     }
 
@@ -299,20 +311,21 @@ class LockScreenActivity : ComponentActivity() {
         Lift(
             onUnlock = { unlock() },
             onEdit = { unlock(openApp(MainActivity.ACTION_LOCK_SCREEN)) },
-        ) {
+        ) { motion ->
             LockScreenStage(
                 song = StyleSong(metadata, isPlaying, canPrevious, canNext, clock, tones, actions),
                 look = look,
                 lines = lines,
                 nextTitle = next,
                 visible = awake,
+                motion = motion,
                 onOpen = { unlock(openApp()) },
             )
         }
     }
 
     @Composable
-    private fun Lift(onUnlock: () -> Unit, onEdit: () -> Unit, content: @Composable () -> Unit) {
+    private fun Lift(onUnlock: () -> Unit, onEdit: () -> Unit, content: @Composable (LockMotion) -> Unit) {
         val scope = rememberCoroutineScope()
         val haptics = LocalHapticFeedback.current
         val still = rememberReducedMotion() || !CustomizeLook.animations
@@ -322,16 +335,31 @@ class LockScreenActivity : ComponentActivity() {
         LaunchedEffect(lifted) { if (lift.value != 0f) lift.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 320f)) }
         LaunchedEffect(wakes) {
             lift.snapTo(0f)
+            hint = false
+            if (still) {
+                arrival.floatValue = 1f
+            } else {
+                awaitSteadyFrames()
+                animate(0f, 1f, animationSpec = tween(ArrivalMs, easing = LinearEasing)) { value, _ -> arrival.floatValue = value }
+            }
+            settleWindow()
             hint = true
-            if (still) arrival.floatValue = 1f
-            else animate(0f, 1f, animationSpec = tween(460, easing = FastOutSlowInEasing)) { value, _ -> arrival.floatValue = value }
             delay(3_200)
             hint = false
         }
         val hintAlpha = animateFloatAsState(if (hint) 0.8f else 0f, tween(500), label = "unlockHint")
+        var height by remember { mutableIntStateOf(0) }
+        val motion = remember {
+            LockMotion(
+                arrival = { arrival.floatValue },
+                lifted = { LockChoreography.lifting(-lift.value, height.toFloat()) },
+                dissolves = { dissolves },
+            )
+        }
         Box(
             Modifier
                 .fillMaxSize()
+                .onSizeChanged { height = it.height }
                 .semantics {
                     customActions = listOf(
                         CustomAccessibilityAction("Unlock") { onUnlock(); true },
@@ -362,7 +390,7 @@ class LockScreenActivity : ComponentActivity() {
                             if (-lift.value > size.height * 0.16f || (speed < -1_400f && lift.value < -40f)) {
                                 haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                                 scope.launch {
-                                    lift.animateTo(-size.height * 0.34f, tween(170))
+                                    lift.animateTo(-size.height * 0.42f, spring(dampingRatio = 1f, stiffness = 260f), initialVelocity = speed.coerceAtMost(0f))
                                 }
                                 onUnlock()
                             } else {
@@ -379,16 +407,17 @@ class LockScreenActivity : ComponentActivity() {
         ) {
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
-                    val gone = (-lift.value / (size.height * 0.5f)).coerceIn(0f, 1f)
-                    val s = (1f - 0.035f * press.value) * (1f - 0.05f * gone) * (0.97f + 0.03f * arrival.floatValue)
-                    scaleX = s
-                    scaleY = s
-                    translationY = lift.value * 0.7f
-                    alpha = arrival.floatValue * (1f - 0.75f * gone)
+                    val held = press.value
+                    if (held > 0f) {
+                        scaleX = 1f - 0.05f * held
+                        scaleY = 1f - 0.05f * held
+                        shape = RoundedCornerShape((52f * held).dp)
+                        clip = true
+                    }
                 },
-            ) { content() }
+            ) { content(motion) }
             Column(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 9.dp),
+                Modifier.align(Alignment.BottomCenter).lockPart(LockPart.Foot, motion).padding(bottom = 9.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -406,7 +435,20 @@ class LockScreenActivity : ComponentActivity() {
         }
     }
 
+    private suspend fun awaitSteadyFrames() {
+        var last = withFrameNanos { it }
+        var steady = 0
+        var seen = 0
+        while (steady < 2 && seen < 14) {
+            val now = withFrameNanos { it }
+            steady = if (now - last < SteadyFrameNanos) steady + 1 else 0
+            last = now
+            seen++
+        }
+    }
+
     companion object {
+        private const val SteadyFrameNanos = 21_000_000L
         private const val ExtraTry = "try"
 
         fun tryIntent(context: Context): Intent = Intent(context, LockScreenActivity::class.java).putExtra(ExtraTry, true)
