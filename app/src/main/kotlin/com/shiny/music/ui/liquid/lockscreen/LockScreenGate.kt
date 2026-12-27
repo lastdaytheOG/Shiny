@@ -1,6 +1,7 @@
 package com.shiny.music.ui.liquid.lockscreen
 
 import android.app.Activity
+import android.app.AppOpsManager
 import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -13,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Display
@@ -34,7 +36,50 @@ internal object LockScreenPolicy {
 
     fun wanted(enabled: Boolean, allowed: Boolean, inCall: Boolean, hasSong: Boolean, playing: Boolean, pausedForMs: Long?): Boolean =
         enabled && allowed && !inCall && hasSong && (playing || (pausedForMs != null && pausedForMs in 0..PausedStayMs))
+
+    fun alreadyUnlocked(lit: Boolean, locked: Boolean): Boolean = lit && !locked
+
+    fun refused(showing: Boolean, announced: Boolean, locked: Boolean, lit: Boolean, quiet: Boolean): Boolean =
+        !showing && (!announced || (locked && lit && !quiet))
+
+    fun nextStep(access: LockAccess, refused: Boolean): LockStep? = when {
+        access.allowed && access.brand == LockBrand.Xiaomi && access.brandSwitch == false -> LockStep.Xiaomi
+        access.allowed && !refused -> null
+        !access.notifications -> LockStep.Notifications
+        !access.channel -> LockStep.Channel
+        !access.fullScreen -> LockStep.FullScreen
+        !access.overlay -> LockStep.Overlay
+        access.brand == LockBrand.Oppo && access.brandSwitch != true -> LockStep.PopUps
+        else -> LockStep.Phone
+    }
+
+    fun brand(manufacturer: String): LockBrand = when (manufacturer.lowercase()) {
+        "oppo", "realme", "oneplus" -> LockBrand.Oppo
+        "xiaomi", "redmi", "poco" -> LockBrand.Xiaomi
+        else -> LockBrand.Other
+    }
+
+    fun worthAnotherTry(asked: LockStep?, next: LockStep?, access: LockAccess): Boolean = when (next) {
+        LockStep.Notifications, LockStep.Channel, LockStep.FullScreen -> false
+        LockStep.Overlay -> asked != null && asked != LockStep.Overlay
+        LockStep.PopUps, LockStep.Xiaomi -> asked != null && (asked != next || access.brandSwitch != false)
+        else -> asked != null
+    }
 }
+
+enum class LockStep { Notifications, Channel, FullScreen, Overlay, PopUps, Xiaomi, Phone }
+
+enum class LockBrand { Oppo, Xiaomi, Other }
+
+data class LockAccess(
+    val allowed: Boolean,
+    val notifications: Boolean,
+    val channel: Boolean,
+    val fullScreen: Boolean,
+    val overlay: Boolean,
+    val brand: LockBrand = LockBrand.Other,
+    val brandSwitch: Boolean? = null,
+)
 
 object LockScreenGate {
     private const val Tag = "LockScreen"
@@ -42,6 +87,9 @@ object LockScreenGate {
     private const val Channel = "lock_screen_player"
     private const val NoticeId = 84210
     private const val NoticeMs = 4_000L
+    private const val OppoPopUpsOp = 10003
+    private const val XiaomiLockScreenOp = 10020
+    private const val XiaomiPopUpsOp = 10021
 
     val supported: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1
 
@@ -59,17 +107,61 @@ object LockScreenGate {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
         if (manager.getNotificationChannel(Channel)?.importance == NotificationManager.IMPORTANCE_NONE) return false
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || manager.canUseFullScreenIntent()
+        return canFillScreen(manager)
     }
 
-    fun permissionIntent(context: Context): Intent =
-        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.fromParts("package", context.packageName, null))
+    private fun canFillScreen(manager: NotificationManager): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || manager.canUseFullScreenIntent()
+
+    fun access(context: Context): LockAccess {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val brand = LockScreenPolicy.brand(Build.MANUFACTURER)
+        val importance = manager?.getNotificationChannel(Channel)?.importance ?: NotificationManager.IMPORTANCE_HIGH
+        return LockAccess(
+            allowed = allowed(context),
+            notifications = NotificationManagerCompat.from(context).areNotificationsEnabled(),
+            channel = importance >= NotificationManager.IMPORTANCE_HIGH,
+            fullScreen = manager == null || canFillScreen(manager),
+            overlay = Settings.canDrawOverlays(context),
+            brand = brand,
+            brandSwitch = when (brand) {
+                LockBrand.Oppo -> switchOn(context, OppoPopUpsOp)
+                LockBrand.Xiaomi -> listOfNotNull(switchOn(context, XiaomiLockScreenOp), switchOn(context, XiaomiPopUpsOp))
+                    .takeIf { it.isNotEmpty() }?.all { it }
+                LockBrand.Other -> null
+            },
+        )
+    }
+
+    private fun switchOn(context: Context, op: Int): Boolean? = runCatching {
+        val number = Int::class.javaPrimitiveType
+        val mode = AppOpsManager::class.java.getMethod("checkOpNoThrow", number, number, String::class.java)
+            .invoke(context.getSystemService(AppOpsManager::class.java), op, Process.myUid(), context.packageName) as Int
+        mode == AppOpsManager.MODE_ALLOWED
+    }.getOrNull()
+
+    fun settingsIntent(context: Context, step: LockStep): Intent {
+        val app = Uri.fromParts("package", context.packageName, null)
+        return when (step) {
+            LockStep.Notifications -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            LockStep.Channel -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, Channel)
+            LockStep.FullScreen ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, app)
+                else appSettingsIntent(context)
+            LockStep.Overlay -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, app)
+            LockStep.PopUps -> Intent(Settings.ACTION_SETTINGS)
+            LockStep.Xiaomi -> Intent("miui.intent.action.APP_PERM_EDITOR")
+                .setPackage("com.miui.securitycenter")
+                .putExtra("extra_pkgname", context.packageName)
+            LockStep.Phone -> appSettingsIntent(context)
+        }
+    }
 
     fun appSettingsIntent(context: Context): Intent =
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-
-    val popUpSettingPhone: Boolean
-        get() = Build.MANUFACTURER.lowercase() in setOf("oppo", "realme", "oneplus")
 
     fun onPlayingChanged(playing: Boolean) {
         pausedAt = if (playing) null else SystemClock.elapsedRealtime()
@@ -85,7 +177,12 @@ object LockScreenGate {
             pausedForMs = pausedAt?.let { SystemClock.elapsedRealtime() - it },
         )
         waiting = false
-        if (!wanted) {
+        settle(context)
+        val alreadyUnlocked = LockScreenPolicy.alreadyUnlocked(
+            lit = context.getSystemService(PowerManager::class.java)?.isInteractive == true,
+            locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true,
+        )
+        if (!wanted || alreadyUnlocked) {
             showing.get()?.finish()
             return
         }
@@ -96,7 +193,7 @@ object LockScreenGate {
         }
         if (showing.get() != null) return
         waiting = canAnnounce(context)
-        if (waiting) watchForLight(context.applicationContext, inCall) else expectOpening(context.applicationContext)
+        if (waiting) watchForLight(context.applicationContext, inCall) else expectOpening(context.applicationContext, announced = false)
     }
 
     private fun watchForLight(context: Context, inCall: Boolean) {
@@ -127,7 +224,7 @@ object LockScreenGate {
         if (inCall || showing.get() != null) return
         if (context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != true) return
         announce(context.applicationContext)
-        expectOpening(context.applicationContext)
+        expectOpening(context.applicationContext, announced = true)
     }
 
     fun onUnlocked(context: Context) {
@@ -172,11 +269,19 @@ object LockScreenGate {
         context.getSystemService(NotificationManager::class.java)?.cancel(NoticeId)
     }
 
-    private fun expectOpening(context: Context) {
+    private fun expectOpening(context: Context, announced: Boolean) {
         blockedCheck?.let(main::removeCallbacks)
         blockedCheck = Runnable {
             blockedCheck = null
-            if (showing.get() == null) remember(context, blocked = true)
+            val refused = LockScreenPolicy.refused(
+                showing = showing.get() != null,
+                announced = announced,
+                locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true,
+                lit = context.getSystemService(PowerManager::class.java)?.isInteractive == true,
+                quiet = (context.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter ?: 0) >
+                    NotificationManager.INTERRUPTION_FILTER_ALL,
+            )
+            if (refused) remember(context, refused = true)
         }.also { main.postDelayed(it, OpenGraceMs) }
     }
 
@@ -184,15 +289,15 @@ object LockScreenGate {
         waiting = false
         settle(activity)
         showing = WeakReference(activity)
-        remember(activity.applicationContext, blocked = false)
+        remember(activity.applicationContext, refused = false)
     }
 
     internal fun closed(activity: Activity) {
         if (showing.get() === activity) showing.clear()
     }
 
-    private fun remember(context: Context, blocked: Boolean) {
-        if (PreferencesSnapshot.read(LockScreenPrefs.Blocked, false) == blocked) return
-        scope.launch { context.dataStore.edit { it[LockScreenPrefs.Blocked] = blocked } }
+    private fun remember(context: Context, refused: Boolean) {
+        if (PreferencesSnapshot.read(LockScreenPrefs.Refused, false) == refused) return
+        scope.launch { context.dataStore.edit { it[LockScreenPrefs.Refused] = refused } }
     }
 }

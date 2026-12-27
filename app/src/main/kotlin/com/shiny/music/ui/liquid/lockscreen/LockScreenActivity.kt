@@ -90,6 +90,7 @@ import com.shiny.music.ui.theme.ShinyTheme
 import com.shiny.music.utils.PreferencesSnapshot
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -108,6 +109,8 @@ class LockScreenActivity : ComponentActivity() {
     private val arrival = mutableFloatStateOf(0f)
     private var dissolves = false
     private var bound = false
+    private var unlockWatch: Job? = null
+    private var destination: Intent? = null
 
     private val playback = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -128,7 +131,7 @@ class LockScreenActivity : ComponentActivity() {
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                Intent.ACTION_USER_PRESENT -> leave()
+                Intent.ACTION_USER_PRESENT -> unlocked()
                 Intent.ACTION_SCREEN_ON -> wake()
                 Intent.ACTION_SCREEN_OFF -> {
                     awake = false
@@ -191,6 +194,7 @@ class LockScreenActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         trying = intent.getBooleanExtra(ExtraTry, false)
+        if (!trying) LockScreenGate.opened(this)
     }
 
     override fun onResume() {
@@ -214,15 +218,40 @@ class LockScreenActivity : ComponentActivity() {
     }
 
     private fun wake() {
-        if (getSystemService(PowerManager::class.java)?.isInteractive != true) return
-        if (!trying && getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != true) {
-            leave()
+        if (!isLit()) return
+        if (!trying && !isLocked()) {
+            unlocked()
             return
         }
+        watchForUnlock()
         if (!awake) {
             awake = true
             wakes++
         }
+    }
+
+    private fun isLit() = getSystemService(PowerManager::class.java)?.isInteractive == true
+
+    private fun isLocked() = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+
+    private fun watchForUnlock() {
+        if (trying || unlockWatch?.isActive == true) return
+        unlockWatch = lifecycleScope.launch {
+            while (isLit()) {
+                if (!isLocked()) {
+                    unlocked()
+                    break
+                }
+                delay(UnlockCheckMs)
+            }
+        }
+    }
+
+    private fun unlocked() {
+        val next = destination
+        destination = null
+        if (next != null) runCatching { startActivity(next) }
+        leave()
     }
 
     private fun settleWindow() {
@@ -243,23 +272,23 @@ class LockScreenActivity : ComponentActivity() {
     private fun unlock(then: Intent? = null) {
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (keyguard == null || !keyguard.isKeyguardLocked || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            then?.let(::startActivity)
-            leave()
+            destination = then
+            unlocked()
             return
         }
+        destination = then
         keyguard.requestDismissKeyguard(
             this,
             object : KeyguardManager.KeyguardDismissCallback() {
-                override fun onDismissSucceeded() {
-                    then?.let { runCatching { startActivity(it) } }
-                    leave()
-                }
+                override fun onDismissSucceeded() = unlocked()
 
                 override fun onDismissCancelled() {
+                    destination = null
                     lifted++
                 }
 
                 override fun onDismissError() {
+                    destination = null
                     lifted++
                 }
             },
@@ -450,6 +479,7 @@ class LockScreenActivity : ComponentActivity() {
     companion object {
         private const val SteadyFrameNanos = 21_000_000L
         private const val ExtraTry = "try"
+        private const val UnlockCheckMs = 250L
 
         fun tryIntent(context: Context): Intent = Intent(context, LockScreenActivity::class.java).putExtra(ExtraTry, true)
     }

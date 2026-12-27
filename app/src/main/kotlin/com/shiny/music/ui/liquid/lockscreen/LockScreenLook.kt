@@ -59,7 +59,7 @@ enum class LockBackdrop(val title: String) {
 
 object LockScreenPrefs {
     val Enabled = booleanPreferencesKey("lockScreenEnabled")
-    val Blocked = booleanPreferencesKey("lockScreenBlocked")
+    val Refused = booleanPreferencesKey("lockScreenRefused")
     val Layout = stringPreferencesKey("lockScreenLayout")
     val ChangeWithSong = booleanPreferencesKey("lockScreenChangeWithSong")
     val Face = stringPreferencesKey("lockScreenClockFace")

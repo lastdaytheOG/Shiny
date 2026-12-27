@@ -108,8 +108,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class AccessPage { None, Overlay, Info }
-
 private enum class EditorTab(val title: String) {
     Clock("Clock"),
     Background("Background"),
@@ -127,11 +125,15 @@ fun LockScreenEditor(navController: NavController) {
     var look by remember { mutableStateOf(LockScreenLook.read()) }
     var tab by rememberSaveable { mutableStateOf(EditorTab.Clock) }
     var enabled by rememberPreference(LockScreenPrefs.Enabled, false)
-    val blocked by rememberPreference(LockScreenPrefs.Blocked, false)
-    var allowed by remember { mutableStateOf(LockScreenGate.allowed(context)) }
+    var refused by rememberPreference(LockScreenPrefs.Refused, false)
+    var access by remember { mutableStateOf(LockScreenGate.access(context)) }
+    val allowed = access.allowed
     var asking by rememberSaveable { mutableStateOf(false) }
-    var askedFor by rememberSaveable { mutableStateOf(AccessPage.None) }
+    var askedFor by rememberSaveable { mutableStateOf<LockStep?>(null) }
     var restricted by rememberSaveable { mutableStateOf(false) }
+    val step = LockScreenPolicy.nextStep(access, refused)
+    var cardStep by remember { mutableStateOf(step ?: LockStep.Notifications) }
+    if (step != null && step != cardStep) cardStep = step
 
     fun save(next: LockScreenLook) {
         look = next
@@ -139,11 +141,16 @@ fun LockScreenEditor(navController: NavController) {
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        allowed = LockScreenGate.allowed(context)
-        if (asking && allowed) enabled = true
-        if (allowed) asking = false
-        restricted = !allowed && askedFor == AccessPage.Overlay
-        askedFor = AccessPage.None
+        val now = LockScreenGate.access(context)
+        access = now
+        if (asking && now.allowed) enabled = true
+        if (now.allowed) asking = false
+        if (askedFor != null) {
+            val next = LockScreenPolicy.nextStep(now, refused)
+            restricted = askedFor == LockStep.Overlay && !now.overlay
+            if (LockScreenPolicy.worthAnotherTry(askedFor, next, now)) refused = false
+        }
+        askedFor = null
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -299,28 +306,22 @@ fun LockScreenEditor(navController: NavController) {
                 )
             }
             AnimatedVisibility(
-                visible = !LockScreenGate.supported || asking || (enabled && !allowed) || (enabled && blocked),
+                visible = !LockScreenGate.supported || ((asking || enabled) && step != null),
                 enter = expandVertically(spring(dampingRatio = 0.9f, stiffness = 420f)) + fadeIn(),
                 exit = shrinkVertically() + fadeOut(tween(120)),
             ) {
+                val appInfo = cardStep == LockStep.Overlay && restricted
                 AccessCard(
-                    text = when {
-                        !LockScreenGate.supported -> "This needs Android 8.1 or newer."
-                        !allowed && restricted -> "Could not turn it on? Open App info, tap ⋮ at the top and choose “Allow restricted settings”. Then come back here."
-                        !allowed -> "Shiny needs “Display over other apps” to appear on your lock screen. Your PIN or fingerprint still guards the phone."
-                        LockScreenGate.popUpSettingPhone -> "One more switch: your phone stopped Shiny from opening on the lock screen. In its app settings, turn on “Display pop-ups while in background”."
-                        else -> "Your phone stopped Shiny from opening on the lock screen. In its app settings, allow showing on the lock screen and opening from the background."
-                    },
+                    text = if (LockScreenGate.supported) accessText(cardStep, restricted) else "This needs Android 8.1 or newer.",
                     button = when {
                         !LockScreenGate.supported -> null
-                        !allowed && restricted -> "Open App info"
-                        !allowed -> "Continue"
-                        else -> "Open app settings"
+                        appInfo -> "Open App info"
+                        cardStep == LockStep.PopUps -> "Open Settings"
+                        else -> "Continue"
                     },
                 ) {
-                    val info = allowed || restricted
-                    askedFor = if (info) AccessPage.Info else AccessPage.Overlay
-                    val intent = if (info) LockScreenGate.appSettingsIntent(context) else LockScreenGate.permissionIntent(context)
+                    askedFor = cardStep
+                    val intent = if (appInfo) LockScreenGate.appSettingsIntent(context) else LockScreenGate.settingsIntent(context, cardStep)
                     runCatching { context.startActivity(intent) }
                         .onFailure { runCatching { context.startActivity(LockScreenGate.appSettingsIntent(context)) } }
                 }
@@ -336,6 +337,18 @@ fun LockScreenEditor(navController: NavController) {
             }
         }
     }
+}
+
+private fun accessText(step: LockStep, restricted: Boolean): String = when (step) {
+    LockStep.Notifications -> "Turn on notifications for Shiny. Your phone opens the lock screen player through one. Your PIN or fingerprint still guards the phone."
+    LockStep.Channel -> "The “Lock screen player” notification is turned down. Turn it on and set it to high importance, so the player can open."
+    LockStep.FullScreen -> "Allow full screen notifications for Shiny, so the player can fill your lock screen."
+    LockStep.Overlay ->
+        if (restricted) "Could not turn it on? Open App info, tap ⋮ at the top and choose “Allow restricted settings”. Then come back here."
+        else "Your phone did not open the player last time. Allow “Display over other apps” for Shiny, then lock your phone to try again."
+    LockStep.PopUps -> "Your phone did not open the player last time. In Settings, go to Apps › Special app access › Display pop-ups while in background, and allow Shiny. Then lock your phone to try again."
+    LockStep.Xiaomi -> "Your phone has two more switches for this. Turn on “Show on Lock screen” and “Open new windows while running in the background” for Shiny."
+    LockStep.Phone -> "Your phone did not open the player last time. If Shiny’s app settings have a switch for the lock screen or for opening in the background, turn it on. Then lock your phone to try again."
 }
 
 @Composable
