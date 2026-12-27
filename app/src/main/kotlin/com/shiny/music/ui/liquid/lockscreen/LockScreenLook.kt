@@ -62,6 +62,7 @@ object LockScreenPrefs {
     val Refused = booleanPreferencesKey("lockScreenRefused")
     val Layout = stringPreferencesKey("lockScreenLayout")
     val ChangeWithSong = booleanPreferencesKey("lockScreenChangeWithSong")
+    val Clockless = stringPreferencesKey("lockScreenClockless")
     val Face = stringPreferencesKey("lockScreenClockFace")
     val Fill = stringPreferencesKey("lockScreenClockFill")
     val Ink = stringPreferencesKey("lockScreenClockInk")
@@ -90,6 +91,7 @@ object LockScreenPrefs {
 data class LockScreenLook(
     val layout: LockLayout = LockLayout.Cover,
     val changeWithSong: Boolean = false,
+    val clockless: Set<LockLayout> = emptySet(),
     val face: LockClockFace = LockClockFace.Round,
     val fill: LockClockFill = LockClockFill.Glass,
     val ink: LockClockInk = LockClockInk.White,
@@ -114,9 +116,17 @@ data class LockScreenLook(
         return LockLayout.entries[Math.floorMod(songId.hashCode(), LockLayout.entries.size)]
     }
 
+    fun choose(layout: LockLayout): LockScreenLook = copy(layout = layout, changeWithSong = false)
+
+    fun showsClock(layout: LockLayout): Boolean = layout !in clockless
+
+    fun showClock(layout: LockLayout, on: Boolean): LockScreenLook =
+        copy(clockless = if (on) clockless - layout else clockless + layout)
+
     fun write(to: MutablePreferences) {
         to[LockScreenPrefs.Layout] = layout.name
         to[LockScreenPrefs.ChangeWithSong] = changeWithSong
+        to[LockScreenPrefs.Clockless] = namesOf(clockless)
         to[LockScreenPrefs.Face] = face.name
         to[LockScreenPrefs.Fill] = fill.name
         to[LockScreenPrefs.Ink] = ink.name
@@ -138,12 +148,20 @@ data class LockScreenLook(
     }
 
     companion object {
+        fun namesOf(layouts: Set<LockLayout>): String = layouts.joinToString(",") { it.name }
+
+        fun layoutsOf(names: String): Set<LockLayout> {
+            val kept = names.split(',')
+            return LockLayout.entries.filterTo(mutableSetOf()) { it.name in kept }
+        }
+
         fun read(): LockScreenLook {
             val own = LockScreenLook()
             fun on(key: androidx.datastore.preferences.core.Preferences.Key<Boolean>, standard: Boolean) = PreferencesSnapshot.read(key, standard)
             return LockScreenLook(
                 layout = PreferencesSnapshot.readString(LockScreenPrefs.Layout).toEnum(own.layout),
                 changeWithSong = on(LockScreenPrefs.ChangeWithSong, own.changeWithSong),
+                clockless = layoutsOf(PreferencesSnapshot.readString(LockScreenPrefs.Clockless).orEmpty()),
                 face = PreferencesSnapshot.readString(LockScreenPrefs.Face).toEnum(own.face),
                 fill = PreferencesSnapshot.readString(LockScreenPrefs.Fill).toEnum(own.fill),
                 ink = PreferencesSnapshot.readString(LockScreenPrefs.Ink).toEnum(own.ink),

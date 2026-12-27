@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player
 
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
@@ -107,26 +108,27 @@ internal fun rememberPosterSource(artworkUrl: String?, enabled: Boolean, aspect:
             state.value = neutralSource(aspect)
             return@LaunchedEffect
         }
-        val key = "$aspect|$artworkUrl"
-        synchronized(posterSources) { posterSources[key] }?.let {
-            state.value = it
-            return@LaunchedEffect
-        }
-        val made = withContext(Dispatchers.Default) {
-            val request = ImageRequest.Builder(context)
-                .data(artworkUrl)
-                // Within this box, keeping its shape: a portrait cover comes back portrait.
-                .size(PosterColumns * 2, PosterColumns * 2)
-                .allowHardware(false)
-                .build()
-            val bitmap = runCatching { context.imageLoader.execute(request) }.getOrNull()?.image?.toBitmap()
-                ?: return@withContext null
-            runCatching { posterSource(bitmap, aspect) }.getOrNull()
-        }
-        if (made != null) synchronized(posterSources) { posterSources[key] = made }
-        state.value = made ?: neutralSource(aspect)
+        state.value = loadPosterSource(context, artworkUrl, aspect) ?: neutralSource(aspect)
     }
     return state
+}
+
+internal suspend fun loadPosterSource(context: Context, artworkUrl: String, aspect: Float): PosterSource? {
+    val key = "$aspect|$artworkUrl"
+    synchronized(posterSources) { posterSources[key] }?.let { return it }
+    val made = withContext(Dispatchers.Default) {
+        val request = ImageRequest.Builder(context)
+            .data(artworkUrl)
+            // Within this box, keeping its shape: a portrait cover comes back portrait.
+            .size(PosterColumns * 2, PosterColumns * 2)
+            .allowHardware(false)
+            .build()
+        val bitmap = runCatching { context.imageLoader.execute(request) }.getOrNull()?.image?.toBitmap()
+            ?: return@withContext null
+        runCatching { posterSource(bitmap, aspect) }.getOrNull()
+    }
+    if (made != null) synchronized(posterSources) { posterSources[key] = made }
+    return made
 }
 
 private fun neutralSource(aspect: Float): PosterSource {
@@ -323,7 +325,7 @@ internal fun bakePosterLayers(
  * percentile of its relative luminance there, not the average, because one pale patch behind
  * a word is enough to lose it.
  */
-private fun brightEnd(pixels: IntArray, columns: Int, rows: Int, fromRow: Int, toRow: Int): Float {
+internal fun brightEnd(pixels: IntArray, columns: Int, rows: Int, fromRow: Int, toRow: Int): Float {
     val first = fromRow.coerceIn(0, rows - 1)
     val last = toRow.coerceIn(first + 1, rows)
     val bins = IntArray(64)

@@ -47,6 +47,69 @@ class LockScreenPolicyTest {
         assertTrue((0..40).map { changing.layoutFor("song$it") }.toSet().size == LockLayout.entries.size)
     }
 
+    @Test
+    fun choosingALayoutWinsOverALayoutPerSong() {
+        val chosen = LockScreenLook(changeWithSong = true).choose(LockLayout.Lyrics)
+        assertTrue((0..40).all { chosen.layoutFor("song$it") == LockLayout.Lyrics })
+    }
+
+    @Test
+    fun theClockIsHiddenOnlyOnTheLayoutItWasHiddenOn() {
+        val look = LockScreenLook().showClock(LockLayout.Full, false)
+        assertFalse(look.showsClock(LockLayout.Full))
+        assertTrue((LockLayout.entries - LockLayout.Full).all(look::showsClock))
+        assertTrue(LockLayout.entries.all(look.showClock(LockLayout.Full, true)::showsClock))
+    }
+
+    @Test
+    fun hiddenClocksSurviveBeingSavedAndUnknownNamesAreIgnored() {
+        val hidden = setOf(LockLayout.Full, LockLayout.Vinyl)
+        assertEquals(hidden, LockScreenLook.layoutsOf(LockScreenLook.namesOf(hidden)))
+        assertEquals(emptySet<LockLayout>(), LockScreenLook.layoutsOf(""))
+        assertEquals(setOf(LockLayout.Cover), LockScreenLook.layoutsOf("Gone,Cover"))
+    }
+
+    private fun move(
+        inCall: Boolean = false,
+        lit: Boolean = true,
+        locked: Boolean = true,
+        visible: Boolean = false,
+        opened: Boolean = false,
+        tries: Int = 0,
+        sinceLightMs: Long = 0L,
+        sinceTryMs: Long = 0L,
+    ) = LockScreenPolicy.move(inCall, lit, locked, visible, opened, tries, sinceLightMs, sinceTryMs)
+
+    @Test
+    fun opensAsSoonAsALockedPhoneWakes() {
+        assertEquals(LockMove.Announce, move())
+        assertEquals(LockMove.Stop, move(inCall = true))
+        assertEquals(LockMove.Stop, move(lit = false))
+        assertEquals(LockMove.Stop, move(visible = true))
+    }
+
+    @Test
+    fun waitsForAPhoneThatLocksALittleLate() {
+        assertEquals(LockMove.Wait, move(locked = false))
+        assertEquals(LockMove.Announce, move(locked = true, sinceLightMs = 300L))
+        assertEquals(LockMove.Stop, move(locked = false, sinceLightMs = LockScreenPolicy.LateLockMs + 1))
+    }
+
+    @Test
+    fun aPageOpenedEarlierGetsAMomentThenIsBroughtBack() {
+        assertEquals(LockMove.Wait, move(opened = true, sinceLightMs = 200L))
+        assertEquals(LockMove.Announce, move(opened = true, sinceLightMs = LockScreenPolicy.OwnOpeningMs))
+    }
+
+    @Test
+    fun triesASecondTimeAndNeverAThird() {
+        assertEquals(LockMove.Wait, move(tries = 1, sinceLightMs = 500L, sinceTryMs = 500L))
+        assertEquals(LockMove.Announce, move(tries = 1, sinceLightMs = 1_300L, sinceTryMs = LockScreenPolicy.SecondTryMs))
+        assertEquals(LockMove.Wait, move(tries = 1, opened = true, sinceLightMs = 1_300L, sinceTryMs = LockScreenPolicy.SecondTryMs))
+        assertEquals(LockMove.Wait, move(tries = 2, sinceLightMs = 3_000L, sinceTryMs = 1_500L))
+        assertEquals(LockMove.Stop, move(tries = 2, sinceLightMs = LockScreenPolicy.GiveUpMs + 1))
+    }
+
     private val ready = LockAccess(allowed = true, notifications = true, channel = true, fullScreen = true, overlay = true, brand = LockBrand.Oppo)
 
     @Test

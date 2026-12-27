@@ -33,11 +33,33 @@ import timber.log.Timber
 
 internal object LockScreenPolicy {
     const val PausedStayMs = 10 * 60_000L
+    const val LateLockMs = 700L
+    const val OwnOpeningMs = 500L
+    const val SecondTryMs = 1_200L
+    const val GiveUpMs = 4_000L
+    const val Tries = 2
 
     fun wanted(enabled: Boolean, allowed: Boolean, inCall: Boolean, hasSong: Boolean, playing: Boolean, pausedForMs: Long?): Boolean =
         enabled && allowed && !inCall && hasSong && (playing || (pausedForMs != null && pausedForMs in 0..PausedStayMs))
 
     fun alreadyUnlocked(lit: Boolean, locked: Boolean): Boolean = lit && !locked
+
+    fun move(
+        inCall: Boolean,
+        lit: Boolean,
+        locked: Boolean,
+        visible: Boolean,
+        opened: Boolean,
+        tries: Int,
+        sinceLightMs: Long,
+        sinceTryMs: Long,
+    ): LockMove = when {
+        inCall || !lit || visible || sinceLightMs > GiveUpMs -> LockMove.Stop
+        !locked -> if (sinceLightMs > LateLockMs) LockMove.Stop else LockMove.Wait
+        tries == 0 -> if (opened && sinceLightMs < OwnOpeningMs) LockMove.Wait else LockMove.Announce
+        tries < Tries && !opened && sinceTryMs >= SecondTryMs -> LockMove.Announce
+        else -> LockMove.Wait
+    }
 
     fun refused(showing: Boolean, announced: Boolean, locked: Boolean, lit: Boolean, quiet: Boolean): Boolean =
         !showing && (!announced || (locked && lit && !quiet))
@@ -67,6 +89,8 @@ internal object LockScreenPolicy {
     }
 }
 
+enum class LockMove { Wait, Announce, Stop }
+
 enum class LockStep { Notifications, Channel, FullScreen, Overlay, PopUps, Xiaomi, Phone }
 
 enum class LockBrand { Oppo, Xiaomi, Other }
@@ -87,6 +111,7 @@ object LockScreenGate {
     private const val Channel = "lock_screen_player"
     private const val NoticeId = 84210
     private const val NoticeMs = 4_000L
+    private const val LookAgainMs = 100L
     private const val OppoPopUpsOp = 10003
     private const val XiaomiLockScreenOp = 10020
     private const val XiaomiPopUpsOp = 10021
@@ -99,6 +124,12 @@ object LockScreenGate {
     private var showing = WeakReference<Activity>(null)
     private var blockedCheck: Runnable? = null
     private var waiting = false
+    private var visible = false
+    private var opened = false
+    private var tries = 0
+    private var litAt = 0L
+    private var triedAt = 0L
+    private var opener: Runnable? = null
     private var light: DisplayManager.DisplayListener? = null
 
     fun allowed(context: Context): Boolean = Settings.canDrawOverlays(context) || canAnnounce(context)
@@ -167,16 +198,16 @@ object LockScreenGate {
         pausedAt = if (playing) null else SystemClock.elapsedRealtime()
     }
 
-    fun onScreenOff(context: Context, playing: Boolean, hasSong: Boolean, inCall: Boolean, artwork: String?) {
+    fun onScreenOff(context: Context, playing: Boolean, hasSong: Boolean, calling: () -> Boolean, artwork: String?) {
         val wanted = supported && LockScreenPolicy.wanted(
             enabled = PreferencesSnapshot.read(LockScreenPrefs.Enabled, false),
             allowed = allowed(context),
-            inCall = inCall,
+            inCall = calling(),
             hasSong = hasSong,
             playing = playing,
             pausedForMs = pausedAt?.let { SystemClock.elapsedRealtime() - it },
         )
-        waiting = false
+        stopOpening(context.applicationContext)
         settle(context)
         val alreadyUnlocked = LockScreenPolicy.alreadyUnlocked(
             lit = context.getSystemService(PowerManager::class.java)?.isInteractive == true,
@@ -186,17 +217,18 @@ object LockScreenGate {
             showing.get()?.finish()
             return
         }
+        opened = showing.get() != null
+        tries = 0
         scope.launch { LockWarmth.prepare(context.applicationContext, artwork) }
         if (Settings.canDrawOverlays(context)) {
             runCatching { context.startActivity(opening(context)) }
                 .onFailure { Timber.tag(Tag).w(it, "Could not open the lock screen player") }
         }
-        if (showing.get() != null) return
         waiting = canAnnounce(context)
-        if (waiting) watchForLight(context.applicationContext, inCall) else expectOpening(context.applicationContext, announced = false)
+        if (waiting) watchForLight(context.applicationContext, calling) else expectOpening(context.applicationContext, announced = false)
     }
 
-    private fun watchForLight(context: Context, inCall: Boolean) {
+    private fun watchForLight(context: Context, calling: () -> Boolean) {
         stopWatching(context)
         val displays = context.getSystemService(DisplayManager::class.java) ?: return
         val watch = object : DisplayManager.DisplayListener {
@@ -205,7 +237,7 @@ object LockScreenGate {
             override fun onDisplayChanged(id: Int) {
                 if (id != Display.DEFAULT_DISPLAY || displays.getDisplay(id)?.state != Display.STATE_ON) return
                 if (context.getSystemService(PowerManager::class.java)?.isInteractive != true) return
-                onScreenOn(context, inCall)
+                onScreenOn(context, calling)
             }
         }
         light = watch
@@ -217,26 +249,56 @@ object LockScreenGate {
         light = null
     }
 
-    fun onScreenOn(context: Context, inCall: Boolean) {
+    fun onScreenOn(context: Context, calling: () -> Boolean) {
         stopWatching(context.applicationContext)
+        if (!waiting || opener != null) return
+        litAt = SystemClock.elapsedRealtime()
+        open(context.applicationContext, calling)
+    }
+
+    private fun open(context: Context, calling: () -> Boolean) {
+        opener = null
         if (!waiting) return
+        val now = SystemClock.elapsedRealtime()
+        val move = LockScreenPolicy.move(
+            inCall = calling(),
+            lit = context.getSystemService(PowerManager::class.java)?.isInteractive == true,
+            locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true,
+            visible = visible,
+            opened = opened,
+            tries = tries,
+            sinceLightMs = now - litAt,
+            sinceTryMs = now - triedAt,
+        )
+        if (move == LockMove.Stop) {
+            waiting = false
+            return
+        }
+        if (move == LockMove.Announce) {
+            triedAt = now
+            announce(context, NoticeId + tries)
+            if (tries == 0) expectOpening(context, announced = true)
+            tries++
+        }
+        opener = Runnable { open(context, calling) }.also { main.postDelayed(it, LookAgainMs) }
+    }
+
+    private fun stopOpening(context: Context) {
+        stopWatching(context)
         waiting = false
-        if (inCall || showing.get() != null) return
-        if (context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != true) return
-        announce(context.applicationContext)
-        expectOpening(context.applicationContext, announced = true)
+        opener?.let(main::removeCallbacks)
+        opener = null
     }
 
     fun onUnlocked(context: Context) {
-        stopWatching(context.applicationContext)
-        waiting = false
+        stopOpening(context.applicationContext)
         settle(context)
     }
 
     private fun opening(context: Context): Intent = Intent(context, LockScreenActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
 
-    private fun announce(context: Context) {
+    private fun announce(context: Context, id: Int) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(
             NotificationChannel(Channel, "Lock screen player", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -259,14 +321,16 @@ object LockScreenGate {
             .setTimeoutAfter(NoticeMs)
             .setFullScreenIntent(open, true)
             .build()
-        runCatching { manager.notify(NoticeId, notice) }
+        if (id != NoticeId) manager.cancel(NoticeId)
+        runCatching { manager.notify(id, notice) }
             .onFailure { Timber.tag(Tag).w(it, "Could not announce the lock screen player") }
     }
 
     private fun settle(context: Context) {
         blockedCheck?.let(main::removeCallbacks)
         blockedCheck = null
-        context.getSystemService(NotificationManager::class.java)?.cancel(NoticeId)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        repeat(LockScreenPolicy.Tries) { manager.cancel(NoticeId + it) }
     }
 
     private fun expectOpening(context: Context, announced: Boolean) {
@@ -274,7 +338,7 @@ object LockScreenGate {
         blockedCheck = Runnable {
             blockedCheck = null
             val refused = LockScreenPolicy.refused(
-                showing = showing.get() != null,
+                showing = visible || opened,
                 announced = announced,
                 locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true,
                 lit = context.getSystemService(PowerManager::class.java)?.isInteractive == true,
@@ -286,14 +350,24 @@ object LockScreenGate {
     }
 
     internal fun opened(activity: Activity) {
-        waiting = false
+        opened = true
         settle(activity)
         showing = WeakReference(activity)
         remember(activity.applicationContext, refused = false)
     }
 
+    internal fun shown(activity: Activity, onScreen: Boolean) {
+        if (showing.get() === activity) visible = onScreen
+    }
+
+    internal fun leaving(activity: Activity) {
+        if (showing.get() === activity) stopOpening(activity.applicationContext)
+    }
+
     internal fun closed(activity: Activity) {
-        if (showing.get() === activity) showing.clear()
+        if (showing.get() !== activity) return
+        showing.clear()
+        visible = false
     }
 
     private fun remember(context: Context, refused: Boolean) {

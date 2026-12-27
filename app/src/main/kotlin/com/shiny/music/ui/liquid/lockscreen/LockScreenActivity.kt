@@ -65,6 +65,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.shiny.music.LocalDatabase
 import com.shiny.music.LocalPlayerConnection
@@ -194,7 +195,19 @@ class LockScreenActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         trying = intent.getBooleanExtra(ExtraTry, false)
-        if (!trying) LockScreenGate.opened(this)
+        if (trying) return
+        LockScreenGate.opened(this)
+        LockScreenGate.shown(this, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+
+    override fun onStart() {
+        super.onStart()
+        LockScreenGate.shown(this, true)
+    }
+
+    override fun onStop() {
+        LockScreenGate.shown(this, false)
+        super.onStop()
     }
 
     override fun onResume() {
@@ -260,6 +273,7 @@ class LockScreenActivity : ComponentActivity() {
 
     private fun leave() {
         if (isFinishing) return
+        LockScreenGate.leaving(this)
         finish()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, R.anim.lock_screen_leave)
@@ -315,7 +329,7 @@ class LockScreenActivity : ComponentActivity() {
         val next = remember(index, windows, shuffled, metadata?.id) {
             runCatching {
                 val player = playback.player
-                player.nextMediaItemIndex.takeIf { it in 0 until player.mediaItemCount }?.let { player.getMediaItemAt(it).metadata?.title }
+                player.nextMediaItemIndex.takeIf { it in 0 until player.mediaItemCount }?.let { player.getMediaItemAt(it).metadata }?.let { LockNext(it.title, it.artists.joinToString { artist -> artist.name }, it.thumbnailUrl) }
             }.getOrNull()
         }
         val actions = remember(playback, clock) {
@@ -345,7 +359,7 @@ class LockScreenActivity : ComponentActivity() {
                 song = StyleSong(metadata, isPlaying, canPrevious, canNext, clock, tones, actions),
                 look = look,
                 lines = lines,
-                nextTitle = next,
+                next = next,
                 visible = awake,
                 motion = motion,
                 onOpen = { unlock(openApp()) },

@@ -1027,7 +1027,7 @@ class MusicService :
             }
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> offerLockScreen()
-                Intent.ACTION_SCREEN_ON -> com.shiny.music.ui.liquid.lockscreen.LockScreenGate.onScreenOn(context, isPhoneCallActive())
+                Intent.ACTION_SCREEN_ON -> com.shiny.music.ui.liquid.lockscreen.LockScreenGate.onScreenOn(context, ::isPhoneCallActive)
                 Intent.ACTION_USER_PRESENT -> com.shiny.music.ui.liquid.lockscreen.LockScreenGate.onUnlocked(context)
             }
         }
@@ -1039,7 +1039,7 @@ class MusicService :
             context = this,
             playing = player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING),
             hasSong = player.currentMediaItem != null,
-            inCall = isPhoneCallActive(),
+            calling = ::isPhoneCallActive,
             artwork = player.currentMediaItem?.metadata?.thumbnailUrl,
         )
     }

@@ -1,18 +1,25 @@
 package com.shiny.music.ui.liquid.lockscreen
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -44,25 +52,31 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -75,6 +89,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -91,14 +109,24 @@ import com.shiny.music.ui.component.backdrop.backdrops.rememberLayerBackdrop
 import com.shiny.music.ui.liquid.Artwork
 import com.shiny.music.ui.liquid.InterDisplay
 import com.shiny.music.ui.liquid.InterText
+import com.shiny.music.ui.liquid.appearance.Atmosphere as PlayerAtmosphere
+import com.shiny.music.ui.liquid.appearance.posterTitleScrim
 import com.shiny.music.ui.liquid.appearance.rememberReducedMotion
 import com.shiny.music.ui.liquid.customize.CustomizeLook
 import com.shiny.music.ui.liquid.customize.LocalPreviewOnly
+import com.shiny.music.ui.liquid.player.CoverSwipe
 import com.shiny.music.ui.liquid.player.LiquidLyricsPane
 import com.shiny.music.ui.liquid.player.LiquidScrubber
 import com.shiny.music.ui.liquid.player.LivingArtwork
+import com.shiny.music.ui.liquid.player.LyricsFx
+import com.shiny.music.ui.liquid.player.PosterGeometry
+import com.shiny.music.ui.liquid.player.brightEnd
 import com.shiny.music.ui.liquid.player.coverSwipe
+import com.shiny.music.ui.liquid.player.formatTime
 import com.shiny.music.ui.liquid.player.rememberCoverSwipe
+import com.shiny.music.ui.liquid.player.rememberPosterSource
+import com.shiny.music.ui.liquid.player.rememberPosterStage
+import com.shiny.music.ui.liquid.player.scrubGesture
 import com.shiny.music.ui.liquid.player.styles.StyleGlyphButton
 import com.shiny.music.ui.liquid.player.styles.StyleLikeButton
 import com.shiny.music.ui.liquid.player.styles.StylePlayButton
@@ -108,6 +136,7 @@ import com.shiny.music.ui.liquid.player.styles.rememberStyleLike
 import com.shiny.music.ui.liquid.player.titleMarquee
 import com.shiny.music.ui.utils.resize
 import java.io.File
+import kotlinx.coroutines.launch
 
 private val Ink = Color.White
 private val SoftInk = Color.White.copy(alpha = 0.72f)
@@ -121,13 +150,26 @@ private val LineStyle = TextStyle(
     letterSpacing = (-0.2).sp,
     shadow = Shadow(Color.Black.copy(alpha = 0.28f), Offset(0f, 1f), 10f),
 )
+private val TimeStyle = LineStyle.copy(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp, fontFeatureSettings = "tnum")
+
+@Immutable
+internal data class LockNext(val title: String, val artist: String, val artwork: String?)
+
+private enum class LockRhythm(val words: Dp, val bar: Dp, val keys: Dp, val next: Dp, val foot: Dp, val play: Dp) {
+    Roomy(words = 22.dp, bar = 12.dp, keys = 14.dp, next = 20.dp, foot = 54.dp, play = 76.dp),
+    Tight(words = 12.dp, bar = 4.dp, keys = 4.dp, next = 10.dp, foot = 38.dp, play = 64.dp),
+}
+
+@Composable
+private fun rememberLockRhythm(): LockRhythm =
+    if (LocalPreviewOnly.current || LocalConfiguration.current.screenHeightDp >= 700) LockRhythm.Roomy else LockRhythm.Tight
 
 @Composable
 internal fun LockScreenStage(
     song: StyleSong,
     look: LockScreenLook,
     lines: List<LyricsEntry>,
-    nextTitle: String?,
+    next: LockNext?,
     visible: Boolean,
     modifier: Modifier = Modifier,
     motion: LockMotion = LockMotion.Still,
@@ -142,11 +184,13 @@ internal fun LockScreenStage(
     val ink = lockClockInk(look, song.tones.vivid)
     val backdrop = rememberLayerBackdrop { drawContent() }
     val wide = !preview && LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
+    val rhythm = rememberLockRhythm()
+    val swipe = rememberCoverSwipe()
 
     Box(if (motion === LockMotion.Still) modifier.fillMaxSize().background(Color.Black) else modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().lockGround(motion).layerBackdrop(backdrop)) {
-            Crossfade(layout == LockLayout.Full, animationSpec = tween(420), label = "lockGround") { full ->
-                if (full) FullCover(song, look, visible) else Ground(song, look)
+            Crossfade(layout == LockLayout.Full && !wide, animationSpec = tween(420), label = "lockGround") { full ->
+                if (full) FullCover(song, look, visible, swipe) else Ground(song, look, even = wide || layout == LockLayout.Lyrics)
             }
         }
         val glass = backdrop.takeIf { look.fill == LockClockFill.Glass && !preview }
@@ -154,54 +198,79 @@ internal fun LockScreenStage(
             .fillMaxSize()
             .then(if (preview) Modifier.padding(top = 44.dp) else Modifier.windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout)))
         if (wide) {
+            val timed = look.showsClock(layout)
             Row(frame.padding(horizontal = 32.dp), horizontalArrangement = Arrangement.spacedBy(36.dp)) {
-                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
-                    Head(facts, look.copy(stretch = look.stretch.coerceAtMost(1.35f)), ink, glass, clockPart.padding(horizontal = 12.dp))
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    when {
+                        timed -> Head(facts, look.copy(stretch = look.stretch.coerceAtMost(1.35f)), ink, glass, clockPart.padding(horizontal = 12.dp))
+                        layout == LockLayout.Lyrics -> LockWords(song, lines, Modifier.fillMaxSize().then(middlePart))
+                        else -> BoxWithConstraints(Modifier.fillMaxSize().then(middlePart), contentAlignment = Alignment.Center) {
+                            val side = minOf(maxWidth, maxHeight - 40.dp, 420.dp)
+                            if (side >= 72.dp) {
+                                if (layout == LockLayout.Vinyl) Record(song, visible, side) else SongCover(song, look, visible, side, Modifier)
+                            }
+                        }
+                    }
                 }
                 Column(Modifier.weight(1f).fillMaxHeight().then(footPart).padding(bottom = 20.dp), verticalArrangement = Arrangement.Center) {
-                    Controls(song, look, lines, nextTitle, onOpen, words = true, art = layout != LockLayout.Full)
+                    Controls(song, look, lines, next, onOpen, rhythm, words = timed || layout != LockLayout.Lyrics, art = timed)
                 }
             }
         } else {
             Crossfade(layout, frame, tween(320), label = "lockLayout") { shown ->
-                Column(Modifier.fillMaxSize().padding(bottom = 34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Head(facts, look, ink, glass, clockPart.padding(horizontal = 34.dp).padding(top = if (shown == LockLayout.Minimal) 64.dp else 18.dp))
+                val timed = look.showsClock(shown)
+                Column(Modifier.fillMaxSize().padding(bottom = rhythm.foot), horizontalAlignment = Alignment.CenterHorizontally) {
+                    AnimatedVisibility(
+                        visible = timed,
+                        enter = fadeIn(tween(260)) + expandVertically(tween(360, easing = FastOutSlowInEasing)),
+                        exit = fadeOut(tween(160)) + shrinkVertically(tween(320, easing = FastOutSlowInEasing)),
+                    ) {
+                        Head(facts, look, ink, glass, clockPart.padding(horizontal = 34.dp).padding(top = if (shown == LockLayout.Minimal) 64.dp else 18.dp))
+                    }
                     when (shown) {
                         LockLayout.Cover -> {
-                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                                val side = minOf(maxWidth - Margin * 2, maxHeight - 34.dp, 420.dp)
-                                if (side >= 72.dp) SongCover(song, look, visible, side, middlePart.padding(bottom = 20.dp))
+                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                val side = minOf(maxWidth - Margin * 2, maxHeight - 44.dp, 420.dp)
+                                if (side >= 72.dp) SongCover(song, look, visible, side, middlePart)
                             }
                             Column(footPart.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Controls(song, look, lines, nextTitle, onOpen, words = true)
+                                Controls(song, look, lines, next, onOpen, rhythm, words = true)
                             }
                         }
                         LockLayout.Full -> {
-                            Spacer(Modifier.weight(1f).fillMaxWidth().songGestures(song))
+                            val sung = look.words && lines.isNotEmpty()
+                            Box(Modifier.weight(1f).fillMaxWidth().fullSwipe(song, swipe), contentAlignment = Alignment.BottomCenter) {
+                                if (sung) {
+                                    LeadLines(song, lines, footPart.widthIn(max = ContentMax).padding(horizontal = Margin).padding(bottom = rhythm.words + 4.dp).swipeAlong(swipe))
+                                }
+                            }
                             Column(footPart.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Controls(song, look, lines, nextTitle, onOpen, words = true)
+                                Controls(song, look, lines, next, onOpen, rhythm, words = false, big = !sung, swipe = swipe)
                             }
                         }
                         LockLayout.Lyrics -> {
                             LockWords(song, lines, Modifier.weight(1f).fillMaxWidth().then(middlePart).padding(top = 18.dp, bottom = 14.dp))
                             Column(footPart.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Controls(song, look, lines, nextTitle, onOpen, words = false, art = true)
+                                Controls(song, look, lines, next, onOpen, rhythm, words = false, art = true)
                             }
                         }
                         LockLayout.Vinyl -> {
                             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(middlePart), contentAlignment = Alignment.Center) {
-                                val side = minOf(maxWidth - 40.dp, maxHeight - 28.dp, 440.dp)
+                                val side = minOf(maxWidth - 40.dp, maxHeight - 32.dp, 440.dp)
                                 if (side >= 72.dp) Record(song, visible, side)
                             }
                             Column(footPart.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Controls(song, look, lines, nextTitle, onOpen, words = true)
+                                Controls(song, look, lines, next, onOpen, rhythm, words = true)
                             }
                         }
                         LockLayout.Minimal -> {
-                            Spacer(Modifier.weight(1f).fillMaxWidth().songGestures(song))
-                            if (look.words && lines.isNotEmpty()) SungLine(song, lines, middlePart.widthIn(max = ContentMax).padding(horizontal = Margin).padding(bottom = 18.dp))
+                            Box(Modifier.weight(1f).fillMaxWidth().fullSwipe(song, swipe), contentAlignment = Alignment.BottomCenter) {
+                                if (look.words && lines.isNotEmpty()) {
+                                    LeadLines(song, lines, middlePart.widthIn(max = ContentMax).padding(horizontal = Margin).padding(bottom = rhythm.words + 4.dp).swipeAlong(swipe))
+                                }
+                            }
                             Column(footPart.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Capsule(song, look, onOpen)
+                                Card(song, look, next, onOpen)
                             }
                         }
                     }
@@ -241,7 +310,8 @@ private fun BoxScope.Dim(amount: Float) {
 }
 
 @Composable
-private fun Ground(song: StyleSong, look: LockScreenLook) {
+private fun Ground(song: StyleSong, look: LockScreenLook, even: Boolean) {
+    val shade = rememberGroundShade(song, look)
     Box(Modifier.fillMaxSize()) {
         val photo = look.photo.takeIf { look.backdrop == LockBackdrop.Photo && it.isNotEmpty() }
         when {
@@ -269,59 +339,104 @@ private fun Ground(song: StyleSong, look: LockScreenLook) {
         }
         Dim(look.dim)
         Spacer(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.16f), 0.3f to Color.Transparent, 0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.34f)),
-            ),
+            Modifier.fillMaxSize().drawBehind {
+                val whole = shade.whole.value
+                val low = shade.low.value
+                fun ink(amount: Float) = Color.Black.copy(alpha = amount.coerceIn(0f, 0.9f))
+                drawRect(
+                    if (even) Brush.verticalGradient(0f to ink(whole), 0.5f to ink(whole), 1f to ink(maxOf(whole, low + 0.08f)))
+                    else Brush.verticalGradient(0f to ink(maxOf(0.16f, whole * 0.6f)), 0.3f to ink(whole * 0.35f), 0.52f to ink(low), 1f to ink(low + 0.1f)),
+                )
+            },
         )
     }
 }
 
+private class GroundShade(val whole: State<Float>, val low: State<Float>)
+
 @Composable
-private fun FullCover(song: StyleSong, look: LockScreenLook, visible: Boolean) {
+private fun rememberGroundShade(song: StyleSong, look: LockScreenLook): GroundShade {
+    val blurred = look.backdrop == LockBackdrop.Blur || (look.backdrop == LockBackdrop.Photo && look.photo.isEmpty())
+    val source by rememberPosterSource(song.artwork?.resize(160, 160), enabled = blurred, aspect = 1f)
+    val (whole, low) = remember(source, look.dim) {
+        val cover = source ?: return@remember 0.2f to 0.28f
+        fun needed(fromRow: Int): Float {
+            val scrim = posterTitleScrim(PlayerAtmosphere.Balanced, brightEnd(cover.pixels, cover.columns, cover.rows, fromRow, cover.coverRows))
+            return (1f - (1f - scrim) / (1f - look.dim)).coerceAtLeast(0f)
+        }
+        needed(0) to needed(cover.coverRows * 2 / 5)
+    }
+    return GroundShade(
+        whole = animateFloatAsState(whole, tween(450), label = "groundShade"),
+        low = animateFloatAsState(low, tween(450), label = "groundShadeLow"),
+    )
+}
+
+@Composable
+private fun FullCover(song: StyleSong, look: LockScreenLook, visible: Boolean, swipe: CoverSwipe) {
     val preview = LocalPreviewOnly.current
     BoxWithConstraints(Modifier.fillMaxSize().background(song.tones.dark)) {
         val tall = minOf(maxWidth * 1.36f, maxHeight)
-        val px = with(LocalDensity.current) { IntSize(maxWidth.roundToPx(), tall.roundToPx()) }
+        val aspect = maxWidth / tall
+        val density = LocalDensity.current
+        val px = with(density) { IntSize(maxWidth.roundToPx(), tall.roundToPx()) }
         val side = if (preview) 480 else px.height.coerceAtMost(1440)
-        if (!preview) SideEffect { LockWarmth.remember(side) }
-        val foot = song.tones.dark
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(tall)
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithCache {
-                    val fade = Brush.verticalGradient(0f to Color.Black, 0.7f to Color.Black, 1f to Color.Transparent)
-                    onDrawWithContent {
-                        drawContent()
-                        drawRect(fade, blendMode = BlendMode.DstIn)
-                    }
-                },
-        ) {
-            LivingArtwork(
-                model = song.artwork?.resize(side, side),
-                metadata = song.metadata,
-                animate = song.isPlaying && visible && !preview,
-                living = false,
-                motionVideos = look.motion && !preview,
-                videoVisible = visible && !preview,
-                dissolve = true,
-                tall = true,
-                sharpPx = px,
-                modifier = Modifier.fillMaxSize(),
+        val cover = song.artwork?.resize(side, side)
+        if (!preview) SideEffect {
+            LockWarmth.remember(side)
+            LockWarmth.rememberWash(side, aspect)
+        }
+        val geometry = remember(constraints.maxWidth, constraints.maxHeight, px, density) {
+            val foot = px.height.toFloat()
+            PosterGeometry(
+                widthPx = constraints.maxWidth,
+                heightPx = constraints.maxHeight,
+                coverBottomPx = foot,
+                meltStartPx = foot * 0.52f,
+                meltEndPx = foot * 0.94f,
+                titleTopPx = (constraints.maxHeight - with(density) { 350.dp.toPx() }).coerceAtLeast(foot * 0.6f),
             )
         }
-        Dim(look.dim)
+        val stage = rememberPosterStage(cover, geometry, PlayerAtmosphere.Balanced, amoled = false, enabled = true, aspect = aspect)
+        val ready = animateFloatAsState(if (stage.ready) 1f else 0f, tween(240), label = "lockCoverReady")
+        Spacer(Modifier.fillMaxSize().drawBehind { with(stage) { drawPosterGround(1f) } })
+        LivingArtwork(
+            model = cover,
+            metadata = song.metadata,
+            animate = song.isPlaying && visible && !preview,
+            living = false,
+            motionVideos = look.motion && !preview,
+            videoVisible = visible && !preview,
+            dissolve = true,
+            tall = true,
+            sharpPx = px,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(tall)
+                .graphicsLayer {
+                    translationX = swipe.value
+                    alpha = ready.value * (1f - 0.55f * swipe.progress())
+                },
+        )
+        Spacer(Modifier.fillMaxSize().drawBehind { with(stage) { drawPosterVeil(1f) } })
+        Dim(look.dim * 0.6f)
+        val glow = song.tones.light
         Spacer(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.3f), 0.26f to Color.Transparent, 0.46f to Color.Transparent, 0.8f to foot.copy(alpha = 0.9f), 1f to foot),
-            ),
+            Modifier.fillMaxSize().drawWithCache {
+                val top = Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.34f), 1f to Color.Transparent, endY = size.height * 0.3f)
+                val dark = (1f - maxOf(glow.red, glow.green, glow.blue) / 0.3f).coerceIn(0f, 1f)
+                val rise = Brush.verticalGradient(0f to Color.Transparent, 1f to lerp(glow, Color.White, 0.3f).copy(alpha = 0.5f * dark), startY = size.height * 0.36f, endY = size.height)
+                onDrawBehind {
+                    drawRect(top)
+                    drawRect(rise)
+                }
+            },
         )
     }
 }
 
 @Composable
-private fun Modifier.songGestures(song: StyleSong): Modifier {
+private fun Modifier.likeOnDoubleTap(): Modifier {
     if (LocalPreviewOnly.current) return this
     val like by rememberUpdatedState(rememberStyleLike())
     val haptics = LocalHapticFeedback.current
@@ -330,13 +445,13 @@ private fun Modifier.songGestures(song: StyleSong): Modifier {
             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             like.approve()
         })
-    }.swipeToSkip(song, null)
+    }
 }
 
 @Composable
-private fun Modifier.swipeToSkip(song: StyleSong, travel: Dp?): Modifier {
-    val swipe = rememberCoverSwipe()
-    val px = with(LocalDensity.current) { (travel ?: 300.dp).toPx() }
+private fun Modifier.skipOnSwipe(song: StyleSong, swipe: CoverSwipe, travel: Dp): Modifier {
+    if (LocalPreviewOnly.current) return this
+    val px = with(LocalDensity.current) { travel.toPx() }
     SideEffect {
         swipe.travel = px
         swipe.songKey = song.metadata?.id
@@ -345,15 +460,28 @@ private fun Modifier.swipeToSkip(song: StyleSong, travel: Dp?): Modifier {
         swipe,
         onLeft = if (song.canPrevious) song.actions.previous else null,
         onRight = if (song.canNext) song.actions.next else null,
-    ).then(
-        if (travel == null) Modifier else Modifier.graphicsLayer {
-            translationX = swipe.value
-            val s = 1f - 0.05f * swipe.progress()
-            scaleX = s
-            scaleY = s
-            alpha = 1f - 0.5f * swipe.progress()
-        },
     )
+}
+
+@Composable
+private fun Modifier.fullSwipe(song: StyleSong, swipe: CoverSwipe): Modifier =
+    likeOnDoubleTap().skipOnSwipe(song, swipe, LocalConfiguration.current.screenWidthDp.dp)
+
+private fun Modifier.swipeAlong(swipe: CoverSwipe): Modifier = graphicsLayer {
+    translationX = swipe.value * 0.22f
+    alpha = 1f - (swipe.progress() * 1.5f).coerceAtMost(1f)
+}
+
+@Composable
+private fun Modifier.songGesturesFor(song: StyleSong, travel: Dp): Modifier {
+    val swipe = rememberCoverSwipe()
+    return likeOnDoubleTap().skipOnSwipe(song, swipe, travel).graphicsLayer {
+        translationX = swipe.value
+        val s = 1f - 0.05f * swipe.progress()
+        scaleX = s
+        scaleY = s
+        alpha = 1f - 0.5f * swipe.progress()
+    }
 }
 
 @Composable
@@ -388,18 +516,6 @@ private fun SongCover(song: StyleSong, look: LockScreenLook, visible: Boolean, s
                 },
         )
     }
-}
-
-@Composable
-private fun Modifier.songGesturesFor(song: StyleSong, travel: Dp): Modifier {
-    val like by rememberUpdatedState(rememberStyleLike())
-    val haptics = LocalHapticFeedback.current
-    return pointerInput(Unit) {
-        detectTapGestures(onDoubleTap = {
-            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-            like.approve()
-        })
-    }.swipeToSkip(song, travel)
 }
 
 @Composable
@@ -500,24 +616,56 @@ private fun LockWords(song: StyleSong, lines: List<LyricsEntry>, modifier: Modif
 private val PreviewWords = listOf("The words of your song", "light up right here", "line after line", "as they are sung")
 
 @Composable
+private fun rememberSungIndex(song: StyleSong, lines: List<LyricsEntry>): State<Int> {
+    val offset = (LocalPlayerConnection.current?.currentSong?.collectAsState()?.value?.song?.lyricsOffset ?: 0).toLong()
+    return rememberLineIndex(lines, song.clock, offset)
+}
+
+private fun <T> AnimatedContentTransitionScope<T>.lineChange(still: Boolean) =
+    ((fadeIn(tween(320, 70)) + slideInVertically(tween(420, easing = FastOutSlowInEasing)) { if (still) 0 else it / 5 }) togetherWith
+        (fadeOut(tween(170)) + slideOutVertically(tween(300)) { if (still) 0 else -it / 7 })).using(null)
+
+@Composable
+private fun LeadLines(song: StyleSong, lines: List<LyricsEntry>, modifier: Modifier) {
+    val index by rememberSungIndex(song, lines)
+    val still = rememberReducedMotion()
+    AnimatedContent(
+        targetState = index,
+        transitionSpec = { lineChange(still) },
+        contentAlignment = Alignment.BottomStart,
+        modifier = modifier.fillMaxWidth(),
+        label = "leadLines",
+    ) { at ->
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            lines.getOrNull(at)?.let {
+                Text(
+                    it.text,
+                    style = LineStyle.copy(fontFamily = InterDisplay, fontWeight = FontWeight.Bold, fontSize = 29.sp, lineHeight = 34.sp, letterSpacing = (-0.6).sp),
+                    color = Ink,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            lines.getOrNull(at + 1)?.let {
+                Text(it.text, style = LineStyle.copy(fontSize = 18.sp, lineHeight = 23.sp), color = Ink.copy(alpha = 0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
 private fun SungLine(song: StyleSong, lines: List<LyricsEntry>, modifier: Modifier) {
-    val connection = LocalPlayerConnection.current
-    val offset = (connection?.currentSong?.collectAsState()?.value?.song?.lyricsOffset ?: 0).toLong()
-    val index by rememberLineIndex(lines, song.clock, offset)
+    val index by rememberSungIndex(song, lines)
     val still = rememberReducedMotion()
     AnimatedContent(
         targetState = lines.getOrNull(index)?.text.orEmpty(),
-        transitionSpec = {
-            val rise = if (still) 0 else 4
-            ((fadeIn(tween(300, 60)) + slideInVertically(tween(360, easing = FastOutSlowInEasing)) { if (rise == 0) 0 else it / rise }) togetherWith
-                (fadeOut(tween(200)) + slideOutVertically(tween(300)) { if (rise == 0) 0 else -it / rise })).using(null)
-        },
+        transitionSpec = { lineChange(still) },
         contentAlignment = Alignment.BottomStart,
-        modifier = modifier.fillMaxWidth().height(50.dp),
+        modifier = modifier.fillMaxWidth().height(48.dp),
         label = "sungLine",
     ) { text ->
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(text, style = LineStyle.copy(fontSize = 19.sp, lineHeight = 24.sp), color = Ink, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
+            Text(text, style = LineStyle.copy(fontSize = 18.sp, lineHeight = 23.sp), color = Ink.copy(alpha = 0.9f), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -527,92 +675,195 @@ private fun ColumnScope.Controls(
     song: StyleSong,
     look: LockScreenLook,
     lines: List<LyricsEntry>,
-    nextTitle: String?,
+    next: LockNext?,
     onOpen: (() -> Unit)?,
+    rhythm: LockRhythm,
     words: Boolean,
     art: Boolean = false,
+    big: Boolean = false,
+    swipe: CoverSwipe? = null,
 ) {
-    val preview = LocalPreviewOnly.current
     Column(
         Modifier.align(Alignment.CenterHorizontally).widthIn(max = ContentMax).fillMaxWidth().padding(horizontal = Margin),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (words && look.words && lines.isNotEmpty()) SungLine(song, lines, Modifier.padding(bottom = 10.dp))
+        if (words && look.words && lines.isNotEmpty()) SungLine(song, lines, Modifier.padding(bottom = rhythm.words))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (art) {
-                Artwork(song.artwork?.resize(160, 160), Modifier.padding(end = 12.dp).size(50.dp), RoundedCornerShape(10.dp), dissolve = true)
+                Artwork(song.artwork?.resize(160, 160), Modifier.padding(end = 14.dp).size(54.dp), RoundedCornerShape(12.dp), dissolve = true)
             }
-            SongName(song, onOpen, Modifier.weight(1f))
-            if (look.like) StyleLikeButton(Modifier.padding(start = 12.dp), fill = Color.White.copy(alpha = 0.14f))
+            SongName(song, onOpen, Modifier.weight(1f).then(if (swipe == null) Modifier else Modifier.swipeAlong(swipe)), big = big)
+            if (look.like) StyleLikeButton(Modifier.padding(start = 8.dp).offset(x = 12.dp), size = 50.dp, fill = Color.Transparent)
         }
         if (look.progress) {
-            Spacer(Modifier.height(10.dp))
-            LiquidScrubber(
-                positionProvider = { song.clock.positionMs },
-                durationProvider = { song.clock.durationMs },
-                onSeek = song.actions.seek,
-            )
-        } else {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(rhythm.bar))
+            LockScrubber(song)
         }
-        Row(
-            Modifier.padding(top = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(34.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StyleGlyphButton(Icons.Rounded.SkipPrevious, stringResource(R.string.previous), song.actions.previous, size = 60.dp, iconSize = 42.dp, fill = Color.Transparent, enabled = song.canPrevious)
-            StylePlayButton(song.isPlaying || preview, song.actions.playPause, size = 72.dp, fill = Color.White.copy(alpha = 0.18f), ink = Ink)
-            StyleGlyphButton(Icons.Rounded.SkipNext, stringResource(R.string.next), song.actions.next, size = 60.dp, iconSize = 42.dp, fill = Color.Transparent, enabled = song.canNext)
-        }
-        if (look.upNext && nextTitle != null) {
+        Spacer(Modifier.height(if (look.progress) rhythm.keys else rhythm.words))
+        Transport(song, rhythm.play)
+        if (look.upNext && next != null) NextSong(next, Modifier.padding(top = rhythm.next))
+    }
+}
+
+@Composable
+private fun Transport(song: StyleSong, play: Dp) {
+    val preview = LocalPreviewOnly.current
+    Row(horizontalArrangement = Arrangement.spacedBy(30.dp), verticalAlignment = Alignment.CenterVertically) {
+        StyleGlyphButton(Icons.Rounded.SkipPrevious, stringResource(R.string.previous), song.actions.previous, size = 60.dp, iconSize = 42.dp, fill = Color.Transparent, enabled = song.canPrevious)
+        StylePlayButton(
+            song.isPlaying || preview,
+            song.actions.playPause,
+            size = play,
+            fill = lerp(song.tones.vivid, Color.White, 0.8f),
+            ink = lerp(song.tones.dark, Color.Black, 0.45f),
+        )
+        StyleGlyphButton(Icons.Rounded.SkipNext, stringResource(R.string.next), song.actions.next, size = 60.dp, iconSize = 42.dp, fill = Color.Transparent, enabled = song.canNext)
+    }
+}
+
+@Composable
+private fun NextSong(next: LockNext, modifier: Modifier) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Artwork(next.artwork?.resize(120, 120), Modifier.size(38.dp), RoundedCornerShape(9.dp), dissolve = true)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text("Next", style = TimeStyle, color = SoftInk)
             Text(
-                "Next: $nextTitle",
-                style = LineStyle.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
+                if (next.artist.isEmpty()) next.title else "${next.title} · ${next.artist}",
+                style = LineStyle.copy(fontSize = 15.sp, lineHeight = 19.sp),
+                color = Ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LockScrubber(song: StyleSong) {
+    val clock = song.clock
+    if (LyricsFx.shapedBar) {
+        LiquidScrubber(positionProvider = { clock.positionMs }, durationProvider = { clock.durationMs }, onSeek = song.actions.seek)
+        return
+    }
+    val preview = LocalPreviewOnly.current
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    var held by remember { mutableStateOf<Float?>(null) }
+    val swell = remember { Animatable(0f) }
+    val seek by rememberUpdatedState(song.actions.seek)
+    val played by remember(clock) { derivedStateOf { (held?.let { (it * clock.durationMs).toLong() } ?: clock.positionMs) / 1000L } }
+    val total by remember(clock) { derivedStateOf { clock.durationMs / 1000L } }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(formatTime(played * 1000L), style = TimeStyle, color = SoftInk, modifier = Modifier.widthIn(min = 42.dp))
+        Canvas(
+            Modifier
+                .weight(1f)
+                .height(40.dp)
+                .semantics {
+                    val length = total.coerceAtLeast(1L).toFloat()
+                    progressBarRangeInfo = ProgressBarRangeInfo(played.toFloat().coerceIn(0f, length), 0f..length)
+                    setProgress { to ->
+                        seek((to * 1000f).toLong())
+                        true
+                    }
+                }
+                .scrubGesture(
+                    enabled = !preview && total > 0L,
+                    startFraction = { clock.fraction },
+                    onStart = { scope.launch { swell.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 700f)) } },
+                    onFraction = { to ->
+                        if (held == null) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        held = to
+                    },
+                    onEnd = { committed, to ->
+                        if (committed) seek((to * clock.durationMs).toLong())
+                        held = null
+                        scope.launch { swell.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 420f)) }
+                    },
+                ),
+        ) {
+            val s = swell.value
+            val thick = 4.dp.toPx() + 6.dp.toPx() * s
+            val top = (size.height - thick) / 2f
+            val round = CornerRadius(thick / 2f)
+            drawRoundRect(Color.White.copy(alpha = 0.24f), Offset(0f, top), Size(size.width, thick), round)
+            drawRoundRect(Color.White.copy(alpha = 0.95f), Offset(0f, top), Size((size.width * (held ?: clock.fraction)).coerceAtLeast(thick), thick), round)
+        }
+        Text(
+            if (total <= 0L) "–:––" else formatTime(total * 1000L),
+            style = TimeStyle,
+            color = SoftInk,
+            textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(min = 42.dp),
+        )
+    }
+}
+
+@Immutable
+private data class NameShown(val title: String, val artist: String, val big: Boolean)
+
+@Composable
+private fun SongName(song: StyleSong, onOpen: (() -> Unit)?, modifier: Modifier, big: Boolean = false) {
+    val still = rememberReducedMotion()
+    AnimatedContent(
+        targetState = NameShown(song.title, song.artist, big),
+        transitionSpec = { (fadeIn(tween(if (still) 0 else 300, if (still) 0 else 80)) togetherWith fadeOut(tween(if (still) 0 else 140))).using(SizeTransform(clip = false)) },
+        contentAlignment = Alignment.BottomStart,
+        modifier = modifier.then(
+            if (onOpen == null) Modifier else Modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Open Shiny", onClick = onOpen),
+        ),
+        label = "lockName",
+    ) { name ->
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (name.big) 5.dp else 2.dp)) {
+            if (name.big) {
+                Text(
+                    name.title,
+                    style = LineStyle.copy(fontFamily = InterDisplay, fontSize = 33.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp),
+                    color = Ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Text(name.title, style = LineStyle.copy(fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold), color = Ink, maxLines = 1, softWrap = false, modifier = Modifier.titleMarquee())
+            }
+            Text(
+                name.artist,
+                style = LineStyle.copy(fontSize = if (name.big) 18.sp else 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
                 color = SoftInk,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 12.dp),
             )
         }
     }
 }
 
 @Composable
-private fun SongName(song: StyleSong, onOpen: (() -> Unit)?, modifier: Modifier) {
-    Column(
-        modifier.then(
-            if (onOpen == null) Modifier else Modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Open Shiny", onClick = onOpen),
-        ),
-    ) {
-        Text(song.title, style = LineStyle.copy(fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold), color = Ink, maxLines = 1, softWrap = false, modifier = Modifier.titleMarquee())
-        Text(song.artist, style = LineStyle.copy(fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium), color = SoftInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun Capsule(song: StyleSong, look: LockScreenLook, onOpen: (() -> Unit)?) {
-    val preview = LocalPreviewOnly.current
-    val shape = RoundedCornerShape(28.dp)
+private fun Card(song: StyleSong, look: LockScreenLook, next: LockNext?, onOpen: (() -> Unit)?) {
+    val shape = RoundedCornerShape(32.dp)
     Column(
         Modifier
-            .padding(horizontal = 18.dp)
+            .padding(horizontal = 14.dp)
             .widthIn(max = ContentMax)
             .fillMaxWidth()
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.16f)),
+            .background(Color.White.copy(alpha = 0.13f))
+            .border(1.dp, Color.White.copy(alpha = 0.1f), shape)
+            .padding(horizontal = 18.dp)
+            .padding(top = 18.dp, bottom = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 11.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-            Artwork(song.artwork?.resize(160, 160), Modifier.size(50.dp), RoundedCornerShape(14.dp), dissolve = true)
-            SongName(song, onOpen, Modifier.weight(1f).padding(start = 12.dp, end = 6.dp))
-            if (look.like) StyleLikeButton(size = 42.dp, fill = Color.Transparent)
-            StylePlayButton(song.isPlaying || preview, song.actions.playPause, size = 46.dp, fill = Color.Transparent, ink = Ink)
-            StyleGlyphButton(Icons.Rounded.SkipNext, stringResource(R.string.next), song.actions.next, size = 46.dp, iconSize = 32.dp, fill = Color.Transparent, enabled = song.canNext)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Artwork(song.artwork?.resize(160, 160), Modifier.size(58.dp), RoundedCornerShape(14.dp), dissolve = true)
+            SongName(song, onOpen, Modifier.weight(1f).padding(start = 14.dp))
+            if (look.like) StyleLikeButton(Modifier.padding(start = 6.dp).offset(x = 8.dp), size = 48.dp, fill = Color.Transparent)
         }
         if (look.progress) {
-            Canvas(Modifier.fillMaxWidth().height(3.dp)) {
-                drawRect(Color.White.copy(alpha = 0.14f))
-                drawRect(Color.White.copy(alpha = 0.85f), size = Size(size.width * song.clock.fraction, size.height))
-            }
+            Spacer(Modifier.height(6.dp))
+            LockScrubber(song)
+        } else {
+            Spacer(Modifier.height(10.dp))
         }
+        Transport(song, 62.dp)
+        if (look.upNext && next != null) NextSong(next, Modifier.padding(top = 14.dp, bottom = 4.dp))
     }
 }

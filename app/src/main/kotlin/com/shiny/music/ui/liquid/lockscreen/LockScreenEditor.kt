@@ -168,7 +168,7 @@ fun LockScreenEditor(navController: NavController) {
             val layout = LockLayout.entries[page]
             if (layout != look.layout) {
                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                save(look.copy(layout = layout))
+                save(look.choose(layout))
             }
         }
     }
@@ -215,7 +215,7 @@ fun LockScreenEditor(navController: NavController) {
                                     song = song,
                                     look = look.copy(layout = LockLayout.entries[page], changeWithSong = false),
                                     lines = lines,
-                                    nextTitle = "The next song",
+                                    next = LockNext("The next song", song.artist, song.artwork),
                                     visible = true,
                                 )
                             }
@@ -381,6 +381,14 @@ private fun AccessCard(text: String, button: String?, onClick: () -> Unit) {
 
 @Composable
 private fun ClockOptions(look: LockScreenLook, cover: Color, onDraft: ((LockScreenLook) -> LockScreenLook) -> Unit, onCommit: () -> Unit, onSave: (LockScreenLook) -> Unit) {
+    val shown = look.showsClock(look.layout)
+    SettingsSection {
+        SettingsToggleRow("Clock on ${look.layout.title}", shown, { onSave(look.showClock(look.layout, it)) }, divider = false)
+    }
+    if (!shown) {
+        SettingsNote("Hides the time, date, battery and alarm on this layout only.", Modifier.padding(horizontal = 16.dp))
+        return
+    }
     SettingsSection {
         SettingsSegmentedRow("Numerals", LockClockFace.entries, look.face, { it.title }, { onSave(look.copy(face = it)) })
         SettingsSegmentedRow("Material", LockClockFill.entries, look.fill, { it.title }, { onSave(look.copy(fill = it)) })

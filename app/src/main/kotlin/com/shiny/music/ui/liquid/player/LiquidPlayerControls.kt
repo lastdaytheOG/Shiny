@@ -505,7 +505,7 @@ internal fun VSpace(h: Dp) = Spacer(Modifier.height(h))
  * A relative horizontal scrub: nothing moves until the finger has travelled the touch
  * slop sideways, so a vertical swipe that starts on a slider still drags the player.
  */
-private fun Modifier.scrubGesture(
+internal fun Modifier.scrubGesture(
     enabled: Boolean,
     startFraction: () -> Float,
     onStart: () -> Unit,
