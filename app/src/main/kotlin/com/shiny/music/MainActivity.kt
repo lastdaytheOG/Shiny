@@ -643,6 +643,7 @@ class MainActivity : ComponentActivity() {
         var availableUpdateVersion by remember { androidx.compose.runtime.mutableStateOf("") }
         var availableUpdateChangelog by remember { androidx.compose.runtime.mutableStateOf<List<com.shiny.music.shinymusic.updater.ChangelogSection>>(emptyList()) }
         var availableUpdateDescription by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+        var notice by remember { androidx.compose.runtime.mutableStateOf<com.shiny.music.shinymusic.updater.AppNotice?>(null) }
 
         LaunchedEffect(Unit) {
             if (getAutoUpdateCheckSetting(context) &&
@@ -682,6 +683,7 @@ class MainActivity : ComponentActivity() {
 
                     }
                 )
+                notice = com.shiny.music.shinymusic.updater.newNotice(context)
             }
         }
 
@@ -776,6 +778,22 @@ class MainActivity : ComponentActivity() {
                 description = availableUpdateDescription,
                 changelog = availableUpdateChangelog,
                 onDismiss = { showUpdateDialog = false }
+            )
+        }
+
+        notice?.takeUnless { showUpdateDialog }?.let { shown ->
+            com.shiny.music.ui.liquid.LiquidAlert(
+                title = shown.title,
+                message = shown.text,
+                confirmLabel = shown.button,
+                dismissLabel = stringResource(R.string.close),
+                onConfirm = {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(shown.link))) }
+                },
+                onDismiss = {
+                    com.shiny.music.shinymusic.updater.markNoticeSeen(context, shown)
+                    notice = null
+                },
             )
         }
 
