@@ -93,7 +93,8 @@ If Shiny earns a place on your phone, a ⭐ on this repository helps other peopl
 - **Offline downloads** of songs, albums and playlists, saved to a folder you choose.
 - **Music on your phone:** plays the audio files you already have.
 - **Export as MP3.**
-- **Import from Spotify:** your playlists and Liked Songs, or any public playlist by link.
+- **Import from other apps:** playlists from Spotify, Apple Music, Deezer and YouTube Music links, CSV and M3U files, and backups of many YouTube Music players. Songs Shiny isn't sure about wait for you to choose.
+- **Bring your listening history:** Spotify and Google Takeout exports and BitChord backups count in your stats and recommendations, and can be removed again in one tap.
 - **Backup and restore.**
 - **Open YouTube and YouTube Music links** straight in Shiny.
 

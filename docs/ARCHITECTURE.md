@@ -51,7 +51,7 @@ together/       Listen Together session engine and socket
 social/         friends, profiles, shared links
 home/           the Home feed builder
 artwork/        cover and animated-artwork resolution
-spotify/ spotifyimport/ discord/ recognition/ localmedia/ export/ downloads/
+spotify/ spotifyimport/ importer/ discord/ recognition/ localmedia/ export/ downloads/
 diagnostics/    service probes and playback health
 viewmodels/     one per screen or feature
 widget/ quicksettings/
