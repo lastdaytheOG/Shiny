@@ -388,23 +388,19 @@ class HomeViewModel @Inject constructor(
         val profile = r.profile()
         val artistSeeds = profile.topArtists.take(8).shuffled().take(3)
         supervisorScope {
-            launchSafely { publish(RecRowKind.BecauseYouLike, r.becauseYouLike(profile, profile.songSeeds.take(4))) }
-            launchSafely { publish(RecRowKind.MoreLike, r.moreLike(profile, artistSeeds)) }
-            launchSafely {
-                val g = r.genres(profile)
-                publish(RecRowKind.Genre, g.filter { it.kind == RecRowKind.Genre })
-                publish(RecRowKind.NewGenre, g.filter { it.kind == RecRowKind.NewGenre })
-            }
-            launchSafely { r.newFromArtists(profile)?.let { publish(RecRowKind.NewReleases, listOf(it)) } }
+            launchSafely { publish(r.becauseYouLike(profile, profile.songSeeds.take(4))) }
+            launchSafely { publish(r.moreLike(profile, artistSeeds)) }
+            launchSafely { publish(r.genres(profile)) }
+            launchSafely { r.newFromArtists(profile)?.let { publish(listOf(it)) } }
         }
         live.value.categories.takeIf { it.isNotEmpty() }?.let(store::saveCategories)
     }
 
     // an empty result is a failed request, so the rows on screen stay
     @Synchronized
-    private fun publish(kind: RecRowKind, rows: List<RecommendationRowSection>) {
+    private fun publish(rows: List<RecommendationRowSection>) {
         if (rows.isEmpty()) return
-        categoryParts[kind] = rows
+        categoryParts.putAll(rows.groupBy { it.kind })
         arrangeCategories()
     }
 
@@ -599,7 +595,7 @@ class HomeViewModel @Inject constructor(
             live.update {
                 it.copy(
                     community = it.community.ifEmpty { restored.community },
-                    categories = it.categories.ifEmpty { restored.categories.mapNotNull(rules::visible).filter { row -> row.items.size >= 4 } },
+                    categories = it.categories.ifEmpty { restored.categories.mapNotNull(rules::visible).filter { row -> row.items.size >= 4 }.distinctBy { row -> row.key } },
                     shelves = it.shelves.ifEmpty { restored.shelves },
                     hits = it.hits.ifEmpty { restored.hits },
                 )

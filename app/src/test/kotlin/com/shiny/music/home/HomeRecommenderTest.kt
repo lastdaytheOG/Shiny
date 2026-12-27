@@ -64,6 +64,31 @@ class HomeRecommenderTest {
     }
 
     @Test
+    fun `a genre that moves from new to yours never shows twice`() {
+        fun genre(kind: RecRowKind, ids: List<String>) = row(kind, "Pop", ids).copy(id = "genre_pop")
+        val parts = mapOf(
+            RecRowKind.Genre to listOf(genre(RecRowKind.Genre, listOf("1", "2", "3", "4"))),
+            RecRowKind.NewGenre to listOf(
+                genre(RecRowKind.NewGenre, listOf("5", "6", "7", "8")),
+                row(RecRowKind.NewGenre, "Jazz", listOf("5", "6", "7", "8")),
+            ),
+        )
+        val out = TasteMath.arrange(parts)
+        assertEquals(listOf("rec_genre_pop", "rec_NewGenre_Jazz"), out.map { it.key })
+        assertEquals(RecRowKind.Genre, out.first().kind)
+        assertEquals(4, out[1].items.size)
+    }
+
+    @Test
+    fun `a genre row too short to show leaves room for its new genre row`() {
+        val parts = mapOf(
+            RecRowKind.Genre to listOf(row(RecRowKind.Genre, "Pop", listOf("1", "2")).copy(id = "genre_pop")),
+            RecRowKind.NewGenre to listOf(row(RecRowKind.NewGenre, "Pop", listOf("5", "6", "7", "8")).copy(id = "genre_pop")),
+        )
+        assertEquals(listOf(RecRowKind.NewGenre), TasteMath.arrange(parts).map { it.kind })
+    }
+
+    @Test
     fun `a playlist follows every three songs`() {
         val songs = (1..7).map { song("s$it", "A$it") }
         val lists = (1..3).map { PlaylistItem(id = "p$it", title = "p$it", author = null, songCountText = null, thumbnail = null, playEndpoint = null, shuffleEndpoint = null, radioEndpoint = null) }

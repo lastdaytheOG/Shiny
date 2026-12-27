@@ -174,6 +174,7 @@ class HomeRecommender(
         val tiles = YouTube.moodAndGenres().onFailure { android.util.Log.w("HomeFeed", "genres failed", it) }.getOrNull()
             ?.maxByOrNull { group -> HomeGenres.genreScore(group.items.map { it.title }) }
             ?.items
+            ?.distinctBy { it.endpoint.browseId to it.endpoint.params }
             ?.takeIf { it.isNotEmpty() }
             ?: return emptyList()
         val artistGenres = coroutineScope {
@@ -291,9 +292,11 @@ object TasteMath {
             addAll(parts[RecRowKind.NewGenre].orEmpty())
         }
         val seen = HashSet<String>()
+        val keys = HashSet<String>()
         return ordered.mapNotNull { row ->
+            if (row.key in keys) return@mapNotNull null
             val items = row.items.filter { seen.add(it.id) }
-            if (items.size >= 4) row.copy(items = items) else null
+            if (items.size >= 4) row.copy(items = items).also { keys.add(it.key) } else null
         }
     }
 
