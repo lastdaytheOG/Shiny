@@ -360,6 +360,22 @@ fun UpdateScreen(navController: NavHostController, checkOnOpen: Boolean = false)
                             }
                         }
                     }
+                    if (status is ShinyUpdateStatus.Available || status is ShinyUpdateStatus.Error) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        AnimatedActionButton(
+                            text = stringResource(R.string.download_from_website),
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(com.shiny.music.social.ShinyLinks.DOWNLOAD))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            },
+                            isOutlined = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         },
