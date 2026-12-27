@@ -545,7 +545,12 @@ class MainActivity : ComponentActivity() {
 
         com.shiny.music.ui.liquid.customize.CustomizeLook.followSystemScale(this)
         val motionRecomposer = window.decorView.createLifecycleAwareWindowRecomposer(
-            com.shiny.music.ui.liquid.customize.CustomizeLook.durationScale,
+            com.shiny.music.ui.liquid.customize.CustomizeLook.durationScale + com.shiny.music.utils.windowGoneHandler(
+                onWindowGone = { error ->
+                    reportException(error)
+                    finish()
+                },
+            ),
             lifecycle,
         )
         setContent(parent = motionRecomposer) {
