@@ -136,8 +136,10 @@ fun UpdateScreen(navController: NavHostController, checkOnOpen: Boolean = false)
     var status by remember { mutableStateOf<ShinyUpdateStatus>(ShinyUpdateStatus.NoUpdate(BuildConfig.VERSION_NAME)) }
     var isDownloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf(0f) }
-    var isDownloadComplete by remember { mutableStateOf(false) }
     var downloadedFile by remember { mutableStateOf<File?>(null) }
+    var downloadedVersion by remember { mutableStateOf<String?>(null) }
+    val isDownloadComplete = downloadedFile != null &&
+        installsUpdate((status as? ShinyUpdateStatus.Available)?.version, downloadedVersion, BuildConfig.VERSION_NAME)
     val snackbarHostState = remember { SnackbarHostState() }
 
     val currentVersion = BuildConfig.VERSION_NAME
@@ -160,12 +162,15 @@ fun UpdateScreen(navController: NavHostController, checkOnOpen: Boolean = false)
                         downloadProgress = workInfo.progress.getFloat("progress", 0f)
                     }
                     WorkInfo.State.SUCCEEDED -> {
-                        isDownloading = false
-                        isDownloadComplete = true
-                        val filePath = workInfo.outputData.getString("file_path")
-                        if (filePath != null) {
-                            downloadedFile = File(filePath)
+                        val file = workInfo.outputData.getString("file_path")?.let(::File)
+                        val version = withContext(Dispatchers.IO) {
+                            file?.takeIf(File::exists)?.let {
+                                context.packageManager.getPackageArchiveInfo(it.absolutePath, 0)?.versionName
+                            }
                         }
+                        downloadedVersion = version
+                        downloadedFile = file.takeIf { version != null }
+                        isDownloading = false
                     }
                     WorkInfo.State.FAILED -> {
                         isDownloading = false
@@ -180,17 +185,6 @@ fun UpdateScreen(navController: NavHostController, checkOnOpen: Boolean = false)
                     else -> {}
                 }
             }
-    }
-
-    
-    LaunchedEffect(isDownloadComplete, downloadedFile) {
-        if (isDownloadComplete && downloadedFile != null) {
-            if (!downloadedFile!!.exists()) {
-                isDownloadComplete = false
-                downloadedFile = null
-                downloadProgress = 0f
-            }
-        }
     }
 
     fun triggerUpdateCheck() {
@@ -312,7 +306,6 @@ fun UpdateScreen(navController: NavHostController, checkOnOpen: Boolean = false)
                                         if (isDownloadComplete) {
                                             val file = downloadedFile
                                             if (file == null || !file.exists()) {
-                                                isDownloadComplete = false
                                                 downloadedFile = null
                                                 downloadProgress = 0f
                                                 return@AnimatedActionButton
@@ -355,6 +348,9 @@ fun UpdateScreen(navController: NavHostController, checkOnOpen: Boolean = false)
                                             // KEEP makes a second tap (or a recomposition after process
                                             // restore) observe the existing download instead of replacing it.
                                             WorkManager.getInstance(context).enqueueUniqueWork("update_download", ExistingWorkPolicy.KEEP, downloadRequest)
+                                            downloadedFile = null
+                                            downloadedVersion = null
+                                            downloadProgress = 0f
                                             isDownloading = true
                                         }
                                     },

@@ -51,6 +51,16 @@ class ShinyUpdaterTest {
     }
 
     @Test
+    fun anOldDownloadIsNeverInstalledAsTheNewUpdate() {
+        assertFalse(installsUpdate("v1.4.1", "1.4.0", "1.4.0"))
+        assertFalse(installsUpdate("v1.4.1", "1.3.3", "1.4.0"))
+        assertFalse(installsUpdate("v1.4.1", null, "1.4.0"))
+        assertFalse(installsUpdate(null, "1.4.1", "1.4.0"))
+        assertFalse(installsUpdate("v1.4.2", "1.4.1", "1.4.0"))
+        assertTrue(installsUpdate("v1.4.1", "1.4.1", "1.4.0"))
+    }
+
+    @Test
     fun theReleasePageGivesTheSameFileWhenTheApiIsBusy() {
         val html = """
             <a href="/lastdaytheOG/Shiny/releases/download/v1.3.3/ShinyMusic-v1.3.3.apk" rel="nofollow">
