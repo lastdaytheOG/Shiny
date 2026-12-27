@@ -1,3 +1,4 @@
+import { downloadRoute } from "./download.js";
 import { verifyGoogleIdToken } from "./google.js";
 import {
   HttpError,
@@ -54,7 +55,7 @@ async function route(request, env, ctx) {
     if (path === "/listen") return roomRoute(url, env);
     // Listen Together invites: the session server renders them, the site gives them a short address.
     if ((match = path.match(/^\/j\/([A-Za-z0-9]{4,16})$/))) return inviteRoute(match[1], env);
-    if (path === "/download") return Response.redirect(env.APP_DOWNLOAD_URL, 302);
+    if (path === "/download") return downloadRoute(env, ctx);
     // Shared playlist and artist links from the app.
     if (path === "/playlist") {
       const list = url.searchParams.get("list") ?? "";
