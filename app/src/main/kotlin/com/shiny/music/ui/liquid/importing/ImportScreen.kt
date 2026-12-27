@@ -88,7 +88,7 @@ fun ImportScreen(navController: NavController, viewModel: ImportViewModel = hilt
         }
         state.done?.let { message ->
             item(key = "done") {
-                SettingsSection(title = "Imported", footer = "Songs appear as Shiny finds them. You can leave this page.") {
+                SettingsSection(title = "Imported") {
                     SettingsNote(message)
                     SettingsActionRow(title = "OK", onClick = session::dismissMessage, divider = false)
                 }
@@ -120,7 +120,7 @@ fun ImportScreen(navController: NavController, viewModel: ImportViewModel = hilt
             }
         } else if (state.columns == null) {
             item(key = "link") {
-                SettingsSection(title = "From a link", footer = "A public playlist or album on Spotify, Apple Music, Deezer or YouTube Music.") {
+                SettingsSection(title = "From a link") {
                     LinkField(value = link, onValueChange = { link = it }, onDone = readLink, placeholder = "Paste a playlist link")
                     SettingsActionRow(
                         title = if (state.reading) "Reading…" else "Open link",
@@ -131,10 +131,7 @@ fun ImportScreen(navController: NavController, viewModel: ImportViewModel = hilt
                 }
             }
             item(key = "file") {
-                SettingsSection(
-                    title = "From a file",
-                    footer = "A backup from another music app, a BitChord backup, a Spotify or Google Takeout export, or a CSV or M3U playlist.",
-                ) {
+                SettingsSection(title = "From a file") {
                     SettingsActionRow(
                         title = if (state.reading) "Reading…" else "Choose files",
                         enabled = !state.busy,
@@ -151,7 +148,6 @@ fun ImportScreen(navController: NavController, viewModel: ImportViewModel = hilt
                 SettingsSection(title = "From an account") {
                     SettingsNavRow(
                         title = "Spotify",
-                        subtitle = "All your playlists and liked songs",
                         onClick = { navController.navigate("settings/spotify_import") },
                         divider = false,
                     )
@@ -174,7 +170,7 @@ private fun FoundSection(import: FoundImport, chosen: Set<String>, enabled: Bool
     val history = import.history
     SettingsSection(
         title = "Found in ${import.title}",
-        footer = import.note ?: "Shiny can't know how long you listened to each YouTube song, so the time is an estimate.".takeIf { history?.estimated == true },
+        footer = import.note,
     ) {
         if (history != null) {
             SettingsRow(

@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.settings.audio
 
+import androidx.lifecycle.repeatOnLifecycle
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.customize.pageGround
 import androidx.compose.animation.AnimatedVisibility
@@ -794,8 +795,9 @@ internal fun AudioGlassCollapsible(
 @Composable
 internal fun rememberAcousticPulse(): Float {
     var phase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        while (isActive) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { while (isActive) {
             val playing = System.nanoTime() - SoundFxEngine.lastAudioNanos < 250_000_000L
             if (playing) {
                 delay(33L)
@@ -805,7 +807,7 @@ internal fun rememberAcousticPulse(): Float {
                 // Idle pause: poll gently without churning 30fps recompositions/allocations.
                 delay(160L)
             }
-        }
+        } }
     }
     return phase
 }

@@ -84,6 +84,23 @@ internal val FlacStatus.canReuseMatch get() = when (this) {
     else -> false
 }
 
+internal val FlacStatus.canSwitchAgain get() =
+    this == FlacStatus.SwitchBuffering || this == FlacStatus.SwitchFailed || this == FlacStatus.SwitchSetup
+
+internal class SwitchTries(private val limit: Int = 3) {
+    private var song = ""
+    private var used = 0
+
+    fun spent(id: String) = song == id && used >= limit
+
+    fun failed(id: String, cost: Int = 1): Boolean {
+        if (song != id) used = 0
+        song = id
+        used += cost
+        return used < limit
+    }
+}
+
 internal val FlacStatus.canRetry get() = canReuseMatch || this in setOf(
     FlacStatus.Timeout, FlacStatus.Invalid, FlacStatus.Busy, FlacStatus.Unavailable,
     FlacStatus.NoMatch, FlacStatus.Interrupted, FlacStatus.Expired, FlacStatus.SwitchSource,

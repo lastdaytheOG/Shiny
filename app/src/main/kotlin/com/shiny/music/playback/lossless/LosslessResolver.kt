@@ -210,7 +210,7 @@ internal class LosslessResolver(
 
     override fun local(track: MediaMetadata): List<String> {
         val target = Recording.of(track)
-        val matches = library[target.titleKey].orEmpty().mapNotNull { (row, uri) ->
+        val matches = target.titleKeys.flatMap { library[it].orEmpty() }.mapNotNull { (row, uri) ->
             target.score(row)?.let { it to uri }
         }.sortedBy { it.first }.take(3).map { it.second }
         return (listOfNotNull(saved(track.id)) + matches).distinct()

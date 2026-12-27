@@ -18,10 +18,15 @@ import com.shiny.music.utils.dataStore
 import com.shiny.music.utils.get
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import java.time.LocalDateTime
 import javax.inject.Inject
 
@@ -34,49 +39,38 @@ class CachePlaylistViewModel @Inject constructor(
     private val downloadFolderStore: com.shiny.music.downloads.DownloadFolderStore,
 ) : ViewModel() {
 
-    private val _cachedSongs = MutableStateFlow<List<Song>>(emptyList())
-    val cachedSongs: StateFlow<List<Song>> = _cachedSongs
-
-    init {
-        viewModelScope.launch {
-            while (true) {
-                val hideExplicit = context.dataStore.get(HideExplicitKey, false)
-                val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
-                val cachedIds = playerCache.keys.toSet()
-                // Downloads in the listener's folder are no longer in the download cache.
-                val downloadedIds = downloadCache.keys.toSet() + downloadFolderStore.entries.value.keys
-                val pureCacheIds = cachedIds.subtract(downloadedIds)
-
-                val songs = if (pureCacheIds.isNotEmpty()) {
-                    database.getSongsByIds(pureCacheIds.toList())
-                } else {
-                    emptyList()
-                }
-
-                val completeSongs = songs.filter {
-                    val contentLength = it.format?.contentLength
-                    contentLength != null && playerCache.isCached(it.song.id, 0, contentLength)
-                }
-
-                if (completeSongs.isNotEmpty()) {
-                    database.query {
-                        completeSongs.forEach {
-                            if (it.song.dateDownload == null) {
-                                update(it.song.copy(dateDownload = LocalDateTime.now()))
-                            }
-                        }
-                    }
-                }
-
-                _cachedSongs.value = completeSongs
-                    .filter { it.song.dateDownload != null }
-                    .sortedByDescending { it.song.dateDownload }
-                    .filterExplicit(hideExplicit)
-                    .filterVideoSongs(hideVideoSongs)
-
-                delay(1000)
+    val cachedSongs: StateFlow<List<Song>> = flow {
+        var seen: Any? = null
+        while (currentCoroutineContext().isActive) {
+            val hideExplicit = context.dataStore.get(HideExplicitKey, false)
+            val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
+            val downloaded = downloadCache.keys.toSet() + downloadFolderStore.entries.value.keys
+            val ids = playerCache.keys.toSet() - downloaded
+            val now = listOf(ids, playerCache.cacheSpace, hideExplicit, hideVideoSongs)
+            if (now != seen) {
+                seen = now
+                emit(load(ids, hideExplicit, hideVideoSongs))
             }
+            delay(2_000)
         }
+    }.flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private suspend fun load(ids: Set<String>, hideExplicit: Boolean, hideVideoSongs: Boolean): List<Song> {
+        if (ids.isEmpty()) return emptyList()
+        val complete = database.getSongsByIds(ids.toList()).filter {
+            val length = it.format?.contentLength
+            length != null && playerCache.isCached(it.song.id, 0, length)
+        }
+        val now = LocalDateTime.now()
+        val undated = complete.filter { it.song.dateDownload == null }
+        if (undated.isNotEmpty()) {
+            database.query { undated.forEach { update(it.song.copy(dateDownload = now)) } }
+        }
+        return complete
+            .sortedByDescending { it.song.dateDownload ?: now }
+            .filterExplicit(hideExplicit)
+            .filterVideoSongs(hideVideoSongs)
     }
 
     fun removeSongFromCache(songId: String) {

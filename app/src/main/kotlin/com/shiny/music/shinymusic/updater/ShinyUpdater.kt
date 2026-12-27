@@ -150,9 +150,9 @@ fun UpdateScreen(navController: NavHostController, checkOnOpen: Boolean = false)
     
     LaunchedEffect(Unit) {
         WorkManager.getInstance(context)
-            .getWorkInfosForUniqueWorkLiveData("update_download")
-            .observeForever { workInfos ->
-                val workInfo = workInfos?.firstOrNull() ?: return@observeForever
+            .getWorkInfosForUniqueWorkFlow("update_download")
+            .collect { workInfos ->
+                val workInfo = workInfos.firstOrNull() ?: return@collect
 
                 when (workInfo.state) {
                     WorkInfo.State.RUNNING -> {
@@ -202,7 +202,7 @@ fun UpdateScreen(navController: NavHostController, checkOnOpen: Boolean = false)
                 context = context,
                 onSuccess = { tag, isAvailable, changelog, size, date, description, imageUrl, apkUrl ->
                     saveLastCheckedTime(context, LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMMM yyyy, h:mm a")))
-                    saveUpdateAvailableState(context, isAvailable)
+                    saveAvailableUpdate(context, tag.takeIf { isAvailable })
                     status = if (isAvailable) {
                         ShinyUpdateStatus.Available(
                             version = tag,
@@ -565,17 +565,6 @@ const val PREFS_NAME = "settings"
 const val KEY_AUTO_UPDATE_CHECK = "auto_update_check"
 const val KEY_LAST_CHECKED_TIME = "last_checked_time"
 const val KEY_BETA_UPDATES = "beta_updates"
-const val KEY_UPDATE_AVAILABLE = "update_available"
-
-fun getUpdateAvailableState(context: Context): Boolean {
-    val sharedPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    return sharedPrefs.getBoolean(KEY_UPDATE_AVAILABLE, false)
-}
-
-fun saveUpdateAvailableState(context: Context, available: Boolean) {
-    val sharedPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    sharedPrefs.edit().putBoolean(KEY_UPDATE_AVAILABLE, available).apply()
-}
 
 fun getAutoUpdateCheckSetting(context: Context): Boolean {
     val sharedPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -583,13 +572,13 @@ fun getAutoUpdateCheckSetting(context: Context): Boolean {
 }
 
 private const val KEY_LAST_STARTUP_CHECK_MS = "last_startup_update_check_ms"
-private const val STARTUP_UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
+private const val STARTUP_UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
 
 /**
  * Whether the automatic check at launch should run now, recording the attempt if it should.
  *
  * It used to run on every launch, which put a GitHub round trip into the busiest seconds of
- * every cold start. Once a day is plenty for release notes; manual checks are unaffected.
+ * every cold start. Every six hours is plenty; manual checks are unaffected.
  */
 fun claimStartupUpdateCheck(context: Context): Boolean {
     val sharedPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -717,8 +706,11 @@ suspend fun checkForUpdate(
     withContext(Dispatchers.IO) {
         try {
             val url = URL("https://api.github.com/repos/lastdaytheOG/Shiny/releases/latest")
-            val json = readGitHubResponse(url)
-            val targetRelease = JSONObject(json)
+            val targetRelease = try {
+                JSONObject(readGitHubResponse(url))
+            } catch (e: java.io.IOException) {
+                latestReleaseFromPage()
+            }
             
             val currentVersion = BuildConfig.VERSION_NAME
             val targetTagName = targetRelease.getString("tag_name")

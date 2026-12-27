@@ -1,5 +1,7 @@
 package com.shiny.music.ui.liquid.player
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import android.util.Log
 import android.view.TextureView
 import androidx.annotation.OptIn
@@ -180,6 +182,10 @@ private object SongVideoSession {
         }
     }
 
+    fun hold() {
+        player?.playWhenReady = false
+    }
+
     fun release() {
         owner?.let { player?.clearVideoTextureView(it) }
         player?.release()
@@ -331,10 +337,17 @@ fun SongVideoSurface(
         SongVideoSession.obtain(context, stream, track.videoMsAt(leaderMs))
     }
     var texture by remember { mutableStateOf<TextureView?>(null) }
-    LaunchedEffect(stream.url, track) {
-        while (isActive) {
-            if (texture != null && SongVideoSession.owner === texture) SongVideoSession.follow(leader(), track.videoMsAt)
-            delay(250)
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(stream.url, track, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                while (isActive) {
+                    if (texture != null && SongVideoSession.owner === texture) SongVideoSession.follow(leader(), track.videoMsAt)
+                    delay(250)
+                }
+            } finally {
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) SongVideoSession.hold()
+            }
         }
     }
     val visible = texture != null && SongVideoSession.owner === texture && SongVideoSession.shownOn === texture

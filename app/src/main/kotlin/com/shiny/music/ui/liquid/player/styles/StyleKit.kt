@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player.styles
 
+import com.shiny.music.ui.liquid.pollWhileVisible
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -139,14 +140,14 @@ internal fun rememberStyleClock(expanded: Boolean, isPlaying: Boolean, metadata:
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
-    LaunchedEffect(live, expanded, isPlaying, metadata?.id, fast) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(live, expanded, isPlaying, metadata?.id, fast, lifecycle) {
         val player = playerConnection?.player ?: return@LaunchedEffect
         position.longValue = player.currentPosition
         duration.longValue = player.duration.takeIf { it > 0 } ?: ((metadata?.duration ?: 0) * 1000L)
         if (!expanded || !isPlaying) return@LaunchedEffect
         val step = if (fast) 80L else 200L
-        while (isActive) {
-            delay(step)
+        lifecycle.pollWhileVisible(step) {
             position.longValue = player.currentPosition
             duration.longValue = player.duration.takeIf { it > 0 } ?: ((metadata?.duration ?: 0) * 1000L)
         }

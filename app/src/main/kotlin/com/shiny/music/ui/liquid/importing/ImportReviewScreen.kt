@@ -140,7 +140,6 @@ fun ImportReviewScreen(navController: NavController, viewModel: ImportReviewView
             item(key = "check") {
                 SettingsSection(
                     title = "Check these",
-                    footer = "Shiny isn't sure about these, so they aren't in your ${if (batch.history) "recommendations" else "playlists"} yet. Tap a song to choose.",
                 ) {
                     SettingsActionRow(title = "Use the closest match for all ${count(batch.toCheck.toLong())}", onClick = viewModel::chooseAll)
                     Tracks(toCheck, batch.toCheck) { opened = it }
@@ -149,7 +148,7 @@ fun ImportReviewScreen(navController: NavController, viewModel: ImportReviewView
         }
         if (batch.missing > 0) {
             item(key = "missing") {
-                SettingsSection(title = "Not found", footer = "Tap a song to search for it yourself.") {
+                SettingsSection(title = "Not found") {
                     SettingsActionRow(title = "Look again", onClick = viewModel::lookAgain)
                     Tracks(missing, batch.missing) { opened = it }
                 }
@@ -157,14 +156,13 @@ fun ImportReviewScreen(navController: NavController, viewModel: ImportReviewView
         }
         if (matched.isNotEmpty()) {
             item(key = "matched") {
-                SettingsSection(title = "Found", footer = "Wrong song? Tap it to choose another.") {
+                SettingsSection(title = "Found") {
                     Tracks(matched, batch.matched) { opened = it }
                 }
             }
         }
         item(key = "remove") {
             SettingsSection(
-                footer = if (batch.history) "Takes these plays out of your stats and recommendations." else "Clears this list. The playlists stay in your library.",
             ) {
                 SettingsActionRow(
                     title = if (batch.history) "Remove this history" else "Clear from imports",
@@ -238,7 +236,7 @@ private fun Overview(batch: ImportBatchRow) {
         if (batch.toCheck > 0) add("To check" to count(batch.toCheck.toLong()))
         if (batch.missing > 0) add("Not found" to count(batch.missing.toLong()))
     }
-    SettingsSection(footer = "Your stats count every play. Recommendations use the songs you played most.".takeIf { batch.history }) {
+    SettingsSection {
         rows.forEachIndexed { index, (title, value) -> SettingsValueRow(title = title, value = value, divider = index != rows.lastIndex) }
     }
 }

@@ -1,5 +1,6 @@
 package com.shiny.music.playback.lossless
 
+import com.shiny.music.models.MediaMetadata
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -72,5 +73,62 @@ class RecordingTest {
         assertFalse(plain.matches(Recording.of("Yellow (Live Remastered)", "Coldplay", 200)))
         assertFalse(plain.matches(Recording.of("Yellow - Live (Remastered)", "Coldplay", 200)))
         assertFalse(Recording.of("Song", "Florence and the Machine", 200).matches(Recording.of("Song", "Florence", 200)))
+    }
+
+    @Test fun oneMissingVowelInAnArtistNameIsForgivenButOtherSingersAreNot() {
+        fun by(artist: String) = Recording.of("Manasa Palakave", artist, 311)
+        assertTrue(by("S.P.Balasubramanyam").matches(by("S. P. Balasubrahmanyam")))
+        assertTrue(by("Ilayaraja").matches(by("Ilaiyaraaja")))
+        assertTrue(by("Shreya Goshal").matches(by("Shreya Ghoshal")))
+        assertFalse(by("Atif Aslam").matches(by("Asif Aslam")))
+        assertFalse(by("Adele").matches(by("Adele Tribute")))
+        assertFalse(by("Billie Eilish").matches(by("eyeroze;Melodyz Town")))
+        assertFalse(by("Arijit Singh").matches(by("Mithoon;Shahid Mallya")))
+        assertFalse(by("Neha Kakkar").matches(by("Tony Kakkar")))
+        assertFalse(by("Asees").matches(by("Asee")))
+    }
+
+    @Test fun versionWordsKeepOtherVersionsApart() {
+        fun named(title: String) = Recording.of(title, "BLACKPINK", 223)
+        assertTrue(named("Stay (Remix) [Live]").matches(named("STAY (Remix Version) [Live]")))
+        assertFalse(named("Wake Me Up").matches(named("Wake Me Up (Radio Edit)")))
+        assertFalse(named("Stay").matches(named("Stay (Remix Version)")))
+        assertFalse(named("Stay").matches(named("Stay (Live Version)")))
+        assertFalse(named("Stay").matches(named("Stay (Acoustic Version)")))
+        assertFalse(named("Stay").matches(named("Stay (Club Radio Edit)")))
+    }
+
+    @Test fun titlesInTwoScriptsMatchEitherName() {
+        val twice = Recording.of("花 - Hana", "Fujii Kaze", 250)
+        assertTrue(twice.matches(Recording.of("Hana", "Fujii Kaze", 249)))
+        assertTrue(Recording.of("Hana", "Fujii Kaze", 249).matches(twice))
+        assertTrue(twice.matches(Recording.of("花 - Hana", "Fujii Kaze", 250)))
+        assertFalse(twice.matches(Recording.of("Hana (Live)", "Fujii Kaze", 250)))
+        assertFalse(twice.matches(Recording.of("Hana", "Someone Else", 250)))
+        assertFalse(twice.matches(Recording.of("Hana", "Fujii Kaze", 230)))
+        assertFalse(Recording.of("Kesariya - Lofi", "Arijit Singh", 200).matches(Recording.of("Lofi", "Arijit Singh", 200)))
+    }
+
+    @Test fun twoScriptTitlesKeepTheirSavedMatchKey() {
+        assertFalse(Recording.of("花 - Hana", "Fujii Kaze", 250).toString().contains("roman"))
+    }
+
+    @Test fun flacSourcesAreAskedForTheRomanTitleToo() {
+        val song = MediaMetadata("yt", "花 - Hana", listOf(MediaMetadata.Artist(null, "Fujii Kaze")), 250)
+        assertEquals(listOf("花 - Hana Fujii Kaze", "Hana Fujii Kaze"), searchPhrases(song).take(2))
+    }
+
+    @Test fun aFailedSwitchIsTriedAgainOnlyAFewTimes() {
+        val tries = SwitchTries(limit = 3)
+        assertTrue(tries.failed("a"))
+        assertTrue(tries.failed("a"))
+        assertFalse(tries.failed("a"))
+        assertTrue(tries.spent("a"))
+        assertFalse(tries.spent("b"))
+        assertTrue(tries.failed("b"))
+        assertFalse(tries.failed("b", cost = 2))
+        assertTrue(FlacStatus.SwitchBuffering.canSwitchAgain)
+        assertFalse(FlacStatus.SwitchDecoder.canSwitchAgain)
+        assertFalse(FlacStatus.SwitchSource.canSwitchAgain)
     }
 }

@@ -1,5 +1,6 @@
 package com.shiny.music.ui.screens.ambient
 
+import com.shiny.music.ui.liquid.pollWhileVisible
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -151,12 +152,12 @@ fun AmbientModeScreen(navController: NavController) {
     // lyrics need rather than on every frame.
     val position = remember { mutableLongStateOf(0L) }
     val duration = remember { mutableLongStateOf(0L) }
-    LaunchedEffect(isPlaying, mediaMetadata?.id) {
-        while (isActive) {
+    val clockLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(isPlaying, mediaMetadata?.id, clockLifecycle) {
+        clockLifecycle.pollWhileVisible(100L) {
             val player = playerConnection.player
             position.longValue = player.currentPosition
             duration.longValue = player.duration.takeIf { it > 0 } ?: ((mediaMetadata?.duration ?: 0) * 1000L)
-            delay(100)
         }
     }
     val positionProvider = remember { { position.longValue } }

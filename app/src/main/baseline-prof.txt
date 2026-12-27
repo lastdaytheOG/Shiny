@@ -16,5 +16,12 @@ Lcom/shiny/music/ui/liquid/screens/**;
 HSPLcom/shiny/music/ui/component/backdrop/**;->**(**)**
 Lcom/shiny/music/ui/component/backdrop/**;
 HPLcom/shiny/music/ui/liquid/shell/**;->**(**)**
+HPLcom/shiny/music/ui/liquid/library/**;->**(**)**
+Lcom/shiny/music/ui/liquid/library/**;
+HPLcom/shiny/music/ui/liquid/discover/**;->**(**)**
+Lcom/shiny/music/ui/liquid/discover/**;
+HPLcom/shiny/music/ui/liquid/appearance/**;->**(**)**
+HPLcom/shiny/music/ui/liquid/lockscreen/**;->**(**)**
+HPLcom/shiny/music/ui/liquid/customize/SongSwipe**;->**(**)**
 HPLcom/shiny/music/home/HomeFeedBuilder**;->**(**)**
 HPLcom/shiny/music/ui/theme/MotionKt**;->**(**)**

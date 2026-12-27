@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.settings
 
+import com.shiny.music.ui.liquid.pollWhileVisible
 import android.content.Intent
 import android.content.ContentValues
 import android.content.Context
@@ -85,18 +86,22 @@ fun StorageSettingsScreen(navController: NavController) {
     var imageCacheSize by remember { mutableLongStateOf(0L) }
     var folderAccessible by remember { mutableStateOf(true) }
 
-    LaunchedEffect(playerCache, downloadCache, imageDiskCache, folder) {
-        while (isActive) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(playerCache, downloadCache, imageDiskCache, folder, lifecycle) {
+        lifecycle.pollWhileVisible(2_000L) {
             privateDownloadSize = tryOrNull { downloadCache.cacheSpace } ?: 0L
             songCacheSize = tryOrNull { playerCache?.cacheSpace } ?: 0L
             imageCacheSize = tryOrNull { imageDiskCache?.size } ?: 0L
             folderAccessible = kotlinx.coroutines.withContext(Dispatchers.IO) { folderStore.isAccessible(folder) }
-            delay(1000)
         }
     }
 
+    var appliedImageCacheSize by remember { mutableStateOf(maxImageCacheSize) }
     LaunchedEffect(maxImageCacheSize) {
-        SingletonImageLoader.reset()
+        if (appliedImageCacheSize != maxImageCacheSize) {
+            appliedImageCacheSize = maxImageCacheSize
+            SingletonImageLoader.reset()
+        }
         if (maxImageCacheSize == 0) {
             scope.launch(Dispatchers.IO) { imageDiskCache?.clear() }
         }

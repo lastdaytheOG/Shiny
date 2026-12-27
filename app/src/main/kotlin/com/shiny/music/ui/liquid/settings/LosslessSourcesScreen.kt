@@ -332,12 +332,6 @@ fun LosslessSourcesScreen(navController: NavController) {
                         }
                     }
                 }
-                Text(
-                    text = stringResource(R.string.lossless_drag_to_reorder_immediately_tap_quality),
-                    style = LiquidTypography.footnote,
-                    color = colors.secondaryLabel,
-                    modifier = Modifier.padding(start = SettingsCardMargin + 6.dp, end = SettingsGutter, top = 8.dp),
-                )
             }
         }
 
@@ -346,8 +340,7 @@ fun LosslessSourcesScreen(navController: NavController) {
                 title = stringResource(R.string.lossless_add_source),
             ) {
                 SettingsRow(
-                    title = stringResource(R.string.lossless_add_source),
-                    subtitle = stringResource(R.string.lossless_manifest_or_module_url),
+                    title = stringResource(R.string.lossless_add_addon_or_module),
                     glyph = {
                         Icon(
                             imageVector = Icons.Rounded.AddLink,
@@ -361,7 +354,6 @@ fun LosslessSourcesScreen(navController: NavController) {
                 )
                 SettingsRow(
                     title = SourceType.Subsonic.label,
-                    subtitle = stringResource(R.string.lossless_self_hosted_library_with_token_auth),
                     glyph = {
                         Icon(
                             imageVector = Icons.Rounded.Dns,
@@ -375,7 +367,6 @@ fun LosslessSourcesScreen(navController: NavController) {
                 )
                 SettingsRow(
                     title = SourceType.Jellyfin.label,
-                    subtitle = stringResource(R.string.lossless_direct_static_audio_streaming),
                     glyph = {
                         Icon(
                             imageVector = Icons.Rounded.CloudQueue,
@@ -389,7 +380,6 @@ fun LosslessSourcesScreen(navController: NavController) {
                 )
                 SettingsRow(
                     title = SourceType.Api.label,
-                    subtitle = stringResource(R.string.lossless_custom_json_search_endpoint_returning_flac),
                     glyph = {
                         Icon(
                             imageVector = Icons.Rounded.Tune,
@@ -408,7 +398,6 @@ fun LosslessSourcesScreen(navController: NavController) {
         item(key = "policy") {
             SettingsSection(
                 title = stringResource(R.string.lossless_selection),
-                footer = stringResource(R.string.lossless_auto_limits_quality_on_mobile_data),
             ) {
                 SettingsSegmentedRow(
                     title = stringResource(R.string.lossless_selection_mode),
@@ -426,7 +415,7 @@ fun LosslessSourcesScreen(navController: NavController) {
                 )
                 SettingsRow(
                     title = stringResource(R.string.lossless_reset_cooldown_miss_cache),
-                    subtitle = cacheResetNote ?: stringResource(R.string.lossless_clear_temporary_provider_pauses_and_24),
+                    subtitle = cacheResetNote,
                     glyph = {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
@@ -1085,15 +1074,6 @@ private fun QualityPickerSheetContent(
             fontWeight = FontWeight.Bold,
             color = colors.label,
         )
-        Text(
-            text = if (spec != null) {
-                stringResource(R.string.lossless_sent_directly_to_this_addon_when)
-            } else {
-                stringResource(R.string.lossless_overrides_the_global_quality_ceiling_for)
-            },
-            style = LiquidTypography.footnote,
-            color = colors.secondaryLabel,
-        )
         Column(
             Modifier
                 .fillMaxWidth()
@@ -1121,15 +1101,14 @@ private fun QualityPickerSheetContent(
                 }
             } else {
                 val options = listOf(
-                    Triple(null, stringResource(R.string.lossless_follow_global_ceiling), stringResource(R.string.lossless_use_auto_hi_res_or_cd)),
-                    Triple("HIRES", stringResource(R.string.lossless_hi_res), stringResource(R.string.lossless_allow_24_bit_and_high_sample)),
-                    Triple("CD", stringResource(R.string.lossless_cd_16_bit_48_khz), stringResource(R.string.lossless_cap_streams_from_this_source_at)),
+                    null to stringResource(R.string.lossless_follow_global_ceiling),
+                    "HIRES" to stringResource(R.string.lossless_hi_res),
+                    "CD" to stringResource(R.string.lossless_cd_16_bit_48_khz),
                 )
-                options.forEachIndexed { idx, (code, label, desc) ->
+                options.forEachIndexed { idx, (code, label) ->
                     val selected = source.qualityOverride?.uppercase() == code
                     SettingsRow(
                         title = label,
-                        subtitle = desc,
                         divider = idx != options.lastIndex,
                         enabled = !saving,
                         trailing = {
@@ -1196,14 +1175,13 @@ private fun ProxyPickerSheetContent(
                 .background(colors.quaternaryFill),
         ) {
             val modes = listOf(
-                Triple(SourceProxyMode.App, stringResource(R.string.lossless_app_proxy), if (appProxyActive()) stringResource(R.string.lossless_follow_shinys_global_proxy) else stringResource(R.string.lossless_direct_while_app_proxy_is_off)),
-                Triple(SourceProxyMode.Direct, stringResource(R.string.lossless_direct_connection), stringResource(R.string.lossless_bypass_shinys_app_proxy_for_this)),
-                Triple(SourceProxyMode.Custom, stringResource(R.string.lossless_custom_proxy), stringResource(R.string.lossless_use_a_dedicated_http_or_socks)),
+                SourceProxyMode.App to stringResource(R.string.lossless_app_proxy),
+                SourceProxyMode.Direct to stringResource(R.string.lossless_direct_connection),
+                SourceProxyMode.Custom to stringResource(R.string.lossless_custom_proxy),
             )
-            modes.forEachIndexed { idx, (opt, title, sub) ->
+            modes.forEachIndexed { idx, (opt, title) ->
                 SettingsRow(
                     title = title,
-                    subtitle = sub,
                     divider = idx != modes.lastIndex,
                     trailing = {
                         Icon(
@@ -1514,11 +1492,6 @@ private fun AddAddonSheetContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(stringResource(R.string.lossless_add_addon_or_module), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.label)
-        Text(
-            text = stringResource(R.string.lossless_supports_manifest_sources_and_javascript_modules),
-            style = LiquidTypography.footnote,
-            color = colors.secondaryLabel,
-        )
         OutlinedTextField(
             value = urlInput,
             onValueChange = {
@@ -1558,13 +1531,11 @@ private fun AddAddonSheetContent(
         ) {
             SettingsToggleRow(
                 title = stringResource(R.string.lossless_make_priority_for_lossless),
-                subtitle = stringResource(R.string.lossless_try_this_addon_module_first_ahead),
                 checked = makePriority,
                 onCheckedChange = { makePriority = it },
             )
             SettingsToggleRow(
                 title = stringResource(R.string.lossless_allow_local_http_lan),
-                subtitle = stringResource(R.string.lossless_loopback_192_168_x_x_10),
                 checked = allowLocalHttp,
                 onCheckedChange = {
                     allowLocalHttp = it
@@ -1961,7 +1932,6 @@ private fun SourceEditorSheetContent(
             )
             SettingsToggleRow(
                 title = stringResource(R.string.lossless_priority_for_lossless),
-                subtitle = stringResource(R.string.lossless_run_ahead_of_unpinned_sources),
                 checked = draft.priorityPinned,
                 onCheckedChange = { draft = draft.copy(priorityPinned = it) },
                 divider = true,
@@ -2137,7 +2107,6 @@ private fun SourceEditorSheetContent(
                 ) {
                     SettingsToggleRow(
                         title = stringResource(R.string.lossless_allow_local_http_lan),
-                        subtitle = stringResource(R.string.lossless_loopback_192_168_x_x_10),
                         checked = draft.allowInsecureLocal,
                         onCheckedChange = { draft = draft.copy(allowInsecureLocal = it) },
                         divider = false,
@@ -2226,13 +2195,9 @@ private fun SourceEditorSheetContent(
                         }
                     }
                 }
-            } else {
+            } else if (draft.type == SourceType.Api) {
                 Text(
-                    text = if (draft.type == SourceType.Api) {
-                        stringResource(R.string.lossless_enter_a_search_endpoint_get_sends)
-                    } else {
-                        stringResource(R.string.lossless_use_your_servers_base_url_with)
-                    },
+                    text = stringResource(R.string.lossless_enter_a_search_endpoint_get_sends),
                     style = LiquidTypography.footnote,
                     color = colors.secondaryLabel,
                 )

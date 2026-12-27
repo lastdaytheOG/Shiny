@@ -2,6 +2,7 @@ package com.shiny.music.shinymusic.updater
 
 import android.content.Context
 import android.util.Log
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -27,7 +28,7 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
             remember = { saveLastNotifiedUpdate(context, it) },
         )
         Log.d("UpdateCheck", "Background check: $outcome")
-        return Result.success()
+        return if (outcome == UpdateDelivery.CheckFailed && runAttemptCount < 4) Result.retry() else Result.success()
     }
 }
 
@@ -43,8 +44,9 @@ object UpdateCheckScheduler {
         val request = PeriodicWorkRequestBuilder<UpdateCheckWorker>(12, TimeUnit.HOURS)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setInitialDelay(1, TimeUnit.HOURS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
             .build()
-        workManager.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+        workManager.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 }
 
@@ -81,7 +83,7 @@ private suspend fun latestAvailableUpdate(context: Context): String? {
     checkForUpdate(
         context = context,
         onSuccess = { tag, isAvailable, _, _, _, _, _, _ ->
-            saveUpdateAvailableState(context, isAvailable)
+            saveAvailableUpdate(context, tag.takeIf { isAvailable })
             if (isAvailable) latest = tag
         },
         onError = { failed = true },

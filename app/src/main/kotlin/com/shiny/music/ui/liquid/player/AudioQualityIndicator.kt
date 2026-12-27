@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player
 
+import com.shiny.music.ui.liquid.pollWhileVisible
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
@@ -89,11 +90,9 @@ internal fun QualityDetails(
             else -> service.getString(R.string.lossless_codec_restricted_by_android)
         }
     }
-    val path by produceState(service.signalPath(quality.sampleRate, btCodec), quality, btCodec) {
-        while (true) {
-            value = service.signalPath(quality.sampleRate, btCodec)
-            kotlinx.coroutines.delay(1000)
-        }
+    val pathLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val path by produceState(service.signalPath(quality.sampleRate, btCodec), quality, btCodec, pathLifecycle) {
+        pathLifecycle.pollWhileVisible(1_000L) { value = service.signalPath(quality.sampleRate, btCodec) }
     }
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 28.dp),

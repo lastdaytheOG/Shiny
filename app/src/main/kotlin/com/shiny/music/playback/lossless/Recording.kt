@@ -10,7 +10,11 @@ internal data class Recording(
     val others: List<String> = emptyList(), val album: String = "", val isrc: String? = null,
     val remaster: Boolean = false,
 ) {
+    var roman: String? = null
+        private set
     val artists get() = listOf(artist) + others
+    private val titles get() = listOfNotNull(title, roman).filter(String::isNotBlank)
+    internal val titleKeys get() = titles.map(::sounds).distinct()
     fun matches(other: Recording) = score(other) != null
 
     fun score(other: Recording): Int? {
@@ -19,7 +23,7 @@ internal data class Recording(
         if (isrc != null && other.isrc != null) return delta.takeIf { isrc == other.isrc }
         if (!sameTitle(other) || !sharesArtist(other)) return null
         val sameAlbum = album.isNotBlank() && album == other.album
-        val spelling = if (joinedUp(title) == joinedUp(other.title)) 0 else 4
+        val spelling = if (sameSpelling(other)) 0 else 4
         return 10 + delta + spelling + (if (remaster != other.remaster) 1 else 0) + when {
             sameAlbum -> 0
             album.isBlank() || other.album.isBlank() -> 3
@@ -31,13 +35,21 @@ internal data class Recording(
         sameTitle(other) && sharesArtist(other)
 
     private fun sameTitle(other: Recording): Boolean =
-        title.isNotBlank() && (joinedUp(title) == joinedUp(other.title) || titleKey.let { it.length >= 4 && it == other.titleKey })
+        sameSpelling(other) || titleKeys.any { it.length >= 4 && it in other.titleKeys }
+
+    private fun sameSpelling(other: Recording): Boolean {
+        val names = other.titles.map(::joinedUp)
+        return titles.any { joinedUp(it) in names }
+    }
 
     internal val titleKey: String get() = sounds(title)
 
     private fun sharesArtist(other: Recording): Boolean {
         val names = credited()
-        return other.credited().any { it in names }
+        val others = other.credited()
+        if (others.any { it in names }) return true
+        val spoken = names.map(::sounds).filter { it.length >= 8 }
+        return others.map(::sounds).any { name -> name.length >= 8 && spoken.any { it == name || oneVowelApart(it, name) } }
     }
 
     private fun credited(): Set<String> = artists.filter(String::isNotBlank)
@@ -52,15 +64,27 @@ internal data class Recording(
         private val channel = Regex("""(?i)\s+-\s+topic\s*$""")
         private const val origin = """from\s+(?![^)\]]*\b(?:live|session|sessions|concert|unplugged|tour|remix)\b)[^)\]]+"""
         private const val edition = """(?:explicit(?:\s+ver(?:sion|\.)?)?|album version|original mix|bonus track|original (?:motion picture |film |movie )?soundtrack)"""
-        private val tags = Regex("""(?i)[(\[]\s*(?:from\s+["“'‘][^)\]]+|(?:official\s+)?(?:audio|music video|video|lyrics?|lyric[s]? video|audio song|video song)|hd|4k|(?:feat|ft)\.?\s+[^)\]]+|featuring\s+[^)\]]+|$origin|$edition)\s*[)\]]""")
+        private val tags = Regex("""(?i)[(\[]\s*(?:from\s+["“'‘][^)\]]+|(?:official\s+)?(?:audio|music video|video|lyrics?|lyric[s]? video|audio song|video song)|hd|4k|(?:feat|ft)\.?\s+[^)\]]+|featuring\s+[^)\]]+|movie\s*[:-]\s*[^)\]]+|$origin|$edition)\s*[)\]]""")
         private val suffix = Regex("""(?i)(?:\s+(?:feat|ft)\.?\s+.+|\s*[-|–—]\s*(?:t[- ]?series|zee music company|sony music(?: india)?|saregama(?: music)?|tips (?:music|official)|yrf|official (?:audio|video|lyric video)|from\s+["“'‘].+|$edition))\s*$""")
         private val remasters = Regex("""(?i)\s*(?:[(\[]\s*(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:in\s+)?\d{4}|\s+version)*\s*[)\]]|[-–—]\s*(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:in\s+)?\d{4}|\s+version)*\s*$)""")
         private val apostrophes = Regex("['’‘ʼ`´]")
         private val accents = Regex("[\u0300-\u036F]")
         private val joined = Regex(" (?:and|x|vs) ")
+        private val versionWord = Regex("\\b(live|remix|acoustic|unplugged|instrumental|karaoke|demo) version\\b")
         private val bandSuffix = Regex("^(?:the|his|her|friends|co|company|sons)\\b.*")
         private val letters = mapOf('ø' to "o", 'ł' to "l", 'đ' to "d", 'ß' to "ss", 'æ' to "ae", 'œ' to "oe", 'ı' to "i")
         private val code = Regex("[A-Z]{2}[A-Z0-9]{3}[0-9]{7}")
+        fun romanized(title: String): String? {
+            val parts = clean(title).split(" - ")
+            if (parts.size != 2 || otherVersion.containsMatchIn(title.lowercase())) return null
+            fun latin(char: Char) = Character.UnicodeScript.of(char.code) == Character.UnicodeScript.LATIN
+            val (native, roman) = parts
+            return roman.trim().takeIf {
+                native.any(Char::isLetter) && native.none(::latin) && it.any(::latin) &&
+                    it.all { char -> !char.isLetter() || latin(char) }
+            }
+        }
+
         fun clean(text: String) = text.replace(tags, " ").trim().replace(suffix, "").trim()
             .let { it.replace(remasters, " ").trim().ifEmpty { it } }
 
@@ -69,6 +93,12 @@ internal data class Recording(
                 .replace(accents, "").lowercase().replace("&", " and ")
             val latin = buildString { for (char in plain) append(letters[char] ?: char) }
             return Normalizer.normalize(latin, Normalizer.Form.NFKC).replace(punctuation, " ").trim()
+        }
+
+        private fun oneVowelApart(a: String, b: String): Boolean {
+            val (long, short) = if (a.length > b.length) a to b else b to a
+            if (long.length != short.length + 1) return false
+            return long.indices.any { long[it] in "aeiouyh" && long.removeRange(it, it + 1) == short }
         }
 
         private fun sounds(title: String) = joinedUp(title).replace("aa", "a").replace("ee", "i").replace("oo", "u")
@@ -92,9 +122,9 @@ internal data class Recording(
 
         fun of(title: String, artist: String, seconds: Int, album: String = "", isrc: String? = null): Recording {
             val artists = credits.split(artist).map { normalize(it.replace(channel, "")) }.filter(String::isNotEmpty).distinct()
-            return Recording(normalize(clean(withoutAlbum(title, album))), artists.firstOrNull().orEmpty(), seconds, artists.drop(1),
+            return Recording(normalize(clean(withoutAlbum(title, album))).replace(versionWord, "$1"), artists.firstOrNull().orEmpty(), seconds, artists.drop(1),
                 normalize(clean(album)), isrc?.trim()?.uppercase()?.replace("-", "")?.takeIf(code::matches),
-                remasters.containsMatchIn(title))
+                remasters.containsMatchIn(title)).also { it.roman = romanized(title)?.let(::normalize) }
         }
     }
 }

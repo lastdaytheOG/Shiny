@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.player
 
+import com.shiny.music.ui.liquid.pollWhileVisible
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -469,13 +470,13 @@ private fun NowPlaying(
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
-    LaunchedEffect(sheet.isExpanded, isPlaying, mode, metadata?.id, savedDuration) {
+    val clockLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(sheet.isExpanded, isPlaying, mode, metadata?.id, savedDuration, clockLifecycle) {
         position.longValue = playerConnection.player.currentPosition
         duration.longValue = playerConnection.player.duration.takeIf { it > 0 } ?: savedDuration
         if (!sheet.isExpanded || !isPlaying) return@LaunchedEffect
         val step = if (mode == NowPlayingMode.Lyrics) 80L else 200L
-        while (isActive) {
-            delay(step)
+        clockLifecycle.pollWhileVisible(step) {
             position.longValue = playerConnection.player.currentPosition
             duration.longValue = playerConnection.player.duration.takeIf { it > 0 } ?: savedDuration
         }

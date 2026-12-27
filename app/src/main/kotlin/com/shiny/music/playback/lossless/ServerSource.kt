@@ -43,10 +43,11 @@ internal class ServerSource(private val config: ProviderSettings, directory: Fil
 
     private fun phrases(song: MediaMetadata): List<String> {
         val title = Recording.clean(song.title)
+        val roman = Recording.romanized(song.title)
         return when (config.type) {
             SourceType.Subsonic -> (listOf(title) + searchPhrases(song)).distinct().take(4)
-            SourceType.Jellyfin -> listOf(title, title.withoutBrackets()).distinct()
-            else -> listOf(title)
+            SourceType.Jellyfin -> listOfNotNull(title, title.withoutBrackets(), roman).distinct()
+            else -> listOfNotNull(title, roman)
         }
     }
 

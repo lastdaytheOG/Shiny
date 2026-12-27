@@ -42,6 +42,36 @@ class ShinyUpdaterTest {
         assertEquals("Shiny-Updater", connection.requestHeaders["User-Agent"])
     }
 
+    @Test
+    fun theDotOnlyShowsForAVersionNewerThanTheInstalledOne() {
+        assertEquals("v1.4.1", pendingUpdate("v1.4.1", "1.4.0"))
+        assertEquals(null, pendingUpdate("v1.4.0", "1.4.0"))
+        assertEquals(null, pendingUpdate("v1.3.3", "1.4.0"))
+        assertEquals(null, pendingUpdate(null, "1.4.0"))
+    }
+
+    @Test
+    fun theReleasePageGivesTheSameFileWhenTheApiIsBusy() {
+        val html = """
+            <a href="/lastdaytheOG/Shiny/releases/download/v1.3.3/ShinyMusic-v1.3.3.apk" rel="nofollow">
+            <clipboard-copy value="sha256:5bb2"></clipboard-copy>
+            <span style="white-space: nowrap;" class="color-fg-muted">56.4 MB</span>
+            <relative-time datetime="2026-12-18T15:50:33Z">x</relative-time>
+            <a href="/lastdaytheOG/Shiny/releases/download/v1.3.3/notes.sha256" rel="nofollow">
+            <span class="color-fg-muted">120 Bytes</span>
+            <a href="/lastdaytheOG/Shiny/archive/refs/tags/v1.3.3.zip">
+        """
+        val files = releaseFiles(html)
+        assertEquals(listOf("ShinyMusic-v1.3.3.apk", "notes.sha256"), files.map { it.name })
+        assertEquals("https://github.com/lastdaytheOG/Shiny/releases/download/v1.3.3/ShinyMusic-v1.3.3.apk", files[0].url)
+        assertEquals("56.4", String.format(java.util.Locale.US, "%.1f", files[0].bytes / (1024.0 * 1024.0)))
+        assertEquals(120L, files[1].bytes)
+        assertEquals("2026-12-18T15:50:33Z", releaseDate(html))
+        assertEquals("v1.4.0", releaseTag("https://github.com/lastdaytheOG/Shiny/releases/tag/v1.4.0"))
+        assertEquals(null, releaseTag("https://github.com/login"))
+        assertEquals(null, releaseTag(null))
+    }
+
     private class RecordingConnection : HttpURLConnection(URL("http://localhost")) {
         val requestHeaders = mutableMapOf<String, String>()
 

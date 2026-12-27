@@ -1,5 +1,6 @@
 package com.shiny.music.ui.liquid.settings.audio
 
+import com.shiny.music.ui.liquid.pollWhileVisible
 import android.os.Build
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.produceState
@@ -287,11 +288,11 @@ private fun OutputRows() {
     var offload by rememberPreference(AudioOffload, false)
     var resumeOnBluetooth by rememberPreference(ResumeOnBluetoothConnectKey, false)
     var pauseOnMute by rememberPreference(PauseOnMute, false)
-    val usbStatus by produceState(service?.usbBitPerfectStatus().orEmpty(), bitPerfectUsb, service) {
-        while (true) {
+    val usbLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val usbStatus by produceState(service?.usbBitPerfectStatus().orEmpty(), bitPerfectUsb, service, usbLifecycle) {
+        usbLifecycle.pollWhileVisible(1_500L) {
             value = service?.usbBitPerfectStatus()
                 ?: context.getString(if (usbCapable) R.string.usb_no_dac else R.string.usb_needs_android_14)
-            delay(1_500)
         }
     }
 

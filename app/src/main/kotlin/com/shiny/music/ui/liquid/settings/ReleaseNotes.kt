@@ -18,6 +18,39 @@ data class Highlight(val title: String, val text: String, val route: String? = n
  */
 val ShinyReleases: List<Release> = sortReleaseHistory(listOf(
     Release(
+        version = "1.4.0",
+        date = null,
+        summary = "A lock screen player, imports from other music apps, your Recap, and a lighter, smoother app.",
+        featured = listOf(
+            Highlight("Lock screen player", "Five layouts with a glass clock, and an editor to make it yours.", "settings/lockscreen"),
+            Highlight("Bring your music with you", "Import playlists and listening history from links, files and other apps.", "settings/import"),
+            Highlight("Themes", "Whole looks with their own colours and corners. Save your own.", "settings/customize"),
+            Highlight("Audio", "Every sound setting in one place, with lossless playback and ReplayGain.", "settings/audio"),
+        ),
+        new = listOf(
+            "Recap tells the story of your listening, from your profile page.",
+            "Lossless playback from the files on your phone or your own music server.",
+            "Smart playlists, folders, a tag editor, a duplicate finder and playlist backup.",
+            "Lyrics effects, text sizes, fonts and colours, and a lyrics widget.",
+            "Make a ringtone from any part of a song and hear it before you save it.",
+        ),
+        improved = listOf(
+            "Shiny uses less memory and battery when it's in the background, and does less work while a menu is open.",
+            "The Turntable and Dial players are rebuilt, and every song can use Poster or Full screen artwork.",
+            "Listen Together keeps time better, with a clearer queue and new pages.",
+            "Radio and Autoplay stop repeating songs you just heard, and follow your taste.",
+            "Smart Blend moves between songs in time with the music.",
+            "Import and audio source pages are simpler, with less text.",
+        ),
+        fixed = listOf(
+            "Update notifications arrive more reliably, and a dot shows in Settings and About when a new version is ready.",
+            "Search and radio keep working when YouTube refuses an old sign-in.",
+            "The lock screen player no longer asks for a setting your phone doesn't have, and closes after a fingerprint unlock.",
+            "More songs are found in high quality, without mixing in live or remix versions.",
+            "Music no longer stutters when you switch apps, and lyrics fit when the phone is sideways.",
+        ),
+    ),
+    Release(
         version = "1.3.3",
         date = null,
         summary = "A more personal Home, a new Audio studio, and a smoother way to find and play music.",

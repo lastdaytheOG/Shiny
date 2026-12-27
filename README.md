@@ -42,16 +42,17 @@ No ads, no subscription, and no account needed.</p>
   </tr>
 </table>
 
-## What’s new in 1.3.3
+## What’s new in 1.4.0
 
-- **Your listening profile** brings together your last 12 songs and your top 10 by listening time.
-- **Audio studio** adds parametric and 10-band EQ, effects, and crossfade controls in one place.
-- **A more personal Home** adds Minimal, section visibility and ordering controls, and the interactive Spiral list style.
-- **Set a ringtone** by choosing a 15-second excerpt from a song.
-- **YouTube Music sync** shows status and progress, supports manual refresh, and safely retries incomplete results.
-- **A refreshed interface** spans Home, Discover, Library, Search, Now Playing, Settings and Customisation, with more responsive motion.
-- **Playback starts sooner** from verified stream metadata, and partially downloaded tracks can preload.
-- **Choose a version** filters out unrelated artists with the same song title.
+- **Lock screen player.** Five layouts with a glass clock, and an editor to make it yours.
+- **Bring your music with you.** Import playlists and listening history from links, files and other apps.
+- **Themes.** Whole looks with their own colours and corners. Save your own.
+- **Audio.** Every sound setting in one place, with lossless playback and ReplayGain.
+- Recap tells the story of your listening, from your profile page.
+- Lossless playback from the files on your phone or your own music server.
+- Smart playlists, folders, a tag editor, a duplicate finder and playlist backup.
+- Lyrics effects, text sizes, fonts and colours, and a lyrics widget.
+- Make a ringtone from any part of a song and hear it before you save it.
 
 [Read the release notes](https://shinymusic.in/#whats-new)
 

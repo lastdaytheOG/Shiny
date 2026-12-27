@@ -11,6 +11,10 @@ import android.content.Context
 import android.os.Build
 import android.widget.Toast
 import androidx.datastore.preferences.core.edit
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import kotlinx.coroutines.Job
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -135,6 +139,8 @@ class App : Application(), SingletonImageLoader.Factory {
             }.onFailure { reportException(it) }
         }
 
+        trimCoversWhileHidden()
+
         // HTTP/3 for streams on the Play build; streams use OkHttp until (and unless) it is ready.
         com.shiny.music.playback.CronetTransport.install(this)
 
@@ -142,6 +148,24 @@ class App : Application(), SingletonImageLoader.Factory {
             initializeSettings()
             observeSettingsChanges()
         }
+    }
+
+    private fun trimCoversWhileHidden() {
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            private var trim: Job? = null
+
+            override fun onStart(owner: LifecycleOwner) {
+                trim?.cancel()
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                trim?.cancel()
+                trim = applicationScope.launch(Dispatchers.Default) {
+                    delay(HIDDEN_TRIM_DELAY_MS)
+                    SingletonImageLoader.get(this@App).memoryCache?.let { it.trimToSize(it.maxSize / 4) }
+                }
+            }
+        })
     }
 
     private suspend fun initializeSettings() {
@@ -363,6 +387,8 @@ class App : Application(), SingletonImageLoader.Factory {
          * value already saved there is untouched by this: only the default changed.
          */
         const val DEFAULT_IMAGE_CACHE_MB = 256
+
+        private const val HIDDEN_TRIM_DELAY_MS = 90_000L
 
         suspend fun forgetAccount(context: Context) {
             Timber.d("forgetAccount: Starting logout process")

@@ -45,8 +45,8 @@ android {
         applicationId = "com.shiny.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 163
-        versionName = "1.3.3"
+        versionCode = 164
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -241,6 +241,14 @@ androidComponents {
         measureSuffix?.let { variant.applicationId.set("com.shiny.music$it") }
     }
 }
+
+val checkFirebaseConfig = tasks.register("checkFirebaseConfig") {
+    val configured = hasGoogleServicesConfig
+    doLast {
+        if (!configured) throw GradleException("app/google-services.json is missing: this release would send no Firebase statistics")
+    }
+}
+tasks.matching { it.name.matches(Regex("pre\\w*GmsReleaseBuild")) }.configureEach { dependsOn(checkFirebaseConfig) }
 
 // Benchmark builds must never upload their R8 mappings to the production Crashlytics project.
 tasks.configureEach {

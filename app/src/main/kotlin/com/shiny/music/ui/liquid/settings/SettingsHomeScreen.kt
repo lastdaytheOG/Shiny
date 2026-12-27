@@ -32,8 +32,7 @@ import androidx.navigation.NavController
 import com.shiny.music.BuildConfig
 import com.shiny.music.R
 import com.shiny.music.constants.AccountNameKey
-import com.shiny.music.shinymusic.updater.getAutoUpdateCheckSetting
-import com.shiny.music.shinymusic.updater.getUpdateAvailableState
+import com.shiny.music.shinymusic.updater.rememberAvailableUpdate
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidSearchField
 import com.shiny.music.utils.rememberPreference
@@ -51,7 +50,7 @@ fun SettingsHomeScreen(navController: NavController) {
     val context = LocalContext.current
     val colors = Liquid.colors
     var query by rememberSaveable { mutableStateOf("") }
-    val updateAvailable = remember { getUpdateAvailableState(context) && getAutoUpdateCheckSetting(context) }
+    val updateAvailable = rememberAvailableUpdate() != null
     val catalog = remember { visibleCatalog(settingsCatalog()) }
     val matches = remember(query) { catalog.search(query) }
     val focus = remember { FocusRequester() }

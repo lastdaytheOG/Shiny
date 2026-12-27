@@ -20,8 +20,10 @@ internal fun searchPhrases(song: MediaMetadata): List<String> {
     val title = Recording.clean(song.title)
     val artists = song.artists.map { it.name.trim() }.filter(String::isNotEmpty)
     val bare = title.withoutBrackets()
+    val roman = Recording.romanized(song.title)
     return listOfNotNull(
         "$title ${artists.firstOrNull().orEmpty()}",
+        roman?.let { "$it ${artists.firstOrNull().orEmpty()}" },
         title,
         "$bare ${artists.firstOrNull().orEmpty()}",
         artists.getOrNull(1)?.let { "$bare $it" },

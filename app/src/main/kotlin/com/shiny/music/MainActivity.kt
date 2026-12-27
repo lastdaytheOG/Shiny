@@ -179,7 +179,7 @@ import com.shiny.music.constants.NavigationBarHeight
 import com.shiny.music.shinymusic.updater.checkForUpdate
 import com.shiny.music.shinymusic.updater.getAutoUpdateCheckSetting
 import com.shiny.music.shinymusic.updater.isNewerVersion
-import com.shiny.music.shinymusic.updater.saveUpdateAvailableState
+import com.shiny.music.shinymusic.updater.saveAvailableUpdate
 import com.shiny.music.shinymusic.updater.getUpdateNotificationsSetting
 import com.shiny.music.shinymusic.UpdateNotificationHelper
 import android.util.Log
@@ -641,7 +641,7 @@ class MainActivity : ComponentActivity() {
                     onSuccess = { latestVersion, isAvailable, changelog, _, _, description, _, _ ->
                         val currentVersion = BuildConfig.VERSION_NAME
                         Log.d("UpdateCheck", "Startup check success. Latest: $latestVersion, Current: $currentVersion, isAvailable: $isAvailable")
-                        saveUpdateAvailableState(context, isAvailable)
+                        saveAvailableUpdate(context, latestVersion.takeIf { isAvailable })
 
                         if (isAvailable) {
                             availableUpdateVersion = latestVersion

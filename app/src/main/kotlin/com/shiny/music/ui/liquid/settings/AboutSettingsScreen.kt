@@ -20,8 +20,8 @@ import androidx.navigation.NavController
 import com.shiny.music.BuildConfig
 import com.shiny.music.shinymusic.updater.getAutoUpdateCheckSetting
 import com.shiny.music.shinymusic.updater.getLastCheckedTime
-import com.shiny.music.shinymusic.updater.getUpdateAvailableState
 import com.shiny.music.shinymusic.updater.getUpdateNotificationsSetting
+import com.shiny.music.shinymusic.updater.rememberAvailableUpdate
 import com.shiny.music.shinymusic.updater.saveAutoUpdateCheckSetting
 import com.shiny.music.shinymusic.updater.saveUpdateNotificationsSetting
 import com.shiny.music.ui.liquid.Liquid
@@ -51,7 +51,7 @@ fun AboutSettingsScreen(navController: NavController) {
 
     var autoCheck by remember { mutableStateOf(getAutoUpdateCheckSetting(context)) }
     var notifyUpdates by remember { mutableStateOf(getUpdateNotificationsSetting(context)) }
-    val updateAvailable = remember { getUpdateAvailableState(context) }
+    val updateAvailable = rememberAvailableUpdate()
     val lastChecked = remember { getLastCheckedTime(context) }
 
     SettingsPage(title = "About", navController = navController) {
@@ -95,8 +95,9 @@ fun AboutSettingsScreen(navController: NavController) {
                 footer = if (lastChecked.isNotBlank()) "Last checked $lastChecked." else null,
             ) {
                 SettingsNavRow(
-                    title = if (updateAvailable) "Update available" else "Check for updates",
-                    badge = updateAvailable,
+                    title = if (updateAvailable != null) "Update available" else "Check for updates",
+                    value = updateAvailable?.removePrefix("v"),
+                    badge = updateAvailable != null,
                     onClick = { navController.navigate("update") },
                 )
                 SettingsToggleRow(

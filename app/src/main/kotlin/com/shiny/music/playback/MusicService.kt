@@ -78,6 +78,8 @@ import com.shiny.music.playback.lossless.HighResAudioRenderer
 import com.shiny.music.playback.lossless.HighResAudioSink
 import com.shiny.music.playback.lossless.JioSaavnEnabledKey
 import com.shiny.music.playback.lossless.JioSaavnResolver
+import com.shiny.music.playback.lossless.SwitchTries
+import com.shiny.music.playback.lossless.canSwitchAgain
 import com.shiny.music.playback.lossless.canRetry
 import com.shiny.music.playback.lossless.canReuseMatch
 import com.shiny.music.playback.lossless.alignAndBlend
@@ -701,10 +703,7 @@ class MusicService :
             },
             onReady = { id ->
                 scope.launch(Dispatchers.Main) {
-                    if (isRunning && player.currentMediaItem?.mediaId == id) {
-                        val hasLossless = lossless.prepared(id) != null || playbackQuality.value?.lossless == true
-                        if (!hasLossless) switchToPreparedFlac(id, automatic = true, aacOnly = true)
-                    }
+                    if (player.currentMediaItem?.mediaId == id) maybeUpgrade()
                 }
             },
         )
@@ -861,9 +860,37 @@ class MusicService :
     private var handoff: Job? = null
 
     private fun maybeUpgrade() {
-        if (!autoLossless || !isRunning || !player.isPlaying || handoff?.isActive == true) return
+        if (!isRunning || !player.isPlaying || handoff?.isActive == true) return
         val quality = playbackQuality.value ?: return
-        if (quality.status == FlacStatus.Ready) switchToPreparedFlac(quality.id, automatic = true)
+        if (autoLossless && quality.status == FlacStatus.Ready) switchToPreparedFlac(quality.id, automatic = true)
+        if (handoff?.isActive != true) maybeUseJioSaavn(quality)
+    }
+
+    private val aacTries = SwitchTries()
+    private val flacTries = SwitchTries()
+
+    private fun maybeUseJioSaavn(quality: PlaybackQuality) {
+        val id = quality.id
+        if (player.currentMediaItem?.mediaId != id || quality.lossless || upgrades.get(id) != null ||
+            openedAudio.get(id)?.downloaded == true || jioSaavn.ready(id) == null || lossless.prepared(id) != null || aacTries.spent(id)
+        ) return
+        switchToPreparedFlac(id, automatic = true, aacOnly = true)
+    }
+
+    private fun noteAacSwitchFailure(id: String, cost: Int) {
+        if (!aacTries.failed(id, cost)) return
+        scope.launch {
+            delay(5_000)
+            maybeUpgrade()
+        }
+    }
+
+    private fun trySwitchingToFlacLater(id: String, failure: FlacStatus) {
+        if (!failure.canSwitchAgain || !flacTries.failed(id)) return
+        scope.launch {
+            delay(8_000)
+            if (lossless.statuses.value[id] == failure && lossless.prepared(id) != null) lossless.report(id, FlacStatus.Ready)
+        }
     }
 
     fun switchToPreparedFlac(id: String, automatic: Boolean = false, aacOnly: Boolean = false) {
@@ -970,9 +997,11 @@ class MusicService :
                     playerEqProcessors.remove(it)?.let { processor -> equalizerService.removeAudioProcessor(processor) }
                     runCatching { it.release() }
                 }
+                if (aacOnly && !switched && !cancelled && valid()) noteAacSwitchFailure(id, cost = if (failure == FlacStatus.SwitchSource) 2 else 1)
                 if (!aacOnly && lossless.statuses.value[id] == FlacStatus.Switching) {
                     val failed = !switched && !cancelled && valid()
                     lossless.report(id, if (failed) failure else FlacStatus.Ready)
+                    if (failed && automatic) trySwitchingToFlacLater(id, failure)
                 }
             }
         }
@@ -1976,7 +2005,8 @@ class MusicService :
     }
 
     private fun updateWakeAndWifiLock() {
-        val needNetwork = player.isPlaying && (isCrossfading.value || isCurrentTrackNetworkStream())
+        val active = player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+        val needNetwork = active && (isCrossfading.value || (player.isLoading && isCurrentTrackNetworkStream()))
         val wantedWakeMode = if (needNetwork) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL
         if (currentWakeMode != wantedWakeMode) {
             currentWakeMode = wantedWakeMode
@@ -3542,7 +3572,7 @@ class MusicService :
                 stopWidgetUpdates()
             }
             updateWakeAndWifiLock()
-        } else if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
+        } else if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_IS_LOADING_CHANGED)) {
             updateWakeAndWifiLock()
         }
 
@@ -5010,7 +5040,7 @@ class MusicService :
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
         widgetUpdateJob = scope.launch {
             while (isActive) {
-                delay(1_000)
+                delay(if (power.isInteractive) 1_000 else 4_000)
                 if (player.isPlaying && power.isInteractive) updateWidgetUI(true, progressOnly = true)
             }
         }
