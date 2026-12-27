@@ -2,6 +2,29 @@
 
 The same notes appear in the app under *Settings → About → What's New*. APKs are on the [Releases](https://github.com/lastdaytheOG/Shiny/releases) page.
 
+## 1.4.1
+
+A better lock screen, every top song in Listening Stats, and fixes for eight crashes.
+
+**New**
+- Hide the clock on any lock screen layout, each on its own.
+- Top Songs in Listening Stats has a Show all button, so you can see every song and not only the first 10.
+
+**Improved**
+- The Full Screen lock screen is redesigned: the cover fills the page, with the title and lyrics in the space below.
+- Lock screen controls have more room, and Next shows the song's cover.
+- The lock screen player tries again when the phone doesn't open it the first time, and keeps the layout you chose.
+
+**Fixed**
+- Shiny opens again on Android 8 and 9.
+- Home no longer crashes when the same genre row appears twice.
+- The Ring player style no longer crashes on Android 8 to 11.
+- The Ring Poster style and its preview no longer crash on Android 12 and older.
+- Pressing play on a headset or in the notification no longer crashes Shiny when nothing can start.
+- Opening an album from a song's menu no longer crashes after you rotate the phone.
+- Fixed a crash when a pop-up opened just after its screen had closed.
+- Long downloads no longer crash Shiny on Android 15 and newer. Unfinished downloads continue when you open the app.
+
 ## 1.4.0
 
 A lock screen player, imports from other music apps, your Recap, and a lighter, smoother app.

@@ -42,17 +42,11 @@ No ads, no subscription, and no account needed.</p>
   </tr>
 </table>
 
-## What’s new in 1.4.0
+## What’s new in 1.4.1
 
-- **Lock screen player.** Five layouts with a glass clock, and an editor to make it yours.
-- **Bring your music with you.** Import playlists and listening history from links, files and other apps.
-- **Themes.** Whole looks with their own colours and corners. Save your own.
-- **Audio.** Every sound setting in one place, with lossless playback and ReplayGain.
-- Recap tells the story of your listening, from your profile page.
-- Lossless playback from the files on your phone or your own music server.
-- Smart playlists, folders, a tag editor, a duplicate finder and playlist backup.
-- Lyrics effects, text sizes, fonts and colours, and a lyrics widget.
-- Make a ringtone from any part of a song and hear it before you save it.
+- **Lock screen.** The Full Screen layout is redesigned, controls have more room, and you can hide the clock on any layout.
+- **Listening Stats.** Top Songs has a Show all button, so you can see every song.
+- **Eight crash fixes,** including Shiny opening again on Android 8 and 9.
 
 [Read the release notes](https://shinymusic.in/#whats-new)
 
