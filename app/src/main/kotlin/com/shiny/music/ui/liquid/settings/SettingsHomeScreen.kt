@@ -72,6 +72,7 @@ fun SettingsHomeScreen(navController: NavController) {
     )
     val storageAndData = listOf(
         Category("Downloads & Storage", "settings/storage", painterResource(R.drawable.download)),
+        Category("Import", "settings/import", painterResource(R.drawable.playlist_add)),
         Category("Backup", "settings/backup_restore", painterResource(R.drawable.restore)),
         Category("Supported Links", "settings/supported_links", painterResource(R.drawable.language)),
     )
@@ -217,7 +218,7 @@ private val BehaviourNames = mapOf("Count a listen after" to "Count songs after"
 
 private val VisibleRoutes = setOf(
     "settings/player", "settings/player/sources",
-    "settings/social", "settings/appearance", "settings/audio", "settings/equalizer", "settings/audio/effects", "settings/audio/transition", "settings/customize", "settings/youtube", "settings/integrations", "settings/spotify_import", "settings/storage", "settings/backup_restore", "settings/discord", "settings/together",
+    "settings/social", "settings/appearance", "settings/audio", "settings/equalizer", "settings/audio/effects", "settings/audio/transition", "settings/customize", "settings/youtube", "settings/integrations", "settings/spotify_import", "settings/storage", "settings/backup_restore", "settings/import", "settings/discord", "settings/together",
     "settings/library/organise", "settings/library/organise/smart", "settings/library/organise/folders", "settings/library/organise/browse", "settings/library/organise/tags", "settings/library/organise/duplicates",
     "settings/integrations/listen_together", "settings/supported_links", "settings/about", "settings/changelog", "settings/update",
 )

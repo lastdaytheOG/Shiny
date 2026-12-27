@@ -34,7 +34,6 @@ import androidx.navigation.navArgument
 import com.shiny.music.constants.DarkModeKey
 import com.shiny.music.constants.PureBlackKey
 import com.shiny.music.ui.screens.equalizer.EqScreen
-import com.shiny.music.ui.screens.settings.BackupAndRestore
 import com.shiny.music.ui.screens.settings.ContentSettings
 import com.shiny.music.ui.screens.settings.DarkMode
 import com.shiny.music.ui.screens.settings.RomanizationSettings
@@ -584,7 +583,22 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     screen("settings/backup_restore") {
-        BackupAndRestore(navController, scrollBehavior)
+        com.shiny.music.ui.liquid.settings.BackupScreen(navController)
+    }
+
+    screen("settings/import") {
+        com.shiny.music.ui.liquid.importing.ImportScreen(navController)
+    }
+
+    screen("settings/import/help") {
+        com.shiny.music.ui.liquid.importing.ImportHelpScreen(navController)
+    }
+
+    screen(
+        route = "settings/import/review/{batchId}",
+        arguments = listOf(navArgument("batchId") { type = NavType.StringType }),
+    ) {
+        com.shiny.music.ui.liquid.importing.ImportReviewScreen(navController)
     }
 
     screen(
