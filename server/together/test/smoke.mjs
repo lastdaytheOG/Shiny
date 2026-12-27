@@ -69,6 +69,7 @@ const track = (id, title) => ({ id, title, artist: "Artist", durationMs: 200000,
 async function main() {
   console.log(`Together smoke test against ${BASE}`);
   const health = await (await fetch(`${BASE}/v1/health`)).json();
+  const skew = health.time - Date.now();
   check(health.ok && health.protocol === 1, "health");
 
   const created = await (await fetch(`${BASE}/v1/rooms`, { method: "POST" })).json();
@@ -85,7 +86,7 @@ async function main() {
   const t0 = Date.now();
   host.send({ t: "ping", c: t0 });
   const pong = await host.next("pong");
-  check(pong.c === t0 && Math.abs(pong.s - Date.now()) < 2000, "pong carries client and server time");
+  check(pong.c === t0 && Math.abs(pong.s - Date.now() - skew) < 2000, "pong carries client and server time");
 
   // Preview
   host.send({ t: "playback", track: track("dQw4w9WgXcQ", "First"), playing: true, positionMs: 1000, at: Date.now() });
