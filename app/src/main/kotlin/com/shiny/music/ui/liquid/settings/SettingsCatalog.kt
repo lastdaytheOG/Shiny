@@ -52,6 +52,8 @@ fun settingsCatalog(): List<SettingsEntry> = listOf(
     SettingsEntry("Skip silence instantly", "Audio", "settings/audio", "quiet gaps"),
     SettingsEntry("Bit-perfect USB output", "Audio", "settings/audio", "usb dac bit perfect output hi res"),
 
+    SettingsEntry("Lock Screen", "Lock Screen", "settings/lockscreen", "lock screen lockscreen clock glass stretch cover vinyl lyrics minimal wallpaper photo aod date battery alarm full screen player customise"),
+
     // Customise
     SettingsEntry("Customise", "Customise", "settings/customize", "customize customise personalise cover rounding animation gestures swipe player bars"),
     SettingsEntry("Themes", "Customise", "settings/customize", "theme themes amoled black liquid glass minimal futuristic custom colours background accent"),

@@ -237,6 +237,7 @@ private enum class CustomiseSection(val title: String, val words: String) {
     SongList("Song lists", "song lists songs recently added liked history downloaded stack carousel posters cards records spiral ribbon pills 3d pinch fan list rows"),
     Blur("Blur", "blur glass frosted progressive flat quality low high strength px"),
     ElementBlur("Element blur", "element blur lyrics lines cover zoom titles menus page swipes"),
+    LockScreen("Lock Screen", "lock screen lockscreen clock glass cover vinyl lyrics minimal wallpaper photo date"),
     Animation("Animations", "animation speed motion transitions off faster slower"),
     Lyrics("Lyrics", "lyrics single line cards spring breathing syllable parallax duet singer voice colour tap word seek bar lock screen widget text size font animation style shiny rise calm plain glow wave"),
     TopBar("Player status bar", "top bar status bar player clock battery icons hide"),
@@ -253,7 +254,7 @@ private enum class CustomiseSection(val title: String, val words: String) {
 
 private val CustomiseSectionGroups = listOf(
     "Look" to listOf(CustomiseSection.Theme),
-    "Layouts" to listOf(CustomiseSection.Player, CustomiseSection.Home, CustomiseSection.Playlist, CustomiseSection.SongList),
+    "Layouts" to listOf(CustomiseSection.Player, CustomiseSection.LockScreen, CustomiseSection.Home, CustomiseSection.Playlist, CustomiseSection.SongList),
     "Artwork & effects" to listOf(CustomiseSection.Rounding, CustomiseSection.Blur, CustomiseSection.ElementBlur),
     "Motion" to listOf(CustomiseSection.Animation, CustomiseSection.Lyrics),
     "Controls" to listOf(CustomiseSection.Gesture, CustomiseSection.TopBar, CustomiseSection.BottomBar),
@@ -298,6 +299,8 @@ fun CustomizeStudioScreen(navController: NavController) {
                                 focus.clearFocus()
                                 if (it == CustomiseSection.Player) {
                                     navController.navigate("settings/customize/player") { launchSingleTop = true }
+                                } else if (it == CustomiseSection.LockScreen) {
+                                    navController.navigate("settings/lockscreen") { launchSingleTop = true }
                                 } else {
                                     selected = it
                                 }
@@ -328,6 +331,7 @@ private fun CustomiseIndex(query: String, onQueryChange: (String) -> Unit, onSel
     val colors = Liquid.colors
     val player by rememberPlayerStyle()
     val glass by rememberPreference(LiquidGlassGlobalEnabledKey, true)
+    val lockScreen by rememberPreference(com.shiny.music.ui.liquid.lockscreen.LockScreenPrefs.Enabled, false)
     val status by rememberPreference(CustomizePrefs.PlayerStatusBar, true)
     val navigation by rememberPreference(CustomizePrefs.PlayerNavBar, true)
     val blurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -358,6 +362,7 @@ private fun CustomiseIndex(query: String, onQueryChange: (String) -> Unit, onSel
                     val value = when (section) {
                         CustomiseSection.Theme -> CustomizeLook.theme.title
                         CustomiseSection.Player -> player.title
+                        CustomiseSection.LockScreen -> if (lockScreen) "On" else "Off"
                         CustomiseSection.Home -> CustomizeLook.homeStyle.title
                         CustomiseSection.Playlist -> CustomizeLook.playlistStyle.title
                         CustomiseSection.SongList -> CustomizeLook.songListStyle.title
@@ -423,7 +428,7 @@ private fun CustomiseSectionContent(section: CustomiseSection) {
                 com.shiny.music.ui.liquid.customize.PlaylistStylePreview(it, tracks)
             }
         }
-        CustomiseSection.Player -> Unit
+        CustomiseSection.Player, CustomiseSection.LockScreen -> Unit
         CustomiseSection.Home -> {
             val (style, setStyle) = rememberEnumPreference(CustomizePrefs.HomeStyle, HomeStyle.Hero)
             var viewing by remember { mutableStateOf(style) }
