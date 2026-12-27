@@ -1,6 +1,7 @@
 package com.shiny.music.spotifyimport
 
 import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -8,6 +9,8 @@ import kotlinx.serialization.json.Json
 import timber.log.Timber
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
+import javax.inject.Singleton
 
 @Serializable
 data class SpotifyTrackMeta(
@@ -16,11 +19,13 @@ data class SpotifyTrackMeta(
     val durationMs: Int = 0,
 )
 
-internal class SpotifyMatchCache(context: Context) {
+@Singleton
+class SpotifyMatchCache @Inject constructor(@ApplicationContext context: Context) {
     private companion object {
         const val FILE = "spotify_matches.json"
         const val META_FILE = "spotify_track_meta.json"
-        const val MAX_ENTRIES = 8_000
+        const val MAX_ENTRIES = 20_000
+        const val CHECKED = '!'
     }
 
     private val file = File(context.filesDir, FILE)
@@ -49,11 +54,18 @@ internal class SpotifyMatchCache(context: Context) {
     private var metaDirty = false
 
     fun get(spotifyTrackId: String): String? =
-        spotifyTrackId.takeIf { it.isNotBlank() }?.let { entries[it] }
+        spotifyTrackId.takeIf { it.isNotBlank() }?.let { entries[it] }?.trimEnd(CHECKED)
+
+    fun isChecked(spotifyTrackId: String): Boolean = entries[spotifyTrackId]?.endsWith(CHECKED) == true
 
     fun put(spotifyTrackId: String, videoId: String) {
         if (spotifyTrackId.isBlank()) return
-        if (entries.put(spotifyTrackId, videoId) != videoId) dirty = true
+        val value = videoId + CHECKED
+        if (entries.put(spotifyTrackId, value) != value) dirty = true
+    }
+
+    fun forget(spotifyTrackId: String) {
+        if (entries.remove(spotifyTrackId) != null) dirty = true
     }
 
     fun putMeta(spotifyTrackId: String, title: String, artist: String, durationMs: Int) {
@@ -64,7 +76,7 @@ internal class SpotifyMatchCache(context: Context) {
 
     fun findOriginForVideo(videoId: String): SpotifyTrackMeta? {
         if (videoId.isBlank()) return null
-        val spotifyId = entries.entries.firstOrNull { it.value == videoId }?.key ?: return null
+        val spotifyId = entries.entries.firstOrNull { it.value.trimEnd(CHECKED) == videoId }?.key ?: return null
         return metaEntries[spotifyId]
     }
 
@@ -72,8 +84,8 @@ internal class SpotifyMatchCache(context: Context) {
         if (oldVideoId.isBlank() || newVideoId.isBlank() || oldVideoId == newVideoId) return
         var changed = false
         entries.forEach { (spotifyId, videoId) ->
-            if (videoId == oldVideoId) {
-                entries[spotifyId] = newVideoId
+            if (videoId.trimEnd(CHECKED) == oldVideoId) {
+                entries[spotifyId] = newVideoId + CHECKED
                 changed = true
             }
         }

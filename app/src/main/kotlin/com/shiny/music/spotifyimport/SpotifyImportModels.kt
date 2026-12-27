@@ -34,17 +34,12 @@ data class SpotifyImportProgressUi(
     val sourceTitle: String,
     val completedSources: Int,
     val totalSources: Int,
-    val matchedTracks: Int,
-    val totalTracks: Int,
-    val percent: Int,
 )
 
 @Immutable
 data class SpotifyImportSourceSummaryUi(
     val title: String,
     val totalTracks: Int,
-    val importedTracks: Int,
-    val failedTracks: Int,
     /** The source could not be read from Spotify at all, even after retrying. */
     val failed: Boolean = false,
 )
@@ -58,12 +53,6 @@ data class SpotifyImportSummaryUi(
 
     val totalTracks: Int
         get() = sources.sumOf { it.totalTracks }
-
-    val importedTracks: Int
-        get() = sources.sumOf { it.importedTracks }
-
-    val failedTracks: Int
-        get() = sources.sumOf { it.failedTracks }
 }
 
 @Immutable

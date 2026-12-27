@@ -26,7 +26,6 @@ import androidx.navigation.NavController
 import com.shiny.music.spotifyimport.SpotifyImportProgressUi
 import com.shiny.music.spotifyimport.SpotifyImportSourceSummaryUi
 import com.shiny.music.spotifyimport.SpotifyImportSourceUi
-import com.shiny.music.spotifyimport.SpotifyImportSummaryUi
 import com.shiny.music.spotifyimport.SpotifyImportViewModel
 import com.shiny.music.spotifyimport.SpotifyPlaylistLink
 import com.shiny.music.ui.liquid.Liquid
@@ -104,11 +103,7 @@ fun SpotifyImportScreen(
         state.progress?.let { progress ->
             item(key = "progress") {
                 SettingsSection(title = "Importing") {
-                    SettingsValueRow(
-                        title = progress.sourceTitle,
-                        subtitle = progressLine(progress),
-                        value = "${progress.percent}%",
-                    )
+                    SettingsRow(title = progress.sourceTitle, subtitle = progressLine(progress))
                     if (state.waitingForNetwork) {
                         SettingsRow(
                             title = "Waiting for the network",
@@ -127,10 +122,11 @@ fun SpotifyImportScreen(
 
         state.summary?.let { summary ->
             item(key = "summary") {
-                SettingsSection(title = "Imported", footer = summaryFooter(summary)) {
+                SettingsSection(title = "Added to your library", footer = "Songs appear as Shiny finds them. You can leave this page.") {
                     summary.sources.forEach { source ->
                         SettingsValueRow(title = source.title, value = summaryValue(source))
                     }
+                    SettingsNavRow(title = "See what was found", onClick = { navController.navigate("settings/import") })
                     SettingsActionRow(title = "Done", onClick = viewModel::dismissSummary, divider = false)
                 }
             }
@@ -224,7 +220,7 @@ fun SpotifyImportScreen(
 
 /** One line of type to paste a link into, set like the rows around it. */
 @Composable
-private fun LinkField(value: String, onValueChange: (String) -> Unit, onDone: () -> Unit) {
+internal fun LinkField(value: String, onValueChange: (String) -> Unit, onDone: () -> Unit, placeholder: String = "open.spotify.com/playlist/…") {
     val colors = Liquid.colors
     BasicTextField(
         value = value,
@@ -240,7 +236,7 @@ private fun LinkField(value: String, onValueChange: (String) -> Unit, onDone: ()
         decorationBox = { field ->
             if (value.isEmpty()) {
                 Text(
-                    text = "open.spotify.com/playlist/…",
+                    text = placeholder,
                     style = LiquidTypography.body,
                     color = colors.tertiaryLabel,
                     maxLines = 1,
@@ -256,20 +252,11 @@ internal fun sourceSubtitle(source: SpotifyImportSourceUi): String =
     listOfNotNull(source.subtitle.takeIf { it.isNotBlank() }, source.trackCount?.let(::songCount))
         .joinToString(" · ")
 
-/** Where a running import is: which source of how many, and how far through its songs. */
 internal fun progressLine(progress: SpotifyImportProgressUi): String {
-    val songs = "${progress.matchedTracks} of ${songCount(progress.totalTracks)}"
-    if (progress.totalSources <= 1) return songs
+    if (progress.totalSources <= 1) return "Reading the playlist"
     val current = (progress.completedSources + 1).coerceAtMost(progress.totalSources)
-    return "$current of ${progress.totalSources} · $songs"
+    return "Reading playlist $current of ${progress.totalSources}"
 }
 
 internal fun summaryValue(source: SpotifyImportSourceSummaryUi): String =
-    if (source.failed) "Couldn't be read" else "${source.importedTracks} of ${source.totalTracks}"
-
-/** Says what happened to the songs that are missing from the counts, when any are. */
-internal fun summaryFooter(summary: SpotifyImportSummaryUi): String? {
-    val missing = summary.failedTracks
-    if (missing <= 0) return null
-    return "${songCount(missing)} could not be matched and ${if (missing == 1) "was" else "were"} left out."
-}
+    if (source.failed) "Couldn't be read" else songCount(source.totalTracks)

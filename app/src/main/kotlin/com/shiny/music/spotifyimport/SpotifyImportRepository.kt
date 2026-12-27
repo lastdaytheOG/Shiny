@@ -28,9 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -46,7 +44,18 @@ import com.shiny.music.db.entities.PlaylistEntity
 import com.shiny.music.db.entities.PlaylistSongMap
 import com.music.innertube.YouTube
 import com.music.innertube.models.SongItem
-import com.music.innertube.pages.SearchResult
+import com.shiny.music.importer.ImportSource
+import com.shiny.music.importer.ImportStore
+import com.shiny.music.importer.ImportWorker
+import com.shiny.music.importer.ReadArtist
+import com.shiny.music.importer.ReadImport
+import com.shiny.music.importer.ReadPlaylist
+import com.shiny.music.importer.ReadTrack
+import com.shiny.music.importer.SongFinder
+import com.shiny.music.importer.SongMatch
+import com.shiny.music.importer.SongMatcher
+import com.shiny.music.importer.SongSearch
+import com.shiny.music.importer.wanted
 import com.shiny.music.models.MediaMetadata
 import com.shiny.music.models.toMediaMetadata
 import com.shiny.music.spotify.Spotify
@@ -59,18 +68,19 @@ import com.shiny.music.utils.clearWebAuthSession
 import com.shiny.music.utils.dataStore
 import com.shiny.music.utils.reportException
 import java.time.LocalDateTime
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.roundToInt
 
 @Singleton
 class SpotifyImportRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val database: MusicDatabase,
+    private val store: ImportStore,
+    private val matchCache: SpotifyMatchCache,
 ) {
-    private val mapperMutex = Mutex()
-    private val matchCache = SpotifyMatchCache(context)
+    private val finder = SongFinder(PatientSearch())
+    private val unmatched = ConcurrentHashMap.newKeySet<String>()
 
     private val _waitingForNetwork = MutableStateFlow(false)
     private var networkWaiters = 0
@@ -84,6 +94,7 @@ class SpotifyImportRepository @Inject constructor(
     suspend fun remapMatchedVideo(oldVideoId: String, newVideoId: String) {
         withContext(Dispatchers.IO) {
             matchCache.remapVideoId(oldVideoId, newVideoId)
+            store.remapSong(oldVideoId, newVideoId)
         }
     }
 
@@ -252,9 +263,6 @@ class SpotifyImportRepository @Inject constructor(
                         sourceTitle = source.title,
                         completedSources = sourceIndex,
                         totalSources = sources.size,
-                        matchedTracks = 0,
-                        totalTracks = source.trackCount ?: 0,
-                        percent = progressPercent(sourceIndex, sources.size, 0, source.trackCount ?: 0),
                     ),
                 )
 
@@ -263,33 +271,16 @@ class SpotifyImportRepository @Inject constructor(
                 // every later source would fail the same way.
                 val summary =
                     try {
-                        importSource(source, sourceIndex, sources.size, onProgress)
+                        importSource(source)
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Throwable) {
                         if (error.isSignedOut()) throw error
                         reportException(error)
                         if (firstFailure == null) firstFailure = error
-                        val expected = source.trackCount ?: 0
-                        SpotifyImportSourceSummaryUi(
-                            title = source.title,
-                            totalTracks = expected,
-                            importedTracks = 0,
-                            failedTracks = expected,
-                            failed = true,
-                        )
+                        SpotifyImportSourceSummaryUi(title = source.title, totalTracks = source.trackCount ?: 0, failed = true)
                     }
                 summaries += summary
-                onProgress(
-                    SpotifyImportProgressUi(
-                        sourceTitle = source.title,
-                        completedSources = sourceIndex + 1,
-                        totalSources = sources.size,
-                        matchedTracks = summary.importedTracks,
-                        totalTracks = summary.totalTracks,
-                        percent = progressPercent(sourceIndex + 1, sources.size, 0, 0),
-                    ),
-                )
             }
 
             // Nothing got through: say why, as before, rather than show a summary of zeros.
@@ -297,38 +288,48 @@ class SpotifyImportRepository @Inject constructor(
             SpotifyImportSummaryUi(summaries)
         }
 
-    private suspend fun importSource(
-        source: SpotifyImportSource,
-        sourceIndex: Int,
-        sourceCount: Int,
-        onProgress: (SpotifyImportProgressUi) -> Unit,
-    ): SpotifyImportSourceSummaryUi {
+    private suspend fun importSource(source: SpotifyImportSource): SpotifyImportSourceSummaryUi {
         val tracks = fetchAllTracks(source)
         if (tracks.isEmpty()) {
             mirrorPlaylist(source.localPlaylistId, source.title, source.thumbnailUrl, emptyList())
-            return SpotifyImportSourceSummaryUi(
-                title = source.title,
-                totalTracks = 0,
-                importedTracks = 0,
-                failedTracks = 0,
-            )
+        } else {
+            keep(source.localPlaylistId, source.title, source.thumbnailUrl, tracks)
         }
+        return SpotifyImportSourceSummaryUi(title = source.title, totalTracks = tracks.size)
+    }
 
-        val matched = matchTracks(
-            sourceIndex = sourceIndex,
-            sourceCount = sourceCount,
-            sourceTitle = source.title,
-            tracks = tracks,
-            onProgress = onProgress,
+    private suspend fun keep(localPlaylistId: String, title: String, cover: String?, tracks: List<SpotifyTrack>) {
+        val playlist = ReadPlaylist(id = localPlaylistId, name = title, tracks = tracks.map(::read), cover = cover)
+        store.save(
+            read = ReadImport(ImportSource.Spotify, playlists = listOf(playlist)),
+            localId = { it.id },
+            mirror = true,
         )
+        ImportWorker.start(context)
+    }
 
-        mirrorPlaylist(source.localPlaylistId, source.title, source.thumbnailUrl, matched.map { it.metadata })
-        return SpotifyImportSourceSummaryUi(
-            title = source.title,
-            totalTracks = tracks.size,
-            importedTracks = matched.size,
-            failedTracks = tracks.size - matched.size,
+    private fun read(track: SpotifyTrack): ReadTrack {
+        matchCache.putMeta(
+            spotifyTrackId = track.id,
+            title = track.name,
+            artist = track.artists.joinToString(", ") { it.name },
+            durationMs = track.durationMs,
         )
+        return ReadTrack(
+            title = track.name,
+            artists = track.artists.map { ReadArtist(null, it.name) },
+            album = track.album?.name?.ifBlank { null },
+            seconds = track.durationMs / 1000,
+            explicit = track.explicit,
+            spotifyId = track.id.ifBlank { null },
+        )
+    }
+
+    suspend fun readPlaylist(spotifyId: String): ReadPlaylist = withContext(Dispatchers.IO) {
+        ensureAuthenticated()
+        val playlist = spotifyCallWithTokenRetry { Spotify.playlist(spotifyId).getOrThrow() }
+        val source = SpotifyImportSource.Playlist(playlist)
+        ReadPlaylist(id = source.localPlaylistId, name = source.title, tracks = fetchAllTracks(source).map(::read), cover = source.thumbnailUrl)
     }
 
     /**
@@ -349,13 +350,7 @@ class SpotifyImportRepository @Inject constructor(
                 SpotifyPlaylist(id = spotifyId, name = title, images = emptyList()),
             )
             val tracks = fetchAllTracks(source, maxTracks)
-            val matched = matchTracks(
-                sourceIndex = 0,
-                sourceCount = 1,
-                sourceTitle = title,
-                tracks = tracks,
-                onProgress = {},
-            )
+            val matched = matchTracks(tracks)
             mirrorPlaylist(
                 playlistId = localPlaylistId,
                 title = title,
@@ -381,13 +376,7 @@ class SpotifyImportRepository @Inject constructor(
                 .distinctBy { it.id }
                 .take(maxTracks)
             if (tracks.isEmpty()) return@withContext 0
-            val matched = matchTracks(
-                sourceIndex = 0,
-                sourceCount = 1,
-                sourceTitle = title,
-                tracks = tracks,
-                onProgress = {},
-            )
+            val matched = matchTracks(tracks)
             mirrorPlaylist(
                 playlistId = localPlaylistId,
                 title = title,
@@ -400,36 +389,15 @@ class SpotifyImportRepository @Inject constructor(
 
     suspend fun hasLikedSongs(): Boolean = database.getPlaylistById(LIKED_SONGS_PLAYLIST_ID) != null
 
-    /**
-     * Brings the Spotify Liked Songs into Shiny and up to date, so linking an account is enough
-     * for them to reach Home. The first time, the newest ones are mirrored before the rest, so
-     * Home has them while a long list is still being matched. Songs matched before come from the
-     * match cache, so a daily run only searches the new likes. An empty answer changes nothing.
-     */
     suspend fun refreshLikedSongs(): Int? =
         withContext(Dispatchers.IO) {
             val existing = database.getPlaylistById(LIKED_SONGS_PLAYLIST_ID)
             ensureAuthenticated()
             val title = existing?.playlist?.name ?: context.getString(R.string.spotify_liked_songs)
-            val thumbnail = existing?.playlist?.thumbnailUrl
-            if (existing == null) mirrorLiked(title, thumbnail, LIKED_FIRST_BATCH)
-            mirrorLiked(title, thumbnail, Int.MAX_VALUE) ?: database.getPlaylistById(LIKED_SONGS_PLAYLIST_ID)?.songCount
+            val tracks = fetchAllTracks(SpotifyImportSource.LikedSongs(title = title, trackCount = 0))
+            if (tracks.isNotEmpty()) keep(LIKED_SONGS_PLAYLIST_ID, title, existing?.playlist?.thumbnailUrl, tracks)
+            database.getPlaylistById(LIKED_SONGS_PLAYLIST_ID)?.songCount
         }
-
-    private suspend fun mirrorLiked(title: String, thumbnail: String?, maxTracks: Int): Int? {
-        val tracks = fetchAllTracks(SpotifyImportSource.LikedSongs(title = title, trackCount = 0), maxTracks)
-        if (tracks.isEmpty()) return null
-        val matched = matchTracks(
-            sourceIndex = 0,
-            sourceCount = 1,
-            sourceTitle = title,
-            tracks = tracks,
-            onProgress = {},
-        )
-        if (matched.isEmpty()) return null
-        mirrorPlaylist(LIKED_SONGS_PLAYLIST_ID, title, thumbnail, matched.map { it.metadata })
-        return matched.size
-    }
 
     /**
      * Deletes the hidden playlists [mirrorMix] and [mirrorTopTracks] made. They shape Home's
@@ -694,101 +662,58 @@ class SpotifyImportRepository @Inject constructor(
         this is IllegalStateException ||
             (this as? Spotify.SpotifyException)?.statusCode.let { it == 401 || it == 403 }
 
-    private suspend fun matchTracks(
-        sourceIndex: Int,
-        sourceCount: Int,
-        sourceTitle: String,
-        tracks: List<SpotifyTrack>,
-        onProgress: (SpotifyImportProgressUi) -> Unit,
-    ): List<MatchedTrack> =
-        coroutineScope {
-            val semaphore = Semaphore(MAX_CONCURRENT_MATCHES)
-            val completed = AtomicInteger(0)
-
-            tracks.mapIndexed { index, track ->
-                async {
-                    semaphore.withPermit {
-                        val matched =
-                            try {
-                                matchTrack(track, index)
-                            } catch (error: CancellationException) {
-                                throw error
-                            } catch (error: Throwable) {
-                                reportException(error)
-                                null
-                            }
-                        val completedCount = completed.incrementAndGet()
-                        onProgress(
-                            SpotifyImportProgressUi(
-                                sourceTitle = sourceTitle,
-                                completedSources = sourceIndex,
-                                totalSources = sourceCount,
-                                matchedTracks = completedCount,
-                                totalTracks = tracks.size,
-                                percent = progressPercent(sourceIndex, sourceCount, completedCount, tracks.size),
-                            ),
-                        )
-                        matched
+    private suspend fun matchTracks(tracks: List<SpotifyTrack>): List<MatchedTrack> = coroutineScope {
+        val gate = Semaphore(MAX_CONCURRENT_MATCHES)
+        tracks.mapIndexed { index, track ->
+            async {
+                gate.withPermit {
+                    try {
+                        matchTrack(track)?.let { MatchedTrack(index, it) }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Throwable) {
+                        reportException(error)
+                        null
                     }
                 }
-            }.awaitAll()
-                .filterNotNull()
-                .sortedBy { it.index }
-                .also { matchCache.save() }
-        }
-
-    private suspend fun matchTrack(
-        track: SpotifyTrack,
-        index: Int,
-    ): MatchedTrack? {
-        matchCache.putMeta(
-            spotifyTrackId = track.id,
-            title = track.name,
-            artist = track.artists.joinToString(", ") { it.name },
-            durationMs = track.durationMs,
-        )
-        matchCache.get(track.id)?.let { videoId ->
-            database.getSongById(videoId)?.let { song ->
-                return MatchedTrack(index = index, metadata = song.toMediaMetadata())
             }
-        }
-        val searchResult = searchSongs(SpotifyMapper.buildSearchQuery(track)) ?: return null
-        val candidates = searchResult.items
-            .filterIsInstance<SongItem>()
-            .distinctBy { it.id }
-
-        val best = mapperMutex.withLock {
-            candidates.maxByOrNull { candidate ->
-                SpotifyMapper.matchScore(
-                    spotifyTitle = track.name,
-                    spotifyArtist = track.artists.joinToString(" ") { it.name },
-                    spotifyDurationMs = track.durationMs,
-                    candidateTitle = candidate.title,
-                    candidateArtist = candidate.artists.joinToString(" ") { it.name },
-                    candidateDurationSec = candidate.duration,
-                )
-            }
-        } ?: return null
-
-        matchCache.put(track.id, best.id)
-        return MatchedTrack(index = index, metadata = best.toMediaMetadata())
+        }.awaitAll().filterNotNull().sortedBy { it.index }.also { matchCache.save() }
     }
 
-    /**
-     * A YouTube song search that outlasts the network dropping out. A failed search used to
-     * count the song as unmatched, so an import that lost the network part-way quietly
-     * mirrored playlists with most of their songs missing.
-     */
-    private suspend fun searchSongs(query: String): SearchResult? {
+    private suspend fun matchTrack(track: SpotifyTrack): MediaMetadata? {
+        val wanted = read(track).wanted()
+        matchCache.get(track.id)?.let { videoId ->
+            val song = database.getSongById(videoId)?.toMediaMetadata()
+            if (song != null && (matchCache.isChecked(track.id) || SongMatcher.agrees(wanted, song))) {
+                matchCache.put(track.id, videoId)
+                return song
+            }
+        }
+        if (track.id in unmatched) return null
+        val match = finder.find(wanted)
+        if (match !is SongMatch.Sure) {
+            unmatched += track.id
+            return null
+        }
+        matchCache.put(track.id, match.song.id)
+        return match.song.toMediaMetadata()
+    }
+
+    private inner class PatientSearch : SongSearch {
+        override suspend fun songs(query: String) = search(query, YouTube.SearchFilter.FILTER_SONG)
+        override suspend fun videos(query: String) = search(query, YouTube.SearchFilter.FILTER_VIDEO)
+        override suspend fun byIds(ids: List<String>) = YouTube.queue(videoIds = ids).getOrThrow()
+    }
+
+    private suspend fun search(query: String, filter: YouTube.SearchFilter): List<SongItem> {
         var attempt = 0
         while (true) {
-            val result = YouTube.search(query = query, filter = YouTube.SearchFilter.FILTER_SONG)
-            result.onSuccess { return it }
-            val error = result.exceptionOrNull() ?: return null
-            if (error is CancellationException) throw error
-            if (!error.isTransientNetworkFailure()) return null
+            val result = YouTube.search(query = query, filter = filter)
+            result.onSuccess { return it.items.filterIsInstance<SongItem>().distinctBy { song -> song.id } }
+            val error = result.exceptionOrNull() ?: return emptyList()
+            if (!error.isTransientNetworkFailure()) throw error
             attempt++
-            if (attempt >= PATIENT_ATTEMPTS || !awaitRetry(attempt, patient = true)) return null
+            if (attempt >= PATIENT_ATTEMPTS || !awaitRetry(attempt, patient = true)) throw error
         }
     }
 
@@ -844,24 +769,6 @@ class SpotifyImportRepository @Inject constructor(
         }
     }
 
-    private fun progressPercent(
-        completedSources: Int,
-        totalSources: Int,
-        completedTracks: Int,
-        totalTracks: Int,
-    ): Int {
-        if (totalSources <= 0) return 0
-        val sourceProgress =
-            if (totalTracks <= 0) {
-                0f
-            } else {
-                completedTracks.toFloat() / totalTracks.toFloat()
-            }
-        return (((completedSources + sourceProgress) / totalSources.toFloat()) * 100f)
-            .roundToInt()
-            .coerceIn(0, 100)
-    }
-
     private data class SpotifyTrackPage(
         val items: List<SpotifyTrack>,
         val total: Int,
@@ -875,7 +782,6 @@ class SpotifyImportRepository @Inject constructor(
     companion object {
         /** The library playlist an import of Spotify's Liked Songs fills. */
         const val LIKED_SONGS_PLAYLIST_ID = "SPOTIFY_LIKED_SONGS"
-        private const val LIKED_FIRST_BATCH = 100
 
         private const val MAX_CONCURRENT_MATCHES = 4
         private const val MAX_CONCURRENT_SPOTIFY_COUNT_REQUESTS = 4
