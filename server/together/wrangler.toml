@@ -6,7 +6,7 @@ compatibility_date = "2024-09-23"
 
 [vars]
 # Where the invite page sends people who don't have Shiny yet.
-APP_DOWNLOAD_URL = "https://github.com/lastdaytheOG/Shiny/releases/download/v1.4.1/ShinyMusic-v1.4.1.apk"
+APP_DOWNLOAD_URL = "https://shinymusic.in/download"
 
 [[durable_objects.bindings]]
 name = "ROOMS"
