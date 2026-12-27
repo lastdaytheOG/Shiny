@@ -263,8 +263,7 @@ fun LiquidQueuePane(
 
     fun play(window: Timeline.Window) {
         if (!enabled || listState.isScrollInProgress || reorderState.isAnyItemDragging) return
-        playerConnection.player.seekToDefaultPosition(window.firstPeriodIndex)
-        playerConnection.player.playWhenReady = true
+        playerConnection.playQueueItem(window.firstPeriodIndex)
     }
 
     // A swipe acts on the song by its identity, looked up in the live queue at the moment
@@ -327,8 +326,8 @@ fun LiquidQueuePane(
                 repeatMode = repeatMode,
                 autoplay = autoplayOn,
                 compact = compact,
-                onShuffle = { if (enabled) playerConnection.player.shuffleModeEnabled = !shuffle },
-                onRepeat = { if (enabled) playerConnection.player.repeatMode = nextRepeatMode(repeatMode) },
+                onShuffle = { if (enabled) playerConnection.setShuffle(!shuffle) },
+                onRepeat = { if (enabled) playerConnection.setRepeat(nextRepeatMode(repeatMode)) },
                 onAutoplay = {
                     if (enabled) setAutoplay(playerConnection.service.toggleAutoplay())
                 },

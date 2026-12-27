@@ -76,10 +76,10 @@ internal fun PlayerMoreMenu(expanded: Boolean, onDismiss: () -> Unit, onOtherMen
                 } else {
                     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         PlaybackToggle("Shuffle", Icons.Rounded.Shuffle, shuffle, ms) {
-                            connection.player.shuffleModeEnabled = it
+                            connection.setShuffle(it)
                         }
                         PlaybackToggle("Repeat", Icons.Rounded.RepeatOne, repeatMode == Player.REPEAT_MODE_ONE, ms) {
-                            connection.player.repeatMode = if (it) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                            connection.setRepeat(if (it) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF)
                         }
                     }
                     if (timer != null) {

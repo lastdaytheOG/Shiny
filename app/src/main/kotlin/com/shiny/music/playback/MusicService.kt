@@ -846,7 +846,7 @@ class MusicService :
     // the verified stream, with a short rebuffer at the current timestamp.
     fun playPreparedFlacNow(id: String) {
         val current = player
-        if (current.currentMediaItem?.mediaId != id || isCrossfading.value || together.isFollowing ||
+        if (current.currentMediaItem?.mediaId != id || isCrossfading.value || together.state.value.active ||
             handoff?.isActive == true || playbackQuality.value?.status?.canReuseMatch != true ||
             lossless.prepared(id) == null || !lossless.canStream()
         ) return
@@ -872,7 +872,7 @@ class MusicService :
         val settings = old.playbackParameters
         fun valid() = isRunning && player === old && old.currentMediaItem?.mediaId == id &&
             old.currentMediaItemIndex == index && old.isPlaying && !isCrossfading.value &&
-            !together.isFollowing && prebuffered == null && (aacOnly || !automatic || autoLossless) &&
+            !together.state.value.active && prebuffered == null && (aacOnly || !automatic || autoLossless) &&
             old.playbackParameters == settings && old.duration - old.currentPosition > 8_000 &&
             (sleepTimer.triggerTime < 0 || sleepTimer.triggerTime - System.currentTimeMillis() > 10_000) &&
             if (aacOnly) {
@@ -2201,6 +2201,7 @@ class MusicService :
             return
         }
 
+        together.onQueueReplacing(player)
         restoredQueueAwaitingPrepare = false
         queuePageLoadJob?.cancel()
         queuePageLoadJob = null
@@ -2292,6 +2293,7 @@ class MusicService :
                 queueLoadsInFlight--
 
                 if (isActive && generation == playQueueGeneration) {
+                    together.onQueueReplaced()
                     loadQueuePageIfRunningLow()
                     continueWhenRunningOut()
                 }
@@ -2312,7 +2314,7 @@ class MusicService :
     private fun autoplayAllowed() = canAutoplay(cachedAutoLoadMore, together.isFollowing, player.repeatMode)
 
     private fun queuePageAllowed(queue: Queue = currentQueue) =
-        canLoadQueuePage(queue.hasNextPage(), queue.pagesAreSource, autoplayAllowed())
+        !together.isFollowing && canLoadQueuePage(queue.hasNextPage(), queue.pagesAreSource, autoplayAllowed())
 
     private fun updateQueuePageStatus(
         queue: Queue = currentQueue,
@@ -2354,6 +2356,7 @@ class MusicService :
         val source = queue.pagesAreSource
         val generation = playQueueGeneration
         updateQueuePageStatus(queue, loading = true)
+        fun wanted() = generation == playQueueGeneration && queue === currentQueue && !together.isFollowing
         queuePageLoadJob = scope.launch(SilentHandler) {
             var appended = false
             try {
@@ -2362,10 +2365,10 @@ class MusicService :
                         .filterExplicit(cachedHideExplicit)
                         .filterVideoSongs(cachedHideVideoSongsEffective)
                 }
-                if (generation != playQueueGeneration || queue !== currentQueue) return@launch
+                if (!wanted()) return@launch
                 if (source || autoplayAllowed()) {
                     val items = if (source) page else personalise(page.filter { it.mediaId !in queuedMediaIds() }, upNextSurface(), queue = queue)
-                    if (generation != playQueueGeneration || queue !== currentQueue) return@launch
+                    if (!wanted()) return@launch
                     if (!source && !autoplayAllowed()) return@launch
                     if (!source) items.mapTo(autoplayAdded) { it.mediaId }
                     appendToQueue(items, if (source) ShufflePlacement.Mixed else ShufflePlacement.End)
@@ -2885,6 +2888,36 @@ class MusicService :
         removeQueuedDuplicatesOf(items)
         appendToQueue(items, ShufflePlacement.End)
         player.prepare()
+    }
+
+    fun addSessionPicks(items: List<MediaItem>, slot: Int) {
+        if (items.isEmpty() || player.mediaItemCount == 0) return
+        items.forEach { autoplayAdded -= it.mediaId }
+        val current = player.currentMediaItemIndex
+        if (!player.shuffleModeEnabled) {
+            insertIntoQueue(current + 1 + slot, items, ShufflePlacement.Next)
+            return
+        }
+        val from = player.mediaItemCount
+        insertIntoQueue(from, items, ShufflePlacement.Next)
+        if (slot > 0) {
+            repeat(items.size) { offset ->
+                setPlayOrder(playOrderWithMoved(currentPlayOrder(), current, from + offset, slot + items.size - 1))
+            }
+        }
+    }
+
+    fun leaveSourceQueue() = detachFromSourceQueue()
+
+    fun playSharedRecording() {
+        val current = player
+        if (playbackQuality.value?.let { it.online && it.id == current.currentMediaItem?.mediaId } != true) return
+        handoff?.cancel()
+        val index = current.currentMediaItemIndex
+        val position = current.currentPosition.coerceAtLeast(0)
+        current.stop()
+        current.seekTo(index, position)
+        current.prepare()
     }
 
     fun replaceQueueItem(oldId: String, newItem: MediaItem, playIfCurrent: Boolean = false): Boolean {
@@ -4398,6 +4431,7 @@ class MusicService :
             selected,
             saavnFallback = jioSaavn::ready,
             saavnCanStream = jioSaavn::canStream,
+            sharedRecording = { together.state.value.active },
         )
     }
 

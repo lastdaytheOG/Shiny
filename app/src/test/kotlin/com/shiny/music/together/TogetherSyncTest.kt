@@ -43,16 +43,17 @@ class TogetherSyncTest {
 
     @Test
     fun `small drift bends the speed, large drift jumps`() {
-        assertEquals(TogetherSyncPolicy.Correction.None, TogetherSyncPolicy.correction(actualMs = 10_020, expectedMs = 10_000))
+        assertEquals(TogetherSyncPolicy.Step.Hold, TogetherSyncPolicy.step(20))
 
-        val ahead = TogetherSyncPolicy.correction(actualMs = 10_300, expectedMs = 10_000)
-        assertTrue(ahead is TogetherSyncPolicy.Correction.Rate && ahead.speed < 1f && ahead.speed >= 0.95f)
+        val ahead = TogetherSyncPolicy.step(300) as TogetherSyncPolicy.Step.Bend
+        assertTrue(ahead.factor < 1f && ahead.factor >= 0.95f)
+        assertEquals(300.0, (1f - ahead.factor).toDouble() * ahead.forMs, 2.0)
 
-        val behind = TogetherSyncPolicy.correction(actualMs = 9_700, expectedMs = 10_000)
-        assertTrue(behind is TogetherSyncPolicy.Correction.Rate && behind.speed > 1f && behind.speed <= 1.05f)
+        val behind = TogetherSyncPolicy.step(-300) as TogetherSyncPolicy.Step.Bend
+        assertTrue(behind.factor > 1f && behind.factor <= 1.05f)
 
-        val far = TogetherSyncPolicy.correction(actualMs = 4_000, expectedMs = 10_000)
-        assertEquals(TogetherSyncPolicy.Correction.Seek(10_000 + TogetherSyncPolicy.SeekLeadMs), far)
+        assertEquals(TogetherSyncPolicy.Step.Jump, TogetherSyncPolicy.step(-6_000))
+        assertEquals(TogetherSyncPolicy.Step.Jump, TogetherSyncPolicy.step(300, justStarted = true))
     }
 
     @Test

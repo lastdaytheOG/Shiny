@@ -262,13 +262,48 @@ class PlayerConnection(
 
     fun loadMoreQueuePage() = service.loadMoreQueuePage()
 
-    fun moveUpcoming(mediaIndex: Int, toUpcomingSlot: Int) = service.moveUpcoming(mediaIndex, toUpcomingSlot)
+    fun playQueueItem(mediaIndex: Int) {
+        if (gate?.interceptQueueEdit(QueueEdit.Play(mediaIndex)) == true) return
+        player.seekToDefaultPosition(mediaIndex)
+        if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) player.prepare()
+        player.playWhenReady = true
+    }
 
-    fun playQueueItemNext(mediaIndex: Int) = service.playQueueItemNext(mediaIndex)
+    fun moveUpcoming(mediaIndex: Int, toUpcomingSlot: Int) {
+        if (gate?.interceptQueueEdit(QueueEdit.Move(mediaIndex)) == true) return
+        service.moveUpcoming(mediaIndex, toUpcomingSlot)
+    }
 
-    fun removeQueueItem(mediaIndex: Int) = service.removeQueueItem(mediaIndex)
+    fun playQueueItemNext(mediaIndex: Int) {
+        if (gate?.interceptQueueEdit(QueueEdit.PlayNext(mediaIndex)) == true) return
+        service.playQueueItemNext(mediaIndex)
+    }
 
-    fun clearUpcoming() = service.clearUpcoming()
+    fun removeQueueItem(mediaIndex: Int) {
+        if (gate?.interceptQueueEdit(QueueEdit.Remove(mediaIndex)) == true) return
+        service.removeQueueItem(mediaIndex)
+    }
+
+    fun removeQueueItems(mediaIndices: List<Int>) {
+        mediaIndices.sortedDescending()
+            .filterNot { gate?.interceptQueueEdit(QueueEdit.Remove(it)) == true }
+            .forEach(player::removeMediaItem)
+    }
+
+    fun clearUpcoming() {
+        if (gate?.interceptQueueEdit(QueueEdit.Clear) == true) return
+        service.clearUpcoming()
+    }
+
+    fun setShuffle(on: Boolean) {
+        if (gate?.interceptTransport(TransportAction.Mode) == true) return
+        player.shuffleModeEnabled = on
+    }
+
+    fun setRepeat(mode: Int) {
+        if (gate?.interceptTransport(TransportAction.Mode) == true) return
+        player.repeatMode = mode
+    }
 
     fun undoQueueEdit(id: Long) = service.undoQueueEdit(id)
 

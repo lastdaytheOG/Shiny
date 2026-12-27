@@ -211,7 +211,7 @@ fun CoverRing(
                             }
                         }
                         if (scrubbing && state.scrubMs >= 0L) {
-                            connection.player.seekTo(state.scrubMs.coerceIn(0L, duration))
+                            connection.seekTo(state.scrubMs.coerceIn(0L, duration))
                         }
                         state.letGo(ReleasePeekMs)
                         scope.launch {

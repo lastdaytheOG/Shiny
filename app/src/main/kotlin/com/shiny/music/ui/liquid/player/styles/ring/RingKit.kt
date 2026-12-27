@@ -326,7 +326,7 @@ fun BoxScope.StyleMenu(
             if (onQueue != null) add(MenuItem("Queue", Icons.AutoMirrored.Rounded.QueueMusic, active = queueActive) { onOpenChange(false); onQueue() })
             if (connection != null) {
                 add(MenuItem("Shuffle", Icons.Rounded.Shuffle, active = shuffle) {
-                    connection.player.shuffleModeEnabled = !connection.player.shuffleModeEnabled
+                    connection.setShuffle(!shuffle)
                 })
                 if (showRepeat) {
                     add(
@@ -335,11 +335,13 @@ fun BoxScope.StyleMenu(
                             icon = if (repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                             active = repeat != Player.REPEAT_MODE_OFF,
                         ) {
-                            connection.player.repeatMode = when (connection.player.repeatMode) {
-                                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                                else -> Player.REPEAT_MODE_OFF
-                            }
+                            connection.setRepeat(
+                                when (repeat) {
+                                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                                    else -> Player.REPEAT_MODE_OFF
+                                }
+                            )
                         }
                     )
                 }

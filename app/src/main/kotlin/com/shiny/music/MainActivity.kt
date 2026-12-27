@@ -1419,6 +1419,8 @@ class MainActivity : ComponentActivity() {
 
                     com.shiny.music.export.RingtoneStudioHost()
 
+                    com.shiny.music.ui.liquid.together.TogetherNotices(together)
+
                     sharedSong?.let { song ->
                         playerConnection?.let {
                             Dialog(

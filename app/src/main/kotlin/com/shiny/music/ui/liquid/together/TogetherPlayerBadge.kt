@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddReaction
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,7 +31,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.shiny.music.R
 import com.shiny.music.together.TogetherSession
 import com.shiny.music.ui.liquid.GlassCapsule
@@ -81,7 +84,12 @@ fun TogetherPlayerBadge(
                 contentPadding = PaddingValues(0.dp),
                 modifier = Modifier.size(36.dp),
             ) {
-                Text(if (reacting) "✕" else "🔥", fontSize = if (reacting) 15.sp else 17.sp, color = Color.White)
+                Icon(
+                    if (reacting) Icons.Rounded.Close else Icons.Rounded.AddReaction,
+                    stringResource(R.string.together_react),
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
         AnimatedVisibility(
@@ -96,7 +104,6 @@ fun TogetherPlayerBadge(
             ) {
                 ReactionBar(
                     onReact = session::react,
-                    keyColor = Color.White.copy(alpha = 0.10f),
                     keySize = 36.dp,
                 )
             }

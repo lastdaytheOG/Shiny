@@ -1,6 +1,7 @@
 package com.shiny.music.together
 
 import android.content.Context
+import android.os.SystemClock
 import com.shiny.music.BuildConfig
 import com.shiny.music.constants.TogetherServerUrlKey
 import com.shiny.music.utils.dataStore
@@ -118,6 +119,8 @@ class TogetherSocket(
     @Volatile private var url: String? = null
     @Volatile private var wanted = false
     @Volatile private var opened = false
+    @Volatile private var lastPongAt = 0L
+    private var probeJob: Job? = null
     private var attempts = 0
     private var everOpened = false
     private var retryJob: Job? = null
@@ -141,10 +144,38 @@ class TogetherSocket(
         wanted = false
         retryJob?.cancel()
         pingJob?.cancel()
+        probeJob?.cancel()
         socket?.close(code, null)
         socket = null
         opened = false
     }
+
+    fun wake() {
+        if (!wanted) return
+        val current = socket
+        if (!opened || current == null) {
+            if (retryJob?.isActive == true) {
+                retryJob?.cancel()
+                attempts = 0
+                connect()
+            }
+            return
+        }
+        probeJob?.cancel()
+        probeJob = scope.launch { checkAlive(current, 4_000) }
+    }
+
+    private suspend fun checkAlive(webSocket: WebSocket, withinMs: Long) {
+        val sentAt = SystemClock.elapsedRealtime()
+        webSocket.send(ping())
+        delay(withinMs)
+        if (webSocket === socket && opened && lastPongAt < sentAt) webSocket.cancel()
+    }
+
+    private fun ping() = buildJsonObject {
+        put("t", "ping")
+        put("c", SystemClock.elapsedRealtime())
+    }.toString()
 
     fun send(message: JsonObject): Boolean = socket?.takeIf { opened }?.send(message.toString()) ?: false
 
@@ -172,7 +203,8 @@ class TogetherSocket(
             if (type == "pong") {
                 val sent = body["c"]?.jsonPrimitive?.long ?: return
                 val server = body["s"]?.jsonPrimitive?.long ?: return
-                clock.onPong(sent, server, System.currentTimeMillis())
+                clock.onPong(sent, server, SystemClock.elapsedRealtime())
+                lastPongAt = SystemClock.elapsedRealtime()
                 // A connection that answers is a good one; later drops start the backoff over.
                 attempts = 0
                 return
@@ -220,14 +252,13 @@ class TogetherSocket(
     private fun startPings(webSocket: WebSocket) {
         pingJob?.cancel()
         pingJob = scope.launch {
-            var sent = 0
+            repeat(5) {
+                webSocket.send(ping())
+                delay(250)
+            }
             while (isActive && webSocket === socket && opened) {
-                webSocket.send(buildJsonObject {
-                    put("t", "ping")
-                    put("c", System.currentTimeMillis())
-                }.toString())
-                sent++
-                delay(if (sent < 5) 250L else 10_000L)
+                checkAlive(webSocket, 7_000)
+                delay(3_000)
             }
         }
     }

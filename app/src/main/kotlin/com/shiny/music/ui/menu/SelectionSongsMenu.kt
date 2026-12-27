@@ -641,14 +641,8 @@ fun SelectionMediaMetadataMenu(
                                 },
                                 onClick = {
                                     onDismiss()
-                                    var i = 0
-                                    currentItems.forEach { cur ->
-                                        if (playerConnection.player.availableCommands.contains(
-                                                Player.COMMAND_CHANGE_MEDIA_ITEMS
-                                            )
-                                        ) {
-                                            playerConnection.player.removeMediaItem(cur.firstPeriodIndex - i++)
-                                        }
+                                    if (playerConnection.player.availableCommands.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS)) {
+                                        playerConnection.removeQueueItems(currentItems.map { it.firstPeriodIndex })
                                     }
                                     clearAction()
                                 }

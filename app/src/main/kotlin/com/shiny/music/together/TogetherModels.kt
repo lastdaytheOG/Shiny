@@ -52,6 +52,7 @@ data class TogetherPlayback(
     val positionMs: Long = 0,
     val at: Long = 0,
     val rate: Float = 1f,
+    val pitch: Float? = null,
 )
 
 @Serializable

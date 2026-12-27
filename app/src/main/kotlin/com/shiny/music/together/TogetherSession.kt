@@ -7,6 +7,8 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.exoplayer.ExoPlayer
 import com.shiny.music.R
 import com.shiny.music.constants.AccountNameKey
 import com.shiny.music.constants.ListenTogetherUsernameKey
@@ -22,6 +24,7 @@ import com.shiny.music.extensions.toMediaItem
 import com.shiny.music.models.MediaMetadata
 import com.shiny.music.playback.PlaybackGate
 import com.shiny.music.playback.PlayerConnection
+import com.shiny.music.playback.QueueEdit
 import com.shiny.music.playback.TransportAction
 import com.shiny.music.playback.queues.ListQueue
 import com.shiny.music.playback.queues.Queue
@@ -103,6 +106,7 @@ class TogetherSession @Inject constructor(
         val driftMs: Long? = null,
         val unreadChat: Int = 0,
         val inviteUrl: String? = null,
+        val pickedBy: String? = null,
     ) {
         val isLive: Boolean get() = phase == Phase.Live && room != null
         val isHost: Boolean get() = isLive && room?.hostId == meId
@@ -153,17 +157,27 @@ class TogetherSession @Inject constructor(
     private var base: String? = null
     private var joinFailures = 0
 
-    /** Who added each song the host's player holds, by track id. */
     private val attribution = HashMap<String, TogetherPerson>()
+    private val credits = HashMap<String, String>()
+    private var carriedPicks: List<MediaItem> = emptyList()
+    private var carriedAt = 0L
+    private val outbox = ArrayDeque<JsonObject>()
+    private val quietEchoes = HashMap<String, Long>()
+    private val guestAdds = LinkedHashMap<String, MutableList<String>>()
+    private var guestAddsJob: Job? = null
 
-    // Following
-    private var driftJob: Job? = null
-    private var applyingUntil = 0L
+    private class OwnQueue(val items: List<MediaItem>, val index: Int, val positionMs: Long, val title: String?)
+
+    private var ownQueue: OwnQueue? = null
+    private var followJob: Job? = null
+    private var follower: TogetherFollower? = null
+    private var wantPlaying = false
+    private var expectedSeekMs = C.TIME_UNSET
     private var savedParameters: PlaybackParameters? = null
     private var savedSkipSilence: Boolean? = null
-    private var loadingTrackId: String? = null
+    private var savedRepeat: Int? = null
+    private var savedShuffle: Boolean? = null
     private var failedTrackId: String? = null
-    private var loadStartedAt = 0L
     private var localNoticeFor: String? = null
 
     // Hosting
@@ -173,6 +187,8 @@ class TogetherSession @Inject constructor(
     private var publishQueueJob: Job? = null
     private var heartbeatJob: Job? = null
     private var lastPublishedQueue: List<Pair<String, String?>>? = null
+    private var resumeSavedAt = 0L
+    private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
 
     private var reactionKey = 0L
     var chatOpen = false
@@ -307,30 +323,33 @@ class TogetherSession @Inject constructor(
             notice(context.getString(R.string.together_notice_adding_off))
             return
         }
-        val shareable = songs.filter { isShareable(it.id) }.take(25)
         if (st.isHost) {
-            // The host's own picks go straight into the player; the queue publish tells the room.
-            val connection = playerConnection ?: return
             val me = TogetherPerson(id = st.meId, name = st.me?.name ?: displayName)
-            val items = shareable.map { song ->
-                attribution[song.id] = me
-                song.copy(suggestedBy = me.name).toMediaItem()
-            }
-            insertIntoHostQueue(items, next)
-            notice(
-                if (items.size == 1) context.getString(if (next) R.string.together_notice_added_next else R.string.together_notice_added, shareable.first().title)
-                else context.getString(R.string.together_notice_added_many, items.size)
-            )
-            publishQueueSoon()
+            place(songs.map { it.copy(suggestedBy = me.name).toMediaItem() }, next, me)
+            notice(addedNotice(songs, next))
             return
         }
-        shareable.forEach { song ->
-            send("add") {
+        val shareable = songs.filter { isShareable(it.id) }.take(MaxGuestAdd)
+        if (shareable.isEmpty()) {
+            notice(context.getString(R.string.together_notice_only_here))
+            return
+        }
+        if (shareable.size > 1) {
+            val until = SystemClock.elapsedRealtime() + 20_000
+            shareable.forEach { quietEchoes[it.id] = until }
+            notice(addedNotice(shareable, next))
+        }
+        (if (next) shareable.asReversed() else shareable).forEach { song ->
+            sendOrKeep("add") {
                 put("track", song.toTogetherTrack().toJson())
                 put("next", next)
             }
         }
     }
+
+    private fun addedNotice(songs: List<MediaMetadata>, next: Boolean): String =
+        if (songs.size == 1) context.getString(if (next) R.string.together_notice_added_next else R.string.together_notice_added, songs.first().title)
+        else context.getString(R.string.together_notice_added_many, songs.size)
 
     /**
      * Plays [song] for the whole room now, for the host or a guest the host lets drive. What
@@ -344,23 +363,16 @@ class TogetherSession @Inject constructor(
             add(listOf(song), next = true)
             return
         }
-        if (!isShareable(song.id)) return
+        if (!st.isHost && !isShareable(song.id)) {
+            notice(context.getString(R.string.together_notice_only_here))
+            return
+        }
         if (st.isHost) {
-            val connection = playerConnection ?: return
-            val player = connection.player
+            val player = playerConnection?.player ?: return
             val me = TogetherPerson(id = st.meId, name = st.me?.name ?: displayName)
-            attribution[song.id] = me
-            val item = song.copy(suggestedBy = me.name).toMediaItem()
-            if (player.mediaItemCount == 0) {
-                connection.playQueue(ListQueue(title = context.getString(R.string.listen_together), items = listOf(item)))
-            } else {
-                // Straight into the player, as with every host pick (see insertIntoHostQueue).
-                val at = (player.currentMediaItemIndex + 1).coerceAtMost(player.mediaItemCount)
-                player.addMediaItem(at, item)
-                player.seekTo(at, 0L)
-                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) player.prepare()
-                player.playWhenReady = true
-            }
+            val empty = player.mediaItemCount == 0
+            place(listOf(song.copy(suggestedBy = me.name).toMediaItem()), next = true, by = me)
+            if (!empty) applyControl("next", null)
             notice(context.getString(R.string.together_notice_playing, song.title))
             publishQueueSoon()
             return
@@ -380,9 +392,9 @@ class TogetherSession @Inject constructor(
     /** A guest's play-now pick, so its "added" echo says it is playing rather than next. */
     private var playingNowId: String? = null
 
-    fun remove(item: TogetherQueueItem) = send("remove") { put("uid", item.uid) }
+    fun remove(item: TogetherQueueItem) = sendOrKeep("remove") { put("uid", item.uid) }
 
-    fun vote(trackId: String, on: Boolean) = send("vote") {
+    fun vote(trackId: String, on: Boolean) = sendOrKeep("vote") {
         put("trackId", trackId)
         put("on", on)
     }
@@ -397,7 +409,7 @@ class TogetherSession @Inject constructor(
     fun chat(text: String, replyTo: TogetherChatMessage? = null) {
         val clean = text.trim()
         if (clean.isEmpty()) return
-        send("chat") {
+        sendOrKeep("chat") {
             put("text", clean.take(500))
             if (replyTo != null) put("replyTo", buildJsonObject {
                 put("id", replyTo.id)
@@ -428,7 +440,7 @@ class TogetherSession @Inject constructor(
     /** A following guest who paused on their own jumps back to where the room is. */
     fun catchUp() {
         _state.update { it.copy(locallyPaused = false) }
-        driftTick(force = true)
+        refollow(justStarted = true)
     }
 
     fun approve(id: String) {
@@ -486,7 +498,40 @@ class TogetherSession @Inject constructor(
         val st = _state.value
         if (st.isHost) becomeHost(announce = false)
         else if (st.following) startFollowing()
-        if (!st.active) resumeIfRecent()
+        if (st.active) socket.wake() else resumeIfRecent()
+    }
+
+    fun onQueueReplacing(player: Player) {
+        if (!_state.value.isHost || player.mediaItemCount == 0) return
+        val picks = upcoming(player).map { it.mediaItem }.filter { it.isPick() }
+        carriedPicks = (carriedPicks + picks).distinctBy { it.mediaId }
+        carriedAt = SystemClock.elapsedRealtime()
+    }
+
+    fun onQueueReplaced() {
+        val picks = carriedPicks
+        carriedPicks = emptyList()
+        if (!_state.value.isHost) return
+        val player = playerConnection?.player ?: return
+        val now = player.currentMediaItem?.mediaId
+        val back = picks.filter { it.mediaId != now }
+        if (back.isNotEmpty() && player.mediaItemCount > 0) {
+            val ids = back.mapTo(HashSet()) { it.mediaId }
+            removeUpcoming(player, upcoming(player).indices.filter { upcoming(player)[it].mediaItem.mediaId in ids })
+            playerConnection?.service?.addSessionPicks(back, 0)
+        }
+        publishQueueSoon()
+    }
+
+    private fun MediaItem.isPick() = mediaId in attribution || metadata?.suggestedBy != null
+
+    private fun upcoming(player: Player): List<Timeline.Window> =
+        player.getQueueWindows().drop(player.getCurrentQueueIndex() + 1)
+
+    private fun removeUpcoming(player: Player, slots: List<Int>) {
+        if (slots.isEmpty()) return
+        val windows = upcoming(player)
+        slots.map { windows[it].firstPeriodIndex }.sortedDescending().forEach(player::removeMediaItem)
     }
 
     /** True while this phone follows the room, so the service's own queue top-ups stay out. */
@@ -498,7 +543,7 @@ class TogetherSession @Inject constructor(
         if (!_state.value.following || mediaId == null) return
         if (mediaId == _state.value.room?.playback?.track?.id) {
             failedTrackId = mediaId
-            loadingTrackId = null
+            refollow(justStarted = false)
         }
     }
 
@@ -510,14 +555,46 @@ class TogetherSession @Inject constructor(
             val song = queue.preloadItem ?: runCatching {
                 withContext(Dispatchers.IO) { queue.getInitialStatus() }
             }.getOrNull()?.let { status -> status.items.getOrNull(status.mediaItemIndex)?.metadata }
-            if (song != null) add(listOf(song), next = false)
+            if (song == null) return@launch
+            if (_state.value.canControl) playNow(song) else add(listOf(song), next = false)
         }
         return true
     }
 
     override fun interceptEnqueue(items: List<MediaItem>, next: Boolean): Boolean {
-        if (!_state.value.isGuest) return false
-        add(items.mapNotNull { it.metadata }, next)
+        val st = _state.value
+        if (!st.isLive) return false
+        val songs = items.mapNotNull { it.metadata }
+        if (st.isHost) {
+            val me = TogetherPerson(id = st.meId, name = st.me?.name ?: displayName)
+            place(songs.map { it.copy(suggestedBy = me.name).toMediaItem() }, next, me)
+        } else {
+            add(songs, next)
+        }
+        return true
+    }
+
+    override fun interceptQueueEdit(edit: QueueEdit): Boolean {
+        val st = _state.value
+        if (!st.following) return false
+        val player = playerConnection?.player ?: return true
+        fun song(index: Int) = index.takeIf { it in 0 until player.mediaItemCount }?.let { player.getMediaItemAt(it) }
+        when (edit) {
+            is QueueEdit.Play -> {
+                if (edit.index == player.currentMediaItemIndex) return true
+                if (st.canControl) song(edit.index)?.metadata?.let(::playNow)
+                else notice(context.getString(R.string.together_notice_vote_skip))
+            }
+            is QueueEdit.PlayNext -> song(edit.index)?.metadata?.let { add(listOf(it), next = true) }
+            is QueueEdit.Remove -> {
+                val id = song(edit.index)?.mediaId ?: return true
+                val copies = st.room?.queue.orEmpty().filter { it.track.id == id }
+                val item = copies.firstOrNull { it.addedBy?.id != null && it.addedBy.id == st.meId } ?: copies.firstOrNull() ?: return true
+                if (item.addedBy?.id != null && item.addedBy.id == st.meId) remove(item)
+                else notice(context.getString(R.string.together_notice_not_yours))
+            }
+            is QueueEdit.Move, QueueEdit.Clear -> notice(context.getString(R.string.together_notice_host_queue))
+        }
         return true
     }
 
@@ -529,6 +606,10 @@ class TogetherSession @Inject constructor(
             notice(context.getString(R.string.together_notice_radio))
             return true
         }
+        if (action == TransportAction.Mode) {
+            notice(context.getString(R.string.together_notice_host_queue))
+            return true
+        }
         if (st.canControl) {
             val playing = st.room?.playback?.playing == true
             when (action) {
@@ -538,7 +619,7 @@ class TogetherSession @Inject constructor(
                 TransportAction.Seek -> control("seek", positionMs)
                 TransportAction.Next -> control("next")
                 TransportAction.Previous -> control("prev")
-                TransportAction.Radio -> Unit
+                TransportAction.Radio, TransportAction.Mode -> Unit
             }
             return true
         }
@@ -558,12 +639,13 @@ class TogetherSession @Inject constructor(
     /** A following guest steps out for a moment; the room plays on. */
     fun pauseForMe() {
         _state.update { it.copy(locallyPaused = true) }
-        applying { playerConnection?.player?.playWhenReady = false }
-        setRate(1f)
+        refollow(justStarted = false)
     }
 
     private fun connect(server: String, code: String) {
         clock.reset()
+        outbox.clear()
+        watchNetwork()
         socket.hello = ::helloFrame
         socket.open(TogetherServer.socketUrl(server, code))
     }
@@ -619,12 +701,13 @@ class TogetherSession @Inject constructor(
             "room" -> onRoom(body)
             "playback" -> {
                 val playback = body.decode("playback", TogetherPlayback.serializer()) ?: return
-                updateRoom { it.copy(playback = playback) }
-                if (_state.value.following) applyPlayback()
+                onPlayback(playback)
             }
             "queue" -> {
                 val queue = body.decode("queue", ListSerializer(TogetherQueueItem.serializer())) ?: return
-                updateRoom { it.copy(queue = queue) }
+                val arranged = TogetherQueue.arranged(queue)
+                rememberCredits(arranged)
+                updateRoom { it.copy(queue = arranged) }
                 if (_state.value.following) mirrorQueue()
             }
             "votes" -> {
@@ -673,11 +756,13 @@ class TogetherSession @Inject constructor(
                 val track = body["track"]?.jsonObject
                 val title = track?.get("title")?.jsonPrimitive?.contentOrNull ?: return
                 val next = body["next"]?.jsonPrimitive?.booleanOrNull == true
-                if (next && track["id"]?.jsonPrimitive?.contentOrNull == playingNowId) {
+                val id = track["id"]?.jsonPrimitive?.contentOrNull
+                if (next && id == playingNowId) {
                     playingNowId = null
                     notice(context.getString(R.string.together_notice_playing, title))
                     return
                 }
+                if ((quietEchoes.remove(id) ?: 0L) > SystemClock.elapsedRealtime()) return
                 notice(context.getString(if (next) R.string.together_notice_added_next else R.string.together_notice_added, title))
             }
             "request" -> {
@@ -704,16 +789,20 @@ class TogetherSession @Inject constructor(
     private fun onWelcome(body: JsonObject) {
         val you = body["you"]?.jsonObject ?: return
         val room = body.decode("room", TogetherRoom.serializer()) ?: return
-        body["s"]?.jsonPrimitive?.longOrNull?.let { clock.seed(it, System.currentTimeMillis()) }
+        body["s"]?.jsonPrimitive?.longOrNull?.let { clock.seed(it, SystemClock.elapsedRealtime()) }
         token = you.str("token")
         val meId = you.str("id")
         val wasHost = _state.value.isHost
+        val wasGuest = _state.value.isGuest
+        val wasFollowing = _state.value.following
+        rememberCredits(room.queue)
         val firstWelcome = _state.value.phase != Phase.Live
         _state.update {
             it.copy(
                 phase = Phase.Live,
                 code = room.code,
-                room = room,
+                room = room.copy(queue = TogetherQueue.arranged(room.queue)),
+                pickedBy = room.playback?.track?.id?.let(credits::get) ?: it.pickedBy,
                 meId = meId,
                 reconnecting = false,
                 waitingFor = null,
@@ -723,8 +812,13 @@ class TogetherSession @Inject constructor(
         }
         saveResume()
         val st = _state.value
-        if (st.isHost) becomeHost(announce = !firstWelcome && !wasHost)
-        else becomeGuest()
+        if (st.isHost) {
+            if (wasGuest) adoptRoom(wasFollowing)
+            becomeHost(announce = !firstWelcome && !wasHost)
+        } else {
+            becomeGuest()
+        }
+        while (outbox.isNotEmpty()) socket.send(outbox.removeFirst())
         if (st.isHost) st.room?.requests?.forEach { notifications.showRequest(it.id, it.name) }
     }
 
@@ -745,9 +839,13 @@ class TogetherSession @Inject constructor(
             )
         }
         val after = _state.value
-        if (!before.isHost && after.isHost) becomeHost(announce = true)
+        if (!before.isHost && after.isHost) {
+            adoptRoom(before.following)
+            becomeHost(announce = true)
+        }
         else if (before.isHost && !after.isHost) becomeGuest()
         else if (after.isHost && settings != null && settings.votesReorder && before.room?.settings?.votesReorder == false) reorderByVotes()
+        if (after.isHost && after.listeners > before.listeners) startHeartbeat()
         // Requests the host already dealt with elsewhere leave the shade too.
         val gone = before.room?.requests.orEmpty().map { it.id } - after.room?.requests.orEmpty().map { it.id }.toSet()
         gone.forEach(notifications::cancelRequest)
@@ -765,12 +863,19 @@ class TogetherSession @Inject constructor(
     }
 
     private fun finish(ending: Ending?) {
-        val wasFollowing = _state.value.following
         socket.close()
         socket.hello = null
+        unwatchNetwork()
         stopHosting()
+        val wasGuest = _state.value.isGuest
         stopFollowing(pause = false)
-        if (wasFollowing) restoreParameters()
+        if (wasGuest) returnOwnQueue()
+        ownQueue = null
+        credits.clear()
+        carriedPicks = emptyList()
+        outbox.clear()
+        quietEchoes.clear()
+        guestAdds.clear()
         notifications.cancelAll()
         clearResume()
         token = null
@@ -801,11 +906,10 @@ class TogetherSession @Inject constructor(
 
     private fun becomeHost(announce: Boolean) {
         stopFollowing(pause = false)
-        restoreParameters()
+        ownQueue = null
         val connection = playerConnection ?: return
+        connection.service.playSharedRecording()
         attachPlayerListeners(connection.player, asHost = true, asGuest = false)
-        // Everyone should see the same Up Next, in the order it will play.
-        if (connection.player.shuffleModeEnabled) connection.player.shuffleModeEnabled = false
         lastPublishedQueue = null
         publishBufferingTrue = false
         publishPlayback()
@@ -839,10 +943,16 @@ class TogetherSession @Inject constructor(
                     Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
                 )
             ) publishPlaybackSoon()
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) player.currentMediaItem?.let(::onHostSongStarts)
             if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) {
                 publishQueueSoon()
             }
         }
+    }
+
+    private fun onHostSongStarts(item: MediaItem) {
+        val by = attribution.remove(item.mediaId)?.name ?: item.metadata?.suggestedBy
+        _state.update { it.copy(pickedBy = by) }
     }
 
     private fun publishPlaybackSoon() {
@@ -853,9 +963,9 @@ class TogetherSession @Inject constructor(
             stalledBufferingJob = null
             publishBufferingTrue = false
         } else if (stalledBufferingJob?.isActive != true && !publishBufferingTrue) {
-            // Brief load/seek buffering shouldn't pause every guest; only report prolonged stalls.
+            val newSong = player?.currentMediaItem?.mediaId != _state.value.room?.playback?.track?.id
             stalledBufferingJob = scope.launch {
-                delay(800)
+                delay(if (newSong) 0L else 800L)
                 val current = playerConnection?.player ?: return@launch
                 if (_state.value.isHost && current.playbackState == Player.STATE_BUFFERING && current.playWhenReady) {
                     publishBufferingTrue = true
@@ -867,6 +977,7 @@ class TogetherSession @Inject constructor(
         publishPlaybackJob = scope.launch {
             delay(40)
             publishPlayback()
+            startHeartbeat()
         }
     }
 
@@ -881,15 +992,20 @@ class TogetherSession @Inject constructor(
     private fun startHeartbeat() {
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch {
+            delay(100)
             while (isActive) {
-                delay(5_000)
-                val player = playerConnection?.player ?: continue
-                if (_state.value.isHost && player.playWhenReady && player.playbackState == Player.STATE_READY) publishPlayback()
+                val st = _state.value
+                val player = playerConnection?.player
+                if (st.isHost && player != null && st.listeners > 1) {
+                    SessionPlayer(player).measure(::delay)?.let(::publishPlayback)
+                }
+                if (SystemClock.elapsedRealtime() - resumeSavedAt > 60_000) saveResume()
+                delay(4_000)
             }
         }
     }
 
-    private fun publishPlayback() {
+    private fun publishPlayback(measuredMs: Long? = null) {
         val st = _state.value
         if (!st.isHost) return
         val player = playerConnection?.player ?: return
@@ -904,11 +1020,11 @@ class TogetherSession @Inject constructor(
             track = track,
             playing = track != null && player.playWhenReady,
             buffering = player.playbackState == Player.STATE_BUFFERING && publishBufferingTrue,
-            positionMs = player.currentPosition.coerceAtLeast(0L),
+            positionMs = ((measuredMs ?: player.currentPosition) - latencyMs()).coerceAtLeast(0L),
             at = clock.serverNow(),
             rate = player.playbackParameters.speed,
         )
-        updateRoom { it.copy(playback = playback) }
+        updateRoom { it.withPlayback(playback) }
         send("playback") {
             put("track", track?.toJson() ?: kotlinx.serialization.json.JsonNull)
             put("playing", playback.playing)
@@ -916,15 +1032,21 @@ class TogetherSession @Inject constructor(
             put("positionMs", playback.positionMs)
             put("at", playback.at)
             put("rate", playback.rate)
+            put("pitch", player.playbackParameters.pitch)
         }
+    }
+
+    private fun TogetherRoom.withPlayback(playback: TogetherPlayback): TogetherRoom {
+        val id = playback.track?.id
+        if (id == this.playback?.track?.id) return copy(playback = playback)
+        return copy(playback = playback, votes = votes - setOfNotNull(id), skip = TogetherSkip(trackId = id, needed = skip.needed))
     }
 
     private fun publishQueue() {
         if (!_state.value.isHost) return
         val player = playerConnection?.player ?: return
-        val windows = player.getQueueWindows()
-        val current = player.getCurrentQueueIndex()
-        val upcoming = windows.drop(current + 1).take(100).mapNotNull { it.mediaItem.metadata }
+        if (carriedPicks.isNotEmpty() && SystemClock.elapsedRealtime() - carriedAt < 10_000) return
+        val upcoming = upcoming(player).take(100).mapNotNull { it.mediaItem.metadata }
         val signature = upcoming.map { it.id to attributionFor(it)?.name }
         if (signature == lastPublishedQueue) return
         lastPublishedQueue = signature
@@ -954,50 +1076,61 @@ class TogetherSession @Inject constructor(
         val track = body.decode("track", TogetherTrack.serializer()) ?: return
         val by = body.decode("addedBy", TogetherPerson.serializer())
         val next = body["next"]?.jsonPrimitive?.booleanOrNull == true
-        val connection = playerConnection ?: return
-        by?.let { attribution[track.id] = it }
-        insertIntoHostQueue(listOf(track.toMediaMetadata(addedBy = by?.name).toMediaItem()), next)
-        if (by != null && by.id != _state.value.meId) {
-            notice(context.getString(R.string.together_notice_guest_added, by.name, track.title))
-        }
-        publishQueueSoon()
+        val item = track.toMediaMetadata(addedBy = by?.name).toMediaItem()
+        place(listOf(item), next, by)
+        if (by != null && by.id != _state.value.meId) announceAdd(by.name, track.title)
     }
 
-    /**
-     * Straight into the player, never through the service's play-next: that one treats an
-     * unprepared player as empty and would replace the host's whole queue with the pick.
-     */
-    private fun insertIntoHostQueue(items: List<MediaItem>, next: Boolean) {
+    private fun announceAdd(name: String, title: String) {
+        guestAdds.getOrPut(name) { mutableListOf() } += title
+        guestAddsJob?.cancel()
+        guestAddsJob = scope.launch {
+            delay(400)
+            guestAdds.forEach { (who, titles) ->
+                notice(
+                    if (titles.size == 1) context.getString(R.string.together_notice_guest_added, who, titles[0])
+                    else context.getString(R.string.together_notice_guest_added_many, who, titles.size)
+                )
+            }
+            guestAdds.clear()
+        }
+    }
+
+    private fun place(items: List<MediaItem>, next: Boolean, by: TogetherPerson?) {
         val connection = playerConnection ?: return
         val player = connection.player
         if (items.isEmpty()) return
         if (player.mediaItemCount == 0) {
-            connection.playQueue(ListQueue(title = context.getString(R.string.listen_together), items = items))
+            by?.let { person -> items.drop(1).forEach { attribution[it.mediaId] = person } }
+            connection.service.playQueue(ListQueue(title = context.getString(R.string.listen_together), items = items))
             return
         }
-        val wasEnded = player.playbackState == Player.STATE_ENDED
-        val insertAt = if (next) (player.currentMediaItemIndex + 1).coerceAtMost(player.mediaItemCount) else player.mediaItemCount
-        if (next) {
-            player.addMediaItems(insertAt, items)
-        } else {
-            player.addMediaItems(items)
-        }
-        if (wasEnded) {
-            player.seekTo(insertAt, 0L)
+        val waiting = upcoming(player).map { it.mediaItem }
+        val picks = waiting.filter { it.isPick() }.mapTo(HashSet()) { it.mediaId }
+        val plan = TogetherQueue.place(waiting.map { it.mediaId }, picks::contains, items.map { it.mediaId }, next)
+        removeUpcoming(player, plan.removeSlots)
+        val adding = plan.add.map { id -> items.first { it.mediaId == id } }
+        by?.let { person -> plan.add.forEach { if (it !in picks) attribution[it] = person } }
+        val ended = player.playbackState == Player.STATE_ENDED
+        connection.service.addSessionPicks(adding, plan.slot)
+        if (ended && adding.isNotEmpty() && player.hasNextMediaItem()) {
+            player.seekToNextMediaItem()
             player.prepare()
             player.playWhenReady = true
         } else if (player.playbackState == Player.STATE_IDLE) {
             player.prepare()
         }
+        publishQueueSoon()
     }
 
     private fun onHostRemove(body: JsonObject) {
         if (!_state.value.isHost) return
         val trackId = body.str("trackId") ?: return
         val player = playerConnection?.player ?: return
-        val index = ((player.currentMediaItemIndex + 1) until player.mediaItemCount)
-            .firstOrNull { player.getMediaItemAt(it).mediaId == trackId } ?: return
-        player.removeMediaItem(index)
+        val slot = TogetherQueue.slotOf(upcoming(player).map { it.mediaItem.mediaId }, body.str("uid").orEmpty(), trackId)
+        if (slot < 0) return
+        attribution.remove(trackId)
+        removeUpcoming(player, listOf(slot))
         publishQueueSoon()
     }
 
@@ -1030,27 +1163,15 @@ class TogetherSession @Inject constructor(
         publishPlaybackSoon()
     }
 
-    /** Songs with votes move up, most first; everything else keeps its place. */
     private fun reorderByVotes() {
         val st = _state.value
         val room = st.room ?: return
         if (!st.isHost || !room.settings.votesReorder) return
-        val player = playerConnection?.player ?: return
-        if (player.shuffleModeEnabled) player.shuffleModeEnabled = false
-        val start = player.currentMediaItemIndex + 1
-        if (start <= 0 || start >= player.mediaItemCount) return
-        val ids = (start until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
-        val desired = ids.indices.sortedWith(
-            compareByDescending<Int> { room.votes[ids[it]]?.size ?: 0 }.thenBy { it }
-        )
-        if (desired == ids.indices.toList()) return
-        val order = ids.indices.toMutableList()
-        desired.forEachIndexed { target, original ->
-            val at = order.indexOf(original)
-            if (at != target) {
-                player.moveMediaItem(start + at, start + target)
-                order.add(target, order.removeAt(at))
-            }
+        val connection = playerConnection ?: return
+        val moves = TogetherQueue.voteMoves(upcoming(connection.player).map { it.mediaItem.mediaId }, room.votes)
+        if (moves.isEmpty()) return
+        moves.forEach { (from, to) ->
+            connection.service.moveUpcoming(upcoming(connection.player)[from].firstPeriodIndex, to)
         }
         publishQueueSoon()
     }
@@ -1060,263 +1181,358 @@ class TogetherSession @Inject constructor(
         if (_state.value.mode == MODE_PHONE) startFollowing() else stopFollowing(pause = true)
     }
 
+    private class SessionPlayer(
+        private val player: ExoPlayer,
+        private val pitch: () -> Float = { 1f },
+        private val matches: () -> Boolean = { true },
+        private val seek: (Long) -> Unit = {},
+    ) : FollowedPlayer {
+        override val nowMs: Long get() = SystemClock.elapsedRealtime()
+        override val positionMs: Long get() = player.currentPosition
+        override val steady: Boolean get() = player.isPlaying && matches()
+        override val rate: Float get() = player.playbackParameters.speed
+
+        override fun setRate(rate: Float) {
+            val current = player.playbackParameters
+            val wantedPitch = pitch()
+            if (abs(current.speed - rate) < 0.0005f && abs(current.pitch - wantedPitch) < 0.0005f) return
+            player.playbackParameters = PlaybackParameters(rate, wantedPitch)
+        }
+
+        override fun jumpTo(positionMs: Long) = seek(positionMs)
+    }
+
     private fun startFollowing() {
         val connection = playerConnection ?: return
         val player = connection.player
         if (savedParameters == null) savedParameters = player.playbackParameters
         if (savedSkipSilence == null) savedSkipSilence = player.skipSilenceEnabled
-        if (player.skipSilenceEnabled) applying { player.skipSilenceEnabled = false }
+        if (savedRepeat == null) savedRepeat = player.repeatMode
+        if (savedShuffle == null) savedShuffle = player.shuffleModeEnabled
+        if (ownQueue == null) {
+            ownQueue = OwnQueue(
+                items = List(player.mediaItemCount) { player.getMediaItemAt(it) },
+                index = player.currentMediaItemIndex,
+                positionMs = player.currentPosition.coerceAtLeast(0L),
+                title = connection.service.queueTitle,
+            )
+        }
+        player.skipSilenceEnabled = false
+        player.repeatMode = Player.REPEAT_MODE_OFF
+        player.shuffleModeEnabled = false
+        wantPlaying = player.playWhenReady
         attachPlayerListeners(player, asHost = false, asGuest = true)
         localNoticeFor = null
         failedTrackId = null
-        applyPlayback()
-        driftJob?.cancel()
-        driftJob = scope.launch {
-            while (isActive) {
-                val inSync = abs(_state.value.driftMs ?: Long.MAX_VALUE) <= TogetherSyncPolicy.InSyncMs
-                delay(if (inSync) 1_000L else 350L)
-                driftTick()
-            }
-        }
+        follower = newFollower(player)
+        refollow(justStarted = true)
     }
 
+    private fun newFollower(player: ExoPlayer) = TogetherFollower(
+        player = SessionPlayer(
+            player = player,
+            pitch = { _state.value.room?.playback?.pitch ?: 1f },
+            matches = { player.currentMediaItem?.mediaId == _state.value.room?.playback?.track?.id },
+            seek = { seekOwn(player, player.currentMediaItemIndex, it) },
+        ),
+        sleep = { delay(it) },
+        roomRate = { _state.value.room?.playback?.rate ?: 1f },
+        roomPosition = {
+            val playback = _state.value.room?.playback
+            val target = playback?.takeIf { it.moving }?.let(::targetPosition)
+            val length = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: Long.MAX_VALUE
+            target?.takeIf { it < length - 500 }
+        },
+        onDrift = { drift ->
+            Timber.tag(TAG).d("drift $drift ms (rtt ${clock.rttMs})")
+            _state.update { if (it.following) it.copy(driftMs = drift) else it }
+        },
+    )
+
+    private val TogetherPlayback.moving: Boolean get() = playing && !buffering
+
     private fun stopFollowing(pause: Boolean) {
-        driftJob?.cancel()
-        driftJob = null
-        loadingTrackId = null
+        followJob?.cancel()
+        followJob = null
+        follower = null
         failedTrackId = null
         val player = playerConnection?.player
         detachPlayerListeners()
         if (pause && player != null && player.currentMediaItem?.mediaId == _state.value.room?.playback?.track?.id) {
-            applying { player.playWhenReady = false }
+            player.playWhenReady = false
         }
         restoreParameters()
         _state.update { it.copy(driftMs = null) }
     }
 
     private fun restoreParameters() {
-        val saved = savedParameters
-        val restoreSilence = savedSkipSilence
+        val player = playerConnection?.player
+        if (player != null) {
+            savedParameters?.let { if (player.playbackParameters != it) player.playbackParameters = it }
+            savedSkipSilence?.let { player.skipSilenceEnabled = it }
+            savedRepeat?.let { player.repeatMode = it }
+            savedShuffle?.let { player.shuffleModeEnabled = it }
+        }
         savedParameters = null
         savedSkipSilence = null
-        playerConnection?.player?.let { player ->
-            if (saved != null && player.playbackParameters != saved) applying { player.playbackParameters = saved }
-            if (restoreSilence != null && player.skipSilenceEnabled != restoreSilence) applying { player.skipSilenceEnabled = restoreSilence }
+        savedRepeat = null
+        savedShuffle = null
+    }
+
+    private fun returnOwnQueue() {
+        val own = ownQueue ?: return
+        ownQueue = null
+        val connection = playerConnection ?: return
+        val player = connection.player
+        if (own.items.isEmpty()) return
+        val index = own.index.coerceIn(own.items.indices)
+        if (player.playWhenReady && player.mediaItemCount > 0 && player.playbackState != Player.STATE_ENDED) {
+            val at = player.currentMediaItemIndex
+            if (player.mediaItemCount > at + 1) player.removeMediaItems(at + 1, player.mediaItemCount)
+            if (at > 0) player.removeMediaItems(0, at)
+            player.addMediaItems(own.items.drop(index))
+            player.addMediaItems(0, own.items.take(index))
+        } else {
+            player.setMediaItems(own.items, index, own.positionMs)
+            player.playWhenReady = false
+            player.prepare()
+        }
+        connection.service.queueTitle = own.title
+    }
+
+    private fun adoptRoom(wasFollowing: Boolean) {
+        val room = _state.value.room ?: return
+        val connection = playerConnection ?: return
+        val player = connection.player
+        room.queue.forEach { item -> item.addedBy?.let { attribution[item.track.id] = it } }
+        val playback = room.playback
+        val track = playback?.track
+        stopFollowing(pause = false)
+        connection.service.leaveSourceQueue()
+        val onIt = wasFollowing && track != null && player.currentMediaItem?.mediaId == track.id
+        val aheadOfIt = wasFollowing && player.currentMediaItem?.mediaId in room.queue.map { it.track.id }
+        if (!onIt && !aheadOfIt) {
+            val songs = listOfNotNull(track?.takeIf { !it.local }?.toMediaMetadata(_state.value.pickedBy)?.toMediaItem()) + mirrorItems(room)
+            if (songs.isEmpty()) return
+            val start = if (track?.local == false && playback != null) targetPosition(playback).coerceAtLeast(0L) else 0L
+            player.setMediaItems(songs, 0, start)
+            player.prepare()
+        }
+        if (playback?.playing == true && connection.service.ensureAudioFocusForPlayback()) {
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            player.playWhenReady = true
+        }
+        _state.update { it.copy(locallyPaused = false) }
+    }
+
+    private fun onPlayback(playback: TogetherPlayback) {
+        val before = _state.value.room?.playback
+        val newSong = before?.track?.id != playback.track?.id
+        updateRoom { it.withPlayback(playback) }
+        if (newSong) _state.update { it.copy(pickedBy = playback.track?.id?.let(credits::get)) }
+        if (!_state.value.following) return
+        val now = clock.serverNow()
+        val moved = if (before == null) Long.MAX_VALUE else {
+            abs(TogetherSyncPolicy.expectedPosition(playback, now) - TogetherSyncPolicy.expectedPosition(before, now))
+        }
+        when {
+            newSong || before?.moving != playback.moving || moved > TogetherSyncPolicy.JumpMs -> refollow(justStarted = true)
+            before.rate != playback.rate || before.pitch != playback.pitch || moved > 60 -> refollow(justStarted = false)
         }
     }
 
-    /** The room's song and state onto this phone. */
-    private fun applyPlayback() {
-        val st = _state.value
-        if (!st.following) return
+    private fun refollow(justStarted: Boolean) {
+        followJob?.cancel()
+        if (!_state.value.following) return
+        followJob = scope.launch { followRoom(justStarted) }
+    }
+
+    private suspend fun followRoom(justStarted: Boolean) {
         val connection = playerConnection ?: return
         val player = connection.player
-        val playback = st.room?.playback
+        val follower = follower ?: return
+        val playback = _state.value.room?.playback
         val track = playback?.track
         if (track == null) {
-            loadingTrackId = null
-            failedTrackId = null
-            applying { player.playWhenReady = false }
+            setPlaying(player, false)
             return
         }
         if (track.id != failedTrackId) failedTrackId = null
         if (track.local) {
-            applying { player.playWhenReady = false }
+            setPlaying(player, false)
+            _state.update { it.copy(driftMs = null) }
             if (localNoticeFor != track.id) {
                 localNoticeFor = track.id
                 notice(context.getString(R.string.together_notice_local_song))
             }
             return
         }
+        if (track.id == failedTrackId) {
+            setPlaying(player, false)
+            _state.update { it.copy(driftMs = null) }
+            return
+        }
+        var started = justStarted
         if (player.currentMediaItem?.mediaId != track.id) {
-            loadTrack(track, playback)
+            val seamless = playback.moving && !_state.value.locallyPaused && letItRunOut(player, track.id)
+            if (!seamless) {
+                started = true
+                _state.update { it.copy(driftMs = null) }
+                bringUp(player, track, playback)
+            }
+        }
+        mirrorQueue()
+        if (!playback.moving || _state.value.locallyPaused) {
+            setPlaying(player, false)
+            if (!playback.moving) {
+                val target = targetPosition(playback).coerceAtLeast(0L)
+                if (abs(player.currentPosition - target) > 40) seekOwn(player, player.currentMediaItemIndex, target)
+                _state.update { it.copy(driftMs = 0L) }
+            }
+            return
+        }
+        if (!player.playWhenReady || player.playbackState != Player.STATE_READY) {
+            awaitReady(player)
+            while (!connection.service.ensureAudioFocusForPlayback()) delay(1_500)
+            val target = targetPosition(playback)
+            val length = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: Long.MAX_VALUE
+            if (!player.isPlaying && target < length - 1_000) {
+                seekOwn(player, player.currentMediaItemIndex, follower.leadFor(target).coerceAtLeast(0L))
+            }
+            setPlaying(player, true)
+        }
+        follower.follow(started)
+    }
+
+    private suspend fun letItRunOut(player: ExoPlayer, nextId: String): Boolean {
+        val next = player.nextMediaItemIndex
+        if (!player.isPlaying || next == C.INDEX_UNSET || player.getMediaItemAt(next).mediaId != nextId) return false
+        val left = player.duration - player.currentPosition
+        if (player.duration == C.TIME_UNSET || left !in 0..RunOutMs) return false
+        repeat(((left + 600) / 40).toInt()) {
+            if (player.currentMediaItem?.mediaId == nextId) return true
+            delay(40)
+        }
+        return player.currentMediaItem?.mediaId == nextId
+    }
+
+    private suspend fun bringUp(player: ExoPlayer, track: TogetherTrack, playback: TogetherPlayback) {
+        val target = targetPosition(playback).coerceAtLeast(0L)
+        val start = if (track.durationMs > 0) target.coerceAtMost((track.durationMs - 1_000).coerceAtLeast(0L)) else target
+        val waiting = (player.currentMediaItemIndex + 1 until player.mediaItemCount)
+            .firstOrNull { player.getMediaItemAt(it).mediaId == track.id }
+        setPlaying(player, false)
+        if (waiting != null) {
+            seekOwn(player, waiting, start)
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
         } else {
-            driftTick(force = true)
-        }
-    }
-
-    private fun loadTrack(track: TogetherTrack, playback: TogetherPlayback) {
-        if (track.id == failedTrackId) return
-        val connection = playerConnection ?: return
-        val player = connection.player
-        if (loadingTrackId == track.id && SystemClock.elapsedRealtime() - loadStartedAt < 8_000) return
-        loadingTrackId = track.id
-        loadStartedAt = SystemClock.elapsedRealtime()
-        val room = _state.value.room
-        val addedBy = room?.let { findAddedBy(it, track.id) }
-        val items = listOf(track.toMediaMetadata(addedBy).toMediaItem()) + mirrorItems(room)
-        val wantsPlay = playback.playing && !_state.value.locallyPaused
-        val canFocus = !wantsPlay || connection.service.ensureAudioFocusForPlayback()
-        val shouldPlay = wantsPlay && canFocus
-        val start = targetPosition(playback).coerceIn(0L, (track.durationMs - 1_000L).coerceAtLeast(0L))
-        applying {
-            player.setMediaItems(items, 0, start)
+            val item = track.toMediaMetadata(_state.value.pickedBy).toMediaItem()
+            expectedSeekMs = start
+            player.setMediaItems(listOf(item) + mirrorItems(_state.value.room), 0, start)
             player.prepare()
-            player.playWhenReady = shouldPlay
         }
-        runCatching {
-            connection.service.queueTitle = context.getString(R.string.together_queue_title, _state.value.host?.name ?: "")
-        }
+        playerConnection?.service?.queueTitle = context.getString(R.string.together_queue_title, _state.value.host?.name.orEmpty())
+        awaitReady(player)
     }
 
-    private fun findAddedBy(room: TogetherRoom, trackId: String): String? =
-        room.queue.firstOrNull { it.track.id == trackId }?.addedBy?.name
+    private suspend fun awaitReady(player: ExoPlayer) {
+        if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) player.prepare()
+        while (player.playbackState != Player.STATE_READY) delay(40)
+    }
 
-    private fun mirrorItems(room: TogetherRoom?): List<MediaItem> =
-        room?.queue.orEmpty()
+    private fun setPlaying(player: ExoPlayer, playing: Boolean) {
+        wantPlaying = playing
+        if (player.playWhenReady != playing) player.playWhenReady = playing
+    }
+
+    private fun seekOwn(player: ExoPlayer, index: Int, positionMs: Long) {
+        expectedSeekMs = positionMs
+        player.seekTo(index, positionMs)
+    }
+
+    private fun mirrorItems(room: TogetherRoom?): List<MediaItem> {
+        val playing = room?.playback?.track?.id
+        return room?.queue.orEmpty()
             .filterNot { it.track.local }
-            .take(30)
+            .let { if (it.firstOrNull()?.track?.id == playing) it.drop(1) else it }
+            .take(100)
             .map { it.track.toMediaMetadata(it.addedBy?.name).toMediaItem() }
+    }
 
-    /** The room's Up Next behind the current song, so this phone preloads and shows it. */
     private fun mirrorQueue() {
         val st = _state.value
         if (!st.following) return
         val player = playerConnection?.player ?: return
         val current = player.currentMediaItemIndex
-        if (current < 0 || player.currentMediaItem?.mediaId != st.room?.playback?.track?.id) return
+        if (player.mediaItemCount == 0 || player.currentMediaItem?.mediaId != st.room?.playback?.track?.id) return
         val want = mirrorItems(st.room)
         val have = (current + 1 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
-        if (want.map { it.mediaId } == have) return
-        applying {
-            if (player.mediaItemCount > current + 1) player.removeMediaItems(current + 1, player.mediaItemCount)
-            if (current > 0) player.removeMediaItems(0, current)
-            player.addMediaItems(want)
-        }
+        val same = TogetherQueue.shared(have, want.map { it.mediaId })
+        if (same == have.size && same == want.size) return
+        if (same < have.size) player.removeMediaItems(current + 1 + same, player.mediaItemCount)
+        if (same < want.size) player.addMediaItems(want.drop(same))
     }
 
     private fun targetPosition(playback: TogetherPlayback): Long =
         TogetherSyncPolicy.expectedPosition(playback, clock.serverNow()) + latencyMs()
 
-    private fun driftTick(force: Boolean = false) {
-        val st = _state.value
-        if (!st.following) return
-        val playback = st.room?.playback ?: return
-        val track = playback.track ?: return
-        if (track.local) return
-        val connection = playerConnection ?: return
-        val player = connection.player
-
-        if (track.id != failedTrackId) failedTrackId = null
-        if (player.currentMediaItem?.mediaId != track.id) {
-            if (track.id == failedTrackId) return
-            // This phone finished the song a moment before the host and moved on to the
-            // room's next one: wait for the host rather than jumping back to the end.
-            val knownDur = maxOf(
-                track.durationMs,
-                player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L,
-            )
-            val roomEnding = knownDur > 0 && targetPosition(playback) >= knownDur - 6_000
-            if (roomEnding && player.currentMediaItem?.mediaId == st.room.queue.firstOrNull()?.track?.id) return
-            loadTrack(track, playback)
-            return
-        }
-        loadingTrackId = null
-
-        val roomPlaying = playback.playing && !playback.buffering
-        if (!roomPlaying) {
-            setRate(1f)
-            if (player.playWhenReady) applying { player.playWhenReady = false }
-            val want = playback.positionMs + latencyMs()
-            if (abs(player.currentPosition - want) > 1_200) applying { player.seekTo(want) }
-            _state.update { it.copy(driftMs = 0) }
-            return
-        }
-        if (st.locallyPaused || track.id == failedTrackId) {
-            setRate(1f)
-            return
-        }
-        if (player.playerError != null || connection.service.isRetryingPlayback(track.id)) {
-            setRate(1f)
-            return
-        }
-        if (!player.playWhenReady) {
-            if (!connection.service.ensureAudioFocusForPlayback()) return
-            applying {
-                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) player.prepare()
-                player.playWhenReady = true
-            }
-        }
-        if (player.playbackState != Player.STATE_READY) return
-
-        val expected = targetPosition(playback)
-        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
-        if (duration != null && expected >= duration - 400) {
-            // The room is at (or past) the end of this song; the host's next one is on its way.
-            setRate(1f)
-            return
-        }
-        val actual = player.currentPosition
-        val correction = TogetherSyncPolicy.correction(actual, expected, player.playbackParameters.speed)
-        if (correction != TogetherSyncPolicy.Correction.None) {
-            Timber.tag(TAG).d("drift ${actual - expected} ms (rtt ${clock.rttMs}) -> $correction")
-        }
-        when (correction) {
-            TogetherSyncPolicy.Correction.None -> setRate(1f)
-            is TogetherSyncPolicy.Correction.Rate -> setRate(correction.speed)
-            is TogetherSyncPolicy.Correction.Seek -> {
-                setRate(1f)
-                applying { player.seekTo(correction.toMs.coerceAtLeast(0L)) }
-            }
-        }
-        if (force || st.driftMs == null || abs((st.driftMs) - (actual - expected)) > 10) {
-            _state.update { it.copy(driftMs = actual - expected) }
-        }
+    private fun pastItsEnd(playback: TogetherPlayback): Boolean {
+        val length = playback.track?.durationMs?.takeIf { it > 0 } ?: return false
+        return targetPosition(playback) >= length - 6_000
     }
 
-    private fun setRate(speed: Float) {
-        val player = playerConnection?.player ?: return
-        val current = player.playbackParameters
-        if (abs(current.speed - speed) < 0.004f && current.pitch == 1f) return
-        applying { player.playbackParameters = PlaybackParameters(speed, 1f) }
-    }
-
-    /** Things the person does to this phone's player behind the session's back. */
     private val guestListener = object : Player.Listener {
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            val st = _state.value
-            if (!st.following || isApplying()) return
-            if (playbackState == Player.STATE_READY) driftTick(force = true)
-        }
-
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             val st = _state.value
-            if (!st.following || isApplying()) return
-            val service = playerConnection?.service
-            val roomPlaying = st.room?.playback?.playing == true && st.room.playback.buffering != true
-            if (!playWhenReady && roomPlaying && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
-                val player = playerConnection?.player
-                if (service?.isInternalPlaybackHold() == true || player?.playerError != null || failedTrackId == st.room.playback.track?.id) return
-                val userOrDevicePause = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST ||
-                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE ||
-                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ||
-                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
-                if (userOrDevicePause) {
-                    _state.update { it.copy(locallyPaused = true) }
-                }
-            } else if (playWhenReady && st.locallyPaused) {
-                _state.update { it.copy(locallyPaused = false) }
-                driftTick(force = true)
+            if (!st.following || playWhenReady == wantPlaying) return
+            val connection = playerConnection ?: return
+            val playback = st.room?.playback
+            if (!playWhenReady) {
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM || playback?.moving != true) return
+                if (connection.service.isInternalPlaybackHold() || connection.player.playerError != null || failedTrackId == playback.track?.id) return
+                _state.update { it.copy(locallyPaused = true) }
+                refollow(justStarted = false)
+            } else if (st.locallyPaused) {
+                catchUp()
+            } else {
+                if (st.canControl && playback?.playing == false) control("play")
+                refollow(justStarted = true)
             }
+        }
+
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            val st = _state.value
+            if (!st.following || reason != Player.DISCONTINUITY_REASON_SEEK) return
+            if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex) return
+            if (abs(newPosition.positionMs - expectedSeekMs) < 50 || abs(newPosition.positionMs - oldPosition.positionMs) < 1_500) return
+            if (st.canControl) control("seek", newPosition.positionMs) else refollow(justStarted = true)
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val st = _state.value
-            if (!st.following || isApplying()) return
-            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return
-            // A skip from the notification or headphones: back to what the room is playing.
-            scope.launch { applyPlayback() }
+            val playback = st.room?.playback ?: return
+            if (!st.following || mediaItem?.mediaId == playback.track?.id) return
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                scope.launch {
+                    delay(4_000)
+                    val now = _state.value
+                    val room = now.room?.playback ?: return@launch
+                    if (now.following && playerConnection?.player?.currentMediaItem?.mediaId != room.track?.id && !pastItsEnd(room)) {
+                        refollow(justStarted = true)
+                    }
+                }
+                return
+            }
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
+                if (st.canControl) control(if (mediaItem?.mediaId == st.room.queue.firstOrNull()?.track?.id) "next" else "prev")
+                else notice(context.getString(R.string.together_notice_vote_skip))
+            }
+            scope.launch { refollow(justStarted = true) }
         }
     }
 
-    private inline fun applying(block: () -> Unit) {
-        applyingUntil = SystemClock.uptimeMillis() + 650
-        block()
-    }
-
-    private fun isApplying() = SystemClock.uptimeMillis() < applyingUntil
-
     private fun saveResume() {
+        resumeSavedAt = SystemClock.elapsedRealtime()
         val st = _state.value
         val code = st.code ?: return
         val tok = token ?: return
@@ -1349,6 +1565,36 @@ class TogetherSession @Inject constructor(
             put("t", type)
             fields()
         })
+
+    private inline fun sendOrKeep(type: String, crossinline fields: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) {
+        val message = buildJsonObject {
+            put("t", type)
+            fields()
+        }
+        val connected = !_state.value.reconnecting && socket.send(message)
+        if (!connected && outbox.size < MaxOutbox) outbox += message
+    }
+
+    private fun watchNetwork() {
+        if (networkCallback != null) return
+        val manager = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                scope.launch(Dispatchers.Main) { if (_state.value.active) socket.wake() }
+            }
+        }
+        if (runCatching { manager.registerDefaultNetworkCallback(callback) }.isSuccess) networkCallback = callback
+    }
+
+    private fun unwatchNetwork() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        runCatching { context.getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
+    }
+
+    private fun rememberCredits(queue: List<TogetherQueueItem>) {
+        queue.forEach { item -> item.addedBy?.let { credits[item.track.id] = it.name } }
+    }
 
     private fun updateRoom(transform: (TogetherRoom) -> TogetherRoom) {
         _state.update { st -> st.room?.let { st.copy(room = transform(it)) } ?: st }
@@ -1404,7 +1650,10 @@ class TogetherSession @Inject constructor(
 
     companion object {
         private const val TAG = "ShinyTogether"
-        private const val ResumeWindowMs = 3 * 60_000L
+        private const val ResumeWindowMs = 10 * 60_000L
+        private const val MaxGuestAdd = 25
+        private const val MaxOutbox = 40
+        private const val RunOutMs = 900L
 
         private val CodeAlphabet = Regex("[A-HJ-NP-Z2-9]{6}")
         private val InviteLinkRegex = Regex("""(?:/j/|[?&](?:code|room)=)([A-Za-z0-9]{6})""")

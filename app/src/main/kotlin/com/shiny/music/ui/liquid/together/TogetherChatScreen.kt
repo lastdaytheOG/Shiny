@@ -165,7 +165,6 @@ fun TogetherChatScreen(navController: NavController) {
                         EmptyState(
                             icon = Icons.Rounded.ChatBubble,
                             title = stringResource(R.string.together_chat_empty),
-                            message = stringResource(R.string.together_chat_empty_hint),
                         )
                     }
                 }

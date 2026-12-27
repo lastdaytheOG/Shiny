@@ -69,8 +69,6 @@ fun TogetherSettingsScreen(navController: NavController) {
     val latencyDraft = remember(latency) { mutableFloatStateOf(latency.toFloat()) }
 
     SettingsPage(title = stringResource(R.string.listen_together), navController = navController) {
-        item(key = "intro") { SettingsIntro(stringResource(R.string.together_settings_intro)) }
-
         item(key = "open") {
             SettingsSection {
                 SettingsNavRow(

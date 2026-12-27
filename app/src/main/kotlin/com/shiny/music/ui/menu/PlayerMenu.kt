@@ -326,8 +326,7 @@ fun PlayerMenu(
                         },
                         text = stringResource(R.string.repeat),
                         onClick = {
-                            playerConnection.player.repeatMode =
-                                if (repeatOne) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+                            playerConnection.setRepeat(if (repeatOne) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE)
                         },
                         enabled = controlsEnabled,
                         // Lit, the tile is the accent seen through the same glass as its neighbours,

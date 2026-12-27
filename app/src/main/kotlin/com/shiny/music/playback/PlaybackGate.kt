@@ -15,6 +15,15 @@ interface PlaybackGate {
     fun interceptPlay(queue: Queue): Boolean
     fun interceptEnqueue(items: List<MediaItem>, next: Boolean): Boolean
     fun interceptTransport(action: TransportAction, positionMs: Long = 0L): Boolean
+    fun interceptQueueEdit(edit: QueueEdit): Boolean = false
 }
 
-enum class TransportAction { Toggle, Play, Pause, Seek, Next, Previous, Radio }
+sealed interface QueueEdit {
+    data class Play(val index: Int) : QueueEdit
+    data class PlayNext(val index: Int) : QueueEdit
+    data class Move(val index: Int) : QueueEdit
+    data class Remove(val index: Int) : QueueEdit
+    data object Clear : QueueEdit
+}
+
+enum class TransportAction { Toggle, Play, Pause, Seek, Next, Previous, Radio, Mode }

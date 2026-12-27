@@ -1,6 +1,5 @@
 package com.shiny.music.ui.liquid.together
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -49,7 +48,6 @@ import com.shiny.music.ui.liquid.ActivityIndicator
 import com.shiny.music.ui.liquid.Artwork
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidSearchField
-import com.shiny.music.ui.liquid.LiquidSegmentedControl
 import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.PageMargin
 import kotlinx.coroutines.Dispatchers
@@ -57,47 +55,29 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
-/** Where a picked song goes: on now for everyone, straight after this one, or at the end. */
-private enum class PickMode { Now, Next, Last }
-
-/**
- * Picking songs without leaving the session: your own favourites first — the songs you'd
- * put on anyway — then a search. Whoever may drive the room (the host, or a guest the host
- * lets) can play a pick for everyone right away; anyone can put it next or last in the
- * shared queue, with their name on it. [focusSearch] opens it ready to type.
- */
 @Composable
-fun ColumnScope.TogetherAddSongs(session: TogetherSession, onDismiss: () -> Unit, focusSearch: Boolean = false) {
+fun ColumnScope.TogetherAddSongs(session: TogetherSession, onDismiss: () -> Unit) {
     val colors = Liquid.colors
     val database = LocalDatabase.current
     val state by session.state.collectAsState()
-    val canPlay = state.canControl
-    val modes = if (canPlay) listOf(PickMode.Now, PickMode.Next, PickMode.Last) else listOf(PickMode.Last, PickMode.Next)
     var query by rememberSaveable { mutableStateOf("") }
-    var chosenMode by rememberSaveable { mutableStateOf(if (canPlay) PickMode.Now else PickMode.Last) }
-    // The host can take driving away while the sheet is open.
-    val mode = chosenMode.takeIf { it in modes } ?: PickMode.Last
     var searching by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<MediaMetadata>>(emptyList()) }
     val added = remember { mutableStateListOf<String>() }
     val focusRequester = remember { FocusRequester() }
-    if (focusSearch) {
-        LaunchedEffect(Unit) {
-            // The sheet is still sliding up on the first frame; ask once it has somewhere to be.
-            delay(250)
-            runCatching { focusRequester.requestFocus() }
-        }
+    LaunchedEffect(Unit) {
+        delay(250)
+        runCatching { focusRequester.requestFocus() }
     }
 
-    // Only songs everyone can stream: a file on this phone has nothing for the others to play.
     val picks by remember(database) {
         database.quickPicks().map { songs ->
-            songs.filter { TogetherSession.isShareable(it.id) }.take(20).map { it.toMediaMetadata() }
+            songs.filter { TogetherSession.isShareable(it.id) }.distinctBy { it.id }.take(20).map { it.toMediaMetadata() }
         }
     }.collectAsState(initial = emptyList())
     val liked by remember(database) {
         database.likedSongsByCreateDateAsc().map { songs ->
-            songs.filter { TogetherSession.isShareable(it.id) }.takeLast(20).reversed().map { it.toMediaMetadata() }
+            songs.filter { TogetherSession.isShareable(it.id) }.distinctBy { it.id }.takeLast(20).reversed().map { it.toMediaMetadata() }
         }
     }.collectAsState(initial = emptyList())
 
@@ -112,73 +92,37 @@ fun ColumnScope.TogetherAddSongs(session: TogetherSession, onDismiss: () -> Unit
         searching = true
         results = withContext(Dispatchers.IO) {
             YouTube.search(text, YouTube.SearchFilter.FILTER_SONG).getOrNull()
-                ?.items?.filterIsInstance<SongItem>()?.map { it.toMediaMetadata() }.orEmpty()
+                ?.items?.filterIsInstance<SongItem>()?.distinctBy { it.id }?.map { it.toMediaMetadata() }.orEmpty()
         }
         searching = false
     }
 
-    fun pick(song: MediaMetadata) {
-        when (mode) {
-            PickMode.Now -> {
-                session.playNow(song)
-                onDismiss()
-                return
-            }
-            PickMode.Next -> session.add(listOf(song), next = true)
-            PickMode.Last -> session.add(listOf(song), next = false)
-        }
+    fun add(song: MediaMetadata) {
+        session.add(listOf(song), next = false)
         added += song.id
     }
-
-    Column(Modifier.padding(horizontal = PageMargin).padding(top = 6.dp, bottom = 10.dp)) {
-        Text(stringResource(R.string.together_add_title), style = LiquidTypography.title3, color = colors.label)
-        Text(
-            stringResource(R.string.together_add_subtitle),
-            style = LiquidTypography.footnote,
-            color = colors.secondaryLabel,
-            modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
-        )
-        LiquidSearchField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = stringResource(R.string.together_add_search),
-            focusRequester = focusRequester,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
-        LiquidSegmentedControl(
-            items = modes.map {
-                when (it) {
-                    PickMode.Now -> stringResource(R.string.together_add_now)
-                    PickMode.Next -> stringResource(R.string.together_add_next)
-                    PickMode.Last -> stringResource(R.string.together_add_end)
-                }
-            },
-            selectedIndex = modes.indexOf(mode),
-            onSelect = { chosenMode = modes[it] },
-            modifier = Modifier.fillMaxWidth(),
-        )
+    val play: ((MediaMetadata) -> Unit)? = if (!state.canControl) null else { song ->
+        session.playNow(song)
+        onDismiss()
     }
 
-    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
+    LiquidSearchField(
+        value = query,
+        onValueChange = { query = it },
+        placeholder = stringResource(R.string.together_add_search),
+        focusRequester = focusRequester,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = PageMargin).padding(top = 6.dp, bottom = 6.dp),
+    )
+
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
         if (query.isBlank()) {
             if (picks.isNotEmpty()) {
                 item(key = "picks_h") { Caption(stringResource(R.string.together_add_picks)) }
-                items(picks, key = { "p_${it.id}" }) { song -> AddRow(song, song.id in added, playing = mode == PickMode.Now) { pick(song) } }
+                items(picks, key = { "p_${it.id}" }) { song -> AddRow(song, song.id in added, play) { add(song) } }
             }
             if (liked.isNotEmpty()) {
                 item(key = "liked_h") { Caption(stringResource(R.string.together_add_liked)) }
-                items(liked, key = { "l_${it.id}" }) { song -> AddRow(song, song.id in added, playing = mode == PickMode.Now) { pick(song) } }
-            }
-            if (picks.isEmpty() && liked.isEmpty()) {
-                item(key = "hint") {
-                    Text(
-                        stringResource(R.string.together_add_empty),
-                        style = LiquidTypography.subheadline,
-                        color = colors.secondaryLabel,
-                        modifier = Modifier.padding(horizontal = PageMargin, vertical = 18.dp),
-                    )
-                }
+                items(liked, key = { "l_${it.id}" }) { song -> AddRow(song, song.id in added, play) { add(song) } }
             }
         } else {
             if (searching && results.isEmpty()) {
@@ -186,7 +130,7 @@ fun ColumnScope.TogetherAddSongs(session: TogetherSession, onDismiss: () -> Unit
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { ActivityIndicator() }
                 }
             }
-            items(results, key = { "r_${it.id}" }) { song -> AddRow(song, song.id in added, playing = mode == PickMode.Now) { pick(song) } }
+            items(results, key = { "r_${it.id}" }) { song -> AddRow(song, song.id in added, play) { add(song) } }
         }
         item(key = "tail") { Spacer(Modifier.height(24.dp)) }
     }
@@ -203,46 +147,43 @@ private fun Caption(text: String) {
 }
 
 @Composable
-private fun AddRow(song: MediaMetadata, added: Boolean, playing: Boolean, onAdd: () -> Unit) {
+private fun AddRow(song: MediaMetadata, added: Boolean, onPlay: ((MediaMetadata) -> Unit)?, onAdd: () -> Unit) {
     val colors = Liquid.colors
-    Box {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .combinedClickableNoRipple { if (!added) onAdd() }
-                .padding(start = PageMargin, end = PageMargin - 4.dp, top = 7.dp, bottom = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Artwork(model = song.thumbnailUrl, shape = RoundedCornerShape(6.dp), modifier = Modifier.size(44.dp))
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(song.title, style = LiquidTypography.body, color = colors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    song.artists.joinToString { it.name },
-                    style = LiquidTypography.subheadline,
-                    color = colors.secondaryLabel,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+    val add = stringResource(R.string.together_add_songs)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .combinedClickableNoRipple { if (!added) onAdd() }
+            .padding(start = PageMargin, end = PageMargin - 10.dp, top = 7.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Artwork(model = song.thumbnailUrl, shape = RoundedCornerShape(6.dp), modifier = Modifier.size(48.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
+            Text(song.title, style = LiquidTypography.body, color = colors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                song.artists.joinToString { it.name },
+                style = LiquidTypography.subheadline,
+                color = colors.secondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (onPlay != null) {
             Box(
-                Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(if (added) colors.green else colors.accent),
+                Modifier.size(44.dp).clip(CircleShape).combinedClickableNoRipple { onPlay(song) },
                 contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    when {
-                        added -> Icons.Rounded.Check
-                        playing -> Icons.Rounded.PlayArrow
-                        else -> Icons.Rounded.Add
-                    },
-                    null,
-                    tint = colors.onAccent,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(Modifier.width(4.dp))
+            ) { Icon(Icons.Rounded.PlayArrow, stringResource(R.string.together_add_now), tint = colors.label, modifier = Modifier.size(26.dp)) }
+        }
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).combinedClickableNoRipple { if (!added) onAdd() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (added) Icons.Rounded.Check else Icons.Rounded.Add,
+                add,
+                tint = if (added) colors.green else colors.accent,
+                modifier = Modifier.size(26.dp),
+            )
         }
     }
 }

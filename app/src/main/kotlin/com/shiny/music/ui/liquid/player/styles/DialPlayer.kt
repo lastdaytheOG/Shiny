@@ -463,12 +463,13 @@ private fun DialRepeat(modifier: Modifier) {
         if (repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
         stringResource(repeatLabel(repeat)),
         onClick = {
-            val player = connection?.player ?: return@StyleGlyphButton
-            player.repeatMode = when (player.repeatMode) {
-                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                else -> Player.REPEAT_MODE_OFF
-            }
+            connection?.setRepeat(
+                when (repeat) {
+                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                    else -> Player.REPEAT_MODE_OFF
+                }
+            )
         },
         size = 44.dp,
         iconSize = 21.dp,

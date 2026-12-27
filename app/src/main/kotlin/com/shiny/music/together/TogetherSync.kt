@@ -1,6 +1,8 @@
 package com.shiny.music.together
 
+import android.os.SystemClock
 import kotlin.math.abs
+import kotlin.math.roundToLong
 
 /**
  * The server's clock, estimated from ping/pong the way NTP does: each round trip gives an
@@ -47,72 +49,163 @@ class TogetherClock {
         rttMs = -1L
     }
 
-    fun serverNow(local: Long = System.currentTimeMillis()): Long = local + offsetMs
+    fun serverNow(local: Long = SystemClock.elapsedRealtime()): Long = local + offsetMs
 
     private companion object {
         const val MaxSamples = 10
     }
 }
 
-/**
- * How a following phone keeps up with the host.
- *
- * Small drift is corrected by playing a few percent fast or slow (with pitch held), which
- * nobody hears; only a big gap — a late start, a stall — is closed by jumping. A jump is
- * aimed a little ahead to cover the time the player takes to resume.
- */
 object TogetherSyncPolicy {
-    /** Beyond this the player jumps. */
-    const val SeekThresholdMs = 1_000L
+    const val InSyncMs = 30L
+    const val JumpMs = 450L
+    const val FreshJumpMs = 200L
+    const val AudioBufferMs = 1_300L
+    const val DefaultLeadMs = 150L
+    const val MaxLeadMs = 900L
 
-    /** Within this the phone is in sync and plays at normal speed. */
-    const val InSyncMs = 35L
-
-    /** Once bending, keep going until this close, so the speed doesn't flutter at the edge. */
-    const val SettleMs = 12L
-
-    /** The most the speed is bent, either way. */
-    const val MaxRateBend = 0.05f
-
-    /** Where a jump lands ahead of the target, for the player's own restart time. */
-    const val SeekLeadMs = 90L
-
-    sealed interface Correction {
-        data object None : Correction
-        data class Rate(val speed: Float) : Correction
-        data class Seek(val toMs: Long) : Correction
+    sealed interface Step {
+        data object Hold : Step
+        data class Bend(val factor: Float, val forMs: Long) : Step
+        data object Jump : Step
     }
 
     fun expectedPosition(playback: TogetherPlayback, serverNow: Long): Long {
         if (!playback.playing || playback.buffering) return playback.positionMs
         val elapsed = (serverNow - playback.at).coerceAtLeast(0L)
-        return playback.positionMs + (elapsed * playback.rate).toLong()
+        return playback.positionMs + (elapsed * playback.rate.toDouble()).roundToLong()
     }
 
-    /**
-     * [actualMs] is where this phone is, [expectedMs] where the room is (already adjusted
-     * for this phone's output latency), [currentSpeed] what the player plays at now.
-     *
-     * The bend comes in three steps rather than a continuous curve: every change of speed
-     * makes the player re-prime its time-stretcher, and a speed that changed on every tick
-     * cost about as much as it corrected.
-     */
-    fun correction(actualMs: Long, expectedMs: Long, currentSpeed: Float = 1f): Correction {
-        val drift = actualMs - expectedMs
-        val size = abs(drift)
-        val bending = abs(currentSpeed - 1f) > 0.001f
+    fun step(driftMs: Long, justStarted: Boolean = false): Step {
+        val size = abs(driftMs)
         return when {
-            size > SeekThresholdMs -> Correction.Seek(expectedMs + SeekLeadMs)
-            size <= (if (bending) SettleMs else InSyncMs) -> Correction.None
+            size <= InSyncMs -> Step.Hold
+            size > (if (justStarted) FreshJumpMs else JumpMs) -> Step.Jump
             else -> {
                 val bend = when {
-                    size <= 150 -> 0.015f
-                    size <= 400 -> 0.03f
-                    else -> MaxRateBend
+                    size <= 60 -> 0.01f
+                    size <= 200 -> 0.03f
+                    else -> 0.05f
                 }
-                // Ahead of the room: slow down. Behind: speed up.
-                Correction.Rate(if (drift > 0) 1f - bend else 1f + bend)
+                Step.Bend(
+                    factor = if (driftMs > 0) 1f - bend else 1f + bend,
+                    forMs = (size / bend.toDouble()).roundToLong(),
+                )
             }
+        }
+    }
+
+    fun nextLead(leadMs: Long, landedMs: Long): Long =
+        if (abs(landedMs) > MaxLeadMs) leadMs
+        else (leadMs - (landedMs * 0.7).roundToLong()).coerceIn(0L, MaxLeadMs)
+}
+
+class PositionEnvelope {
+    private var start = Double.NEGATIVE_INFINITY
+    private var firstAt = 0L
+
+    fun add(positionMs: Long, atMs: Long, rate: Float) {
+        if (start == Double.NEGATIVE_INFINITY) firstAt = atMs
+        start = maxOf(start, positionMs - (atMs - firstAt) * rate.toDouble())
+    }
+
+    fun at(atMs: Long, rate: Float): Long = (start + (atMs - firstAt) * rate.toDouble()).roundToLong()
+}
+
+interface FollowedPlayer {
+    val nowMs: Long
+    val positionMs: Long
+    val steady: Boolean
+    val rate: Float
+    fun setRate(rate: Float)
+    fun jumpTo(positionMs: Long)
+}
+
+suspend fun FollowedPlayer.measure(sleep: suspend (Long) -> Unit, forMs: Long = MeasureMs): Long? {
+    val envelope = PositionEnvelope()
+    val from = nowMs
+    val rate = rate
+    while (nowMs - from <= forMs) {
+        if (!steady || this.rate != rate) return null
+        envelope.add(positionMs, nowMs, rate)
+        sleep(MeasureStepMs)
+    }
+    return if (steady) envelope.at(nowMs, rate) else null
+}
+
+private const val DoubtMs = 60L
+private const val MeasureMs = 900L
+private const val MeasureStepMs = 20L
+
+class TogetherFollower(
+    private val player: FollowedPlayer,
+    private val sleep: suspend (Long) -> Unit,
+    private val roomRate: () -> Float,
+    private val roomPosition: () -> Long?,
+    private val onDrift: (Long) -> Unit,
+) {
+    private var leadMs = TogetherSyncPolicy.DefaultLeadMs
+
+    fun leadFor(roomPositionMs: Long): Long = roomPositionMs + (leadMs * roomRate()).toLong()
+
+    suspend fun follow(justStarted: Boolean) {
+        var fresh = justStarted
+        var landed = false
+        var jumps = 0
+        var calm = 0
+        val bent = player.rate != roomRate()
+        player.setRate(roomRate())
+        if (bent) sleep(TogetherSyncPolicy.AudioBufferMs)
+        while (true) {
+            val here = player.measure(sleep)
+            val room = roomPosition()
+            if (here == null || room == null) {
+                sleep(200)
+                continue
+            }
+            var drift = here - room
+            if (abs(drift) in TogetherSyncPolicy.InSyncMs + 1..DoubtMs) {
+                sleep(600)
+                val again = player.measure(sleep)
+                val roomAgain = roomPosition()
+                if (again != null && roomAgain != null) drift = (drift + again - roomAgain) / 2
+            }
+            onDrift(drift)
+            if (landed) leadMs = TogetherSyncPolicy.nextLead(leadMs, drift)
+            landed = false
+            when (val step = TogetherSyncPolicy.step(drift, fresh && jumps < 2)) {
+                TogetherSyncPolicy.Step.Hold -> {
+                    fresh = false
+                    jumps = 0
+                    sleep(if (calm++ < 2) 1_500 else 6_000)
+                }
+                is TogetherSyncPolicy.Step.Bend -> {
+                    calm = 0
+                    fresh = false
+                    player.setRate(roomRate() * step.factor)
+                    sleep(step.forMs)
+                    player.setRate(roomRate())
+                    sleep(TogetherSyncPolicy.AudioBufferMs)
+                }
+                TogetherSyncPolicy.Step.Jump -> {
+                    calm = 0
+                    if (jumps >= 3) sleep(2_000L shl (jumps - 3).coerceAtMost(2))
+                    jumps++
+                    val target = roomPosition() ?: continue
+                    player.jumpTo(leadFor(target).coerceAtLeast(0L))
+                    awaitSteady()
+                    sleep(TogetherSyncPolicy.AudioBufferMs)
+                    landed = true
+                }
+            }
+        }
+    }
+
+    private suspend fun awaitSteady() {
+        var waited = 0L
+        while (!player.steady && waited < 10_000) {
+            sleep(50)
+            waited += 50
         }
     }
 }

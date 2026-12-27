@@ -22,6 +22,7 @@ internal class LosslessMediaFactory(
     private val normal: DefaultMediaSourceFactory = DefaultMediaSourceFactory(standard, LocalExtractorsFactory()),
     private val saavnFallback: (String) -> PreparedFlac? = { null },
     private val saavnCanStream: () -> Boolean = { false },
+    private val sharedRecording: () -> Boolean = { false },
 ) : MediaSource.Factory by normal {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val track = mediaItem.metadata
@@ -31,6 +32,10 @@ internal class LosslessMediaFactory(
 
         return ProgressiveMediaSource.Factory(DataSource.Factory {
             val fallback = standard.createDataSource()
+            if (sharedRecording()) {
+                selected(track.id, null, false)
+                return@Factory fallback
+            }
             val recording = resolver.complete(track)
             val eligibleLossless = resolver.eligible(recording)
             val hasSaavn = saavnFallback(track.id) != null

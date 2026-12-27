@@ -46,7 +46,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,8 +72,8 @@ val LocalTogether = staticCompositionLocalOf<TogetherSession?> { null }
 
 /** Contact colours, picked by name so a person keeps theirs across screens and phones. */
 private val PersonColors = listOf(
-    Color(0xFFFF375F), Color(0xFFFF9F0A), Color(0xFFFFCC00), Color(0xFF30D158), Color(0xFF64D2FF),
-    Color(0xFF0A84FF), Color(0xFF5E5CE6), Color(0xFFBF5AF2), Color(0xFFFF6482), Color(0xFF66D4CF),
+    Color(0xFFB8475C), Color(0xFFB5652E), Color(0xFF8C7A2B), Color(0xFF3F7F55), Color(0xFF2F7C8C),
+    Color(0xFF3C6CA8), Color(0xFF5B5AA6), Color(0xFF86509B), Color(0xFFA34B78), Color(0xFF5F6B78),
 )
 
 fun personColor(name: String): Color = PersonColors[name.hashCode().absoluteValue % PersonColors.size]
@@ -100,20 +99,13 @@ fun Monogram(
     ring: Color? = null,
 ) {
     val color = personColor(name)
-    val gradient = remember(color) {
-        androidx.compose.ui.graphics.Brush.linearGradient(
-            listOf(color, androidx.compose.ui.graphics.lerp(color, Color.Black, 0.28f))
-        )
-    }
     val labelText = remember(name) { initials(name) }
     Box(
         modifier
             .size(size)
-            .then(if (ring != null) Modifier.border(2.dp, ring, CircleShape) else Modifier)
-            .padding(if (ring != null) 2.dp else 0.dp)
-            .clip(CircleShape)
-            .background(gradient)
-            .graphicsLayer { alpha = if (away) 0.45f else 1f },
+            .then(if (ring != null) Modifier.background(ring, CircleShape).padding(2.dp) else Modifier)
+            .graphicsLayer { alpha = if (away) 0.4f else 1f }
+            .background(color, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -162,8 +154,7 @@ fun AvatarStack(
 fun ReactionBar(
     onReact: (String) -> Unit,
     modifier: Modifier = Modifier,
-    keyColor: Color = Liquid.colors.quaternaryFill,
-    keySize: Dp = 42.dp,
+    keySize: Dp = 44.dp,
 ) {
     val haptic = LocalHapticFeedback.current
     Row(
@@ -186,8 +177,6 @@ fun ReactionBar(
                         scaleX = scale.value
                         scaleY = scale.value
                     }
-                    .clip(CircleShape)
-                    .background(keyColor)
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -199,7 +188,7 @@ fun ReactionBar(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(emoji, fontSize = (keySize.value * 0.5f).sp, textAlign = TextAlign.Center)
+                Text(emoji, fontSize = (keySize.value * 0.6f).sp, textAlign = TextAlign.Center)
             }
         }
     }
@@ -378,7 +367,7 @@ fun CodeCells(
                         ) {
                             Text(
                                 text = char?.toString().orEmpty(),
-                                style = LiquidTypography.title1.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+                                style = LiquidTypography.title1,
                                 color = colors.label,
                             )
                         }
