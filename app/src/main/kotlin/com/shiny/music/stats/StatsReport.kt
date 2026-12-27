@@ -198,7 +198,6 @@ object StatsReport {
                             .thenByDescending { it.plays }
                             .thenByDescending { it.lastPlayed },
                     )
-                    .take(10)
                     .map { PeriodTopSong(it.song, it.listenedMs, it.plays) }
             },
         )

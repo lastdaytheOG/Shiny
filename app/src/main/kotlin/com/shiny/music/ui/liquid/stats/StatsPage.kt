@@ -3,6 +3,7 @@ package com.shiny.music.ui.liquid.stats
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
@@ -40,6 +41,8 @@ internal fun importedLine(ms: Long, share: ImportedShare): String {
     return "Includes $about${listened(ms)} from ${share.sources.distinct().joinToString(" and ")}"
 }
 
+private const val TopSongsPreview = 10
+
 private fun rowDelay(order: Int) = 180 + 40 * order.coerceAtMost(9)
 
 @Composable
@@ -58,8 +61,10 @@ fun StatsPage(
     val total = summary?.totals?.firstOrNull { it.period == selectedPeriod }
         ?: PeriodTotal(selectedPeriod, 0L, 0)
     val topSongs = summary?.topSongs?.get(selectedPeriod).orEmpty()
+    var showAll by rememberSaveable(selectedPeriod) { mutableStateOf(false) }
+    val shownSongs = remember(topSongs, showAll) { if (showAll) topSongs else topSongs.take(TopSongsPreview) }
     val longestListen = topSongs.maxOfOrNull { it.listenedMs }?.coerceAtLeast(1L) ?: 1L
-    val topSongsQueue = remember(topSongs) { topSongs.map { it.song } }
+    val topSongsQueue = remember(shownSongs) { shownSongs.map { it.song } }
     val rangeLabels = listOf(
         stringResource(R.string.stats_today),
         stringResource(R.string.liquid_range_week),
@@ -149,23 +154,44 @@ fun StatsPage(
                     )
                 }
             } else {
-                topSongs.forEachIndexed { index, topSong ->
-                    item(key = "top-${topSong.song.id}", contentType = "top_song") {
+                itemsIndexed(
+                    shownSongs,
+                    key = { _, topSong -> "top-${topSong.song.id}" },
+                    contentType = { _, _ -> "top_song" },
+                ) { index, topSong ->
+                    Rise(
+                        rowDelay(index),
+                        if (reducedMotion) Modifier else Modifier.animateItem(
+                            fadeInSpec = androidx.compose.animation.core.tween(180),
+                            placementSpec = androidx.compose.animation.core.spring(dampingRatio = 0.94f, stiffness = 480f),
+                            fadeOutSpec = androidx.compose.animation.core.tween(110),
+                        ),
+                    ) {
+                        TopSongRow(
+                            topSong = topSong,
+                            relativeTime = topSong.listenedMs.toFloat() / longestListen,
+                            rank = index + 1,
+                            onClick = { onPlay(topSongsQueue, index, topSongsTitle) },
+                            onLongClick = { onMenu(topSong.song) },
+                            showSeparator = index != shownSongs.lastIndex,
+                        )
+                    }
+                }
+                if (topSongs.size > TopSongsPreview) {
+                    item(key = "top_songs_toggle", contentType = "top_songs_toggle") {
                         Rise(
-                            rowDelay(index),
+                            rowDelay(TopSongsPreview),
                             if (reducedMotion) Modifier else Modifier.animateItem(
                                 fadeInSpec = androidx.compose.animation.core.tween(180),
                                 placementSpec = androidx.compose.animation.core.spring(dampingRatio = 0.94f, stiffness = 480f),
                                 fadeOutSpec = androidx.compose.animation.core.tween(110),
                             ),
                         ) {
-                            TopSongRow(
-                                topSong = topSong,
-                                relativeTime = topSong.listenedMs.toFloat() / longestListen,
-                                rank = index + 1,
-                                onClick = { onPlay(topSongsQueue, index, topSongsTitle) },
-                                onLongClick = { onMenu(topSong.song) },
-                                showSeparator = index != topSongs.lastIndex,
+                            ShowAllSongsButton(
+                                total = topSongs.size,
+                                expanded = showAll,
+                                onClick = { showAll = !showAll },
+                                modifier = Modifier.padding(horizontal = PageMargin).padding(top = 16.dp),
                             )
                         }
                     }

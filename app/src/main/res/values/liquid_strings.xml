@@ -312,6 +312,8 @@
     <string name="shiny_first_mix">Your first mix</string>
     <string name="shiny_mix_pending">Your picks are saved. Try loading songs again.</string>
     <string name="stats_elapsed_hm">%1$d h %2$d min</string>
+    <string name="stats_show_all_songs">Show all %1$s songs</string>
+    <string name="stats_show_less">Show less</string>
     <string name="stats_leading_share">%2$d%% of your listening time went to “%1$s”</string>
     <string name="stats_elapsed_dh">%1$d d %2$d h %3$d min</string>
     <string name="customise_sample_playlist">My Playlist</string>

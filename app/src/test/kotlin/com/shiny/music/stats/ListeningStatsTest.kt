@@ -103,6 +103,20 @@ class ListeningStatsTest {
     }
 
     @Test
+    fun topSongsKeepsEverySongInOrder() {
+        val today = LocalDate.of(2026, 11, 22)
+        val events = (1..120).map { n ->
+            EventWithSong(
+                Event(n.toLong(), "song$n", today.atTime(9, 0), n * 60_000L),
+                Song(SongEntity(id = "song$n", title = "Song $n"), artists = emptyList()),
+            )
+        }
+        val top = StatsReport.summarise(events, today).topSongs
+        assertEquals((120 downTo 1).map { "song$it" }, top.getValue(StatsPeriod.Today).map { it.song.id })
+        assertEquals(120, top.getValue(StatsPeriod.All).size)
+    }
+
+    @Test
     fun repeatedSongOnSameDayShowsOnceInHistory() {
         val today = LocalDate.of(2026, 11, 22)
         fun playAt(id: Long, song: String, hour: Int, minute: Int, ms: Long) = EventWithSong(

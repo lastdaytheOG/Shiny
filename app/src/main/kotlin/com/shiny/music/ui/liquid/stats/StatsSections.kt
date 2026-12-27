@@ -1,16 +1,26 @@
 package com.shiny.music.ui.liquid.stats
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -21,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -39,8 +50,10 @@ import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.PageMargin
 import com.shiny.music.ui.liquid.SongRow
+import com.shiny.music.ui.theme.pressScale
 
 private val HeroShape = RoundedCornerShape(32.dp)
+private val ShowAllShape = RoundedCornerShape(26.dp)
 
 @Composable
 internal fun StatsAmbient(scrolled: () -> Float, modifier: Modifier = Modifier) {
@@ -206,6 +219,67 @@ private fun StatsSectionTitle(title: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
+internal fun ShowAllSongsButton(
+    total: Int,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = Liquid.colors
+    val reduced = LocalStatsReducedMotion.current
+    val interaction = remember { MutableInteractionSource() }
+    val turn = animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.86f, stiffness = 420f),
+        label = "showAllChevron",
+    )
+    Row(
+        modifier
+            .fillMaxWidth()
+            .pressScale(interaction, pressedScale = 0.97f)
+            .statsGlass(ShowAllShape)
+            .drawWithCache {
+                val glow = Brush.horizontalGradient(
+                    listOf(
+                        c.accent.copy(alpha = if (c.isDark) 0.24f else 0.14f),
+                        c.accent.copy(alpha = if (c.isDark) 0.08f else 0.04f),
+                    ),
+                )
+                onDrawBehind { drawRect(glow) }
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (expanded) stringResource(R.string.stats_show_less)
+            else stringResource(R.string.stats_show_all_songs, count(total.toLong())),
+            style = LiquidTypography.headline.copy(fontFeatureSettings = Tabular),
+            color = c.label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Icon(
+            Icons.Rounded.KeyboardArrowDown,
+            contentDescription = null,
+            tint = c.accent,
+            modifier = Modifier
+                .padding(start = 6.dp)
+                .size(24.dp)
+                .graphicsLayer { rotationZ = turn.value },
+        )
+    }
+}
+
+@Composable
 internal fun TopSongRow(
     topSong: PeriodTopSong,
     relativeTime: Float,
@@ -245,6 +319,11 @@ internal fun TopSongRow(
         artworkSize = 48.dp,
         songId = topSong.song.id,
         leadingRank = rank,
+        leadingRankWidth = when {
+            rank >= 1_000 -> 52.dp
+            rank >= 100 -> 42.dp
+            else -> 30.dp
+        },
         trailing = {
             Column(horizontalAlignment = Alignment.End) {
                 Text(
