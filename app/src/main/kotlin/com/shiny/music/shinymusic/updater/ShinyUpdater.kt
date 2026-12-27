@@ -49,30 +49,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.navigation.NavHostController
-import androidx.work.BackoffPolicy
-import androidx.work.Constraints
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
-import androidx.work.workDataOf
 import com.shiny.music.BuildConfig
 import com.shiny.music.R
 import coil3.compose.AsyncImage
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import com.shiny.music.shinymusic.updater.downloadmanager.UpdateDownloadWorker
-import com.shiny.music.shinymusic.updater.downloadmanager.DownloadNotificationManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.LocalDateTime
@@ -134,57 +122,18 @@ fun UpdateScreen(navController: NavHostController, checkOnOpen: Boolean = false)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<ShinyUpdateStatus>(ShinyUpdateStatus.NoUpdate(BuildConfig.VERSION_NAME)) }
-    var isDownloading by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableStateOf(0f) }
-    var downloadedFile by remember { mutableStateOf<File?>(null) }
-    var downloadedVersion by remember { mutableStateOf<String?>(null) }
-    val isDownloadComplete = downloadedFile != null &&
-        installsUpdate((status as? ShinyUpdateStatus.Available)?.version, downloadedVersion, BuildConfig.VERSION_NAME)
     val snackbarHostState = remember { SnackbarHostState() }
 
     val currentVersion = BuildConfig.VERSION_NAME
     val autoUpdateCheckEnabled = getAutoUpdateCheckSetting(context)
 
-    LaunchedEffect(Unit) {
-        DownloadNotificationManager.initialize(context)
-    }
-
-    
-    LaunchedEffect(Unit) {
-        WorkManager.getInstance(context)
-            .getWorkInfosForUniqueWorkFlow("update_download")
-            .collect { workInfos ->
-                val workInfo = workInfos.firstOrNull() ?: return@collect
-
-                when (workInfo.state) {
-                    WorkInfo.State.RUNNING -> {
-                        isDownloading = true
-                        downloadProgress = workInfo.progress.getFloat("progress", 0f)
-                    }
-                    WorkInfo.State.SUCCEEDED -> {
-                        val file = workInfo.outputData.getString("file_path")?.let(::File)
-                        val version = withContext(Dispatchers.IO) {
-                            file?.takeIf(File::exists)?.let {
-                                context.packageManager.getPackageArchiveInfo(it.absolutePath, 0)?.versionName
-                            }
-                        }
-                        downloadedVersion = version
-                        downloadedFile = file.takeIf { version != null }
-                        isDownloading = false
-                    }
-                    WorkInfo.State.FAILED -> {
-                        isDownloading = false
-                        scope.launch {
-                            snackbarHostState.showSnackbar(context.getString(R.string.download_failed))
-                        }
-                    }
-                    WorkInfo.State.CANCELLED -> {
-                        isDownloading = false
-                        downloadProgress = 0f
-                    }
-                    else -> {}
-                }
-            }
+    fun openDownload() {
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(com.shiny.music.social.ShinyLinks.DOWNLOAD))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
     }
 
     fun triggerUpdateCheck() {
@@ -283,7 +232,7 @@ fun UpdateScreen(navController: NavHostController, checkOnOpen: Boolean = false)
                             AnimatedActionButton(
                                 text = stringResource(R.string.check_for_update),
                                 onClick = { triggerUpdateCheck() },
-                                enabled = currentStatus !is ShinyUpdateStatus.Checking && !isDownloading,
+                                enabled = currentStatus !is ShinyUpdateStatus.Checking,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -297,81 +246,21 @@ fun UpdateScreen(navController: NavHostController, checkOnOpen: Boolean = false)
                                     text = stringResource(R.string.later),
                                     onClick = { navController.navigateUp() },
                                     modifier = Modifier.weight(1f),
-                                    isOutlined = true,
-                                    enabled = !isDownloading
+                                    isOutlined = true
                                 )
                                 AnimatedActionButton(
-                                    text = if (isDownloading) "${(downloadProgress * 100).toInt()}%" else if (isDownloadComplete) stringResource(R.string.install) else stringResource(R.string.update_available),
-                                    onClick = {
-                                        if (isDownloadComplete) {
-                                            val file = downloadedFile
-                                            if (file == null || !file.exists()) {
-                                                downloadedFile = null
-                                                downloadProgress = 0f
-                                                return@AnimatedActionButton
-                                            }
-                                            file.let { f ->
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                                    if (!context.packageManager.canRequestPackageInstalls()) {
-                                                        val intent = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                                                            data = Uri.parse("package:${context.packageName}")
-                                                        }
-                                                        context.startActivity(intent)
-                                                        return@let
-                                                    }
-                                                }
-                                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.FileProvider", file)
-                                                val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                                                    setDataAndType(uri, "application/vnd.android.package-archive")
-                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                }
-                                                ContextCompat.startActivity(context, installIntent, null)
-                                            }
-                                        } else {
-                                            val urlToDownload = currentStatus.apkUrl ?: "https://github.com/lastdaytheOG/Shiny/releases/download/${currentStatus.version}/shiny.apk"
-                                            
-                                            val constraints = Constraints.Builder()
-                                                .setRequiredNetworkType(NetworkType.CONNECTED)
-                                                .build()
-
-                                            val downloadRequest = OneTimeWorkRequestBuilder<UpdateDownloadWorker>()
-                                                .setInputData(workDataOf("apk_url" to urlToDownload, "version" to currentStatus.version, "file_size" to currentStatus.size))
-                                                .setConstraints(constraints)
-                                                .setBackoffCriteria(
-                                                    BackoffPolicy.EXPONENTIAL,
-                                                    10,
-                                                    java.util.concurrent.TimeUnit.SECONDS
-                                                )
-                                                .addTag("update_download")
-                                                .build()
-                                            // KEEP makes a second tap (or a recomposition after process
-                                            // restore) observe the existing download instead of replacing it.
-                                            WorkManager.getInstance(context).enqueueUniqueWork("update_download", ExistingWorkPolicy.KEEP, downloadRequest)
-                                            downloadedFile = null
-                                            downloadedVersion = null
-                                            downloadProgress = 0f
-                                            isDownloading = true
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    enabled = !isDownloading || isDownloadComplete
+                                    text = stringResource(R.string.update_available),
+                                    onClick = ::openDownload,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
                     }
-                    if (status is ShinyUpdateStatus.Available || status is ShinyUpdateStatus.Error) {
+                    if (status is ShinyUpdateStatus.Error) {
                         Spacer(modifier = Modifier.height(12.dp))
                         AnimatedActionButton(
                             text = stringResource(R.string.download_from_website),
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(com.shiny.music.social.ShinyLinks.DOWNLOAD))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                    )
-                                }
-                            },
+                            onClick = ::openDownload,
                             isOutlined = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -536,29 +425,6 @@ fun UpdateScreen(navController: NavHostController, checkOnOpen: Boolean = false)
                                         Spacer(modifier = Modifier.height(24.dp))
                                     }
 
-                                    if (isDownloading) {
-                                        if (downloadProgress > 0f) {
-                                            androidx.compose.material3.LinearProgressIndicator(
-                                                progress = downloadProgress,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(8.dp)
-                                                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp)),
-                                                color = MaterialTheme.colorScheme.primary,
-                                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                            )
-                                        } else {
-                                            androidx.compose.material3.LinearProgressIndicator(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(8.dp)
-                                                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp)),
-                                                color = MaterialTheme.colorScheme.primary,
-                                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(24.dp))
-                                    }
 
                                 }
                             }

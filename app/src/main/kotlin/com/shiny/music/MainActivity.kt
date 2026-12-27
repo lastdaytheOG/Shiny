@@ -684,6 +684,7 @@ class MainActivity : ComponentActivity() {
                     }
                 )
                 notice = com.shiny.music.shinymusic.updater.newNotice(context)
+                withContext(Dispatchers.IO) { com.shiny.music.shinymusic.updater.clearOldUpdateFiles(context) }
             }
         }
 
