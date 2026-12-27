@@ -480,8 +480,43 @@ private class HoldSpeed(private val player: () -> androidx.media3.common.Player)
     }
 }
 
-private val warpShader: android.graphics.RuntimeShader? by lazy {
-    if (android.os.Build.VERSION.SDK_INT >= 33) android.graphics.RuntimeShader(WarpSource) else null
+@androidx.annotation.RequiresApi(33)
+private object WarpShader {
+    val shader = android.graphics.RuntimeShader(WarpSource)
+}
+
+@androidx.annotation.RequiresApi(33)
+@Composable
+private fun WarpedCover(request: ImageRequest, width: Dp, height: Dp, time: () -> Float) {
+    val context = LocalContext.current
+    val shader = WarpShader.shader
+    val shaderBrush = remember(shader) { ShaderBrush(shader) }
+    val bitmap by produceState<Bitmap?>(null, request) {
+        value = withContext(Dispatchers.Default) {
+            runCatching { context.imageLoader.execute(request).image?.toBitmap() }.getOrNull()?.let(::softened)
+        }
+    }
+    Spacer(
+        modifier = Modifier
+            .requiredSize(width, height)
+            .drawWithCache {
+                val picture = bitmap
+                val input = picture?.let {
+                    android.graphics.BitmapShader(it, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP).apply {
+                        filterMode = android.graphics.BitmapShader.FILTER_MODE_LINEAR
+                        setLocalMatrix(android.graphics.Matrix().apply { setScale(size.width / it.width, size.height / it.height) })
+                    }
+                }
+                onDrawBehind {
+                    if (input == null) return@onDrawBehind
+                    shader.setInputShader("image", input)
+                    shader.setFloatUniform("resolution", size.width, size.height)
+                    shader.setFloatUniform("time", time())
+                    shader.setFloatUniform("zoom", BackdropZoom)
+                    drawRect(brush = shaderBrush)
+                }
+            },
+    )
 }
 
 @Composable
@@ -505,35 +540,8 @@ private fun CoverGradientBackdrop(url: String?, width: Dp, height: Dp, showing: 
             .build()
     }
     Box {
-        val shader = warpShader
-        if (shader != null && android.os.Build.VERSION.SDK_INT >= 33) {
-            val shaderBrush = remember(shader) { ShaderBrush(shader) }
-            val bitmap by produceState<Bitmap?>(null, request) {
-                value = withContext(Dispatchers.Default) {
-                    runCatching { context.imageLoader.execute(request).image?.toBitmap() }.getOrNull()?.let(::softened)
-                }
-            }
-            Spacer(
-                modifier = Modifier
-                    .requiredSize(width, height)
-                    .drawWithCache {
-                        val picture = bitmap
-                        val input = picture?.let {
-                            android.graphics.BitmapShader(it, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP).apply {
-                                filterMode = android.graphics.BitmapShader.FILTER_MODE_LINEAR
-                                setLocalMatrix(android.graphics.Matrix().apply { setScale(size.width / it.width, size.height / it.height) })
-                            }
-                        }
-                        onDrawBehind {
-                            if (input == null) return@onDrawBehind
-                            shader.setInputShader("image", input)
-                            shader.setFloatUniform("resolution", size.width, size.height)
-                            shader.setFloatUniform("time", time.floatValue)
-                            shader.setFloatUniform("zoom", BackdropZoom)
-                            drawRect(brush = shaderBrush)
-                        }
-                    },
-            )
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            WarpedCover(request, width, height) { time.floatValue }
         } else {
             AsyncImage(
                 model = request,
