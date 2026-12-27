@@ -227,18 +227,17 @@ lens; *Frosted* blurs harder with a calmer lens and no dispersion. The finish co
   listening and throws ripples, the result as its own page, and a recognised history.
   The listening animation is composed only while listening.
 - **Listen Together** (`ui/liquid/together/`, engine in `together/`, server in `server/together`) —
-  the lobby says what it is in one hero (three faces and the sound between them), *Start a
-  Session* and *Join with a Code*; the six code cells look the session up before you knock
-  (host, song, listeners). In a session the page is the room: a **stage** on a field of the
-  current song's colour (live code pill, faces, cover, "added by", the room's progress from
-  the server clock, and either controls or *Vote to Skip* / *Pause for Me*), the reaction
-  keys, a guest's *On This Phone · Remote* switch with a sync line ("In sync with Ana"), the
-  shared **Up Next** (monogram of whoever added each song, vote pills, Add sheet with your
-  picks, likes and search), People (host ★, mode, away), Messages (iMessage bubbles), the
-  host's **house rules**, Leave / End for everyone. Invites are a QR code any camera opens,
-  the code set in two halves (ABC 234), and a share link. Now Playing wears a glass badge
-  with the faces in the session and a reaction key; reactions rise over the player. A
-  guest's taps anywhere in the app add to the session instead of playing (`PlaybackGate`).
+  the lobby is a headphone disc with *Start* and *Join*, and nothing explained. Join is a sheet:
+  six code cells that look the session up before you knock. In a session the page is a Now
+  Playing for the room, always dark, on the current song's own colour: the cover, the faces
+  overlapping its foot with an invite disc at their end, the title and whose pick it is, the
+  room's progress from the server clock, then plain transport keys or, for a guest, *Vote to
+  Skip* and *Pause for Me*. Reactions are bare emoji. **Up Next** is flat rows: cover, title,
+  the face of whoever added it, an arrow to vote. People, House Rules and Invite are sheets;
+  listening mode, Leave and End live in the ⋯ menu; messages are behind the bubble with an
+  unread count. No cards, no dividers, no caption text. Notices drop from the top on every
+  page (`TogetherNotices`). A guest's taps anywhere in the app add to the session instead of
+  playing, and their queue edits go through `PlaybackGate` too.
 - **Account** (`settings/AccountSettingsScreen.kt`) — you, big (picture, name, address) or
   *Sign In with Google*; YouTube Music switches; the accounts on this phone (tap to switch,
   ⋯ to remove, Add Another); other services (Spotify, Amazon Music, ListenBrainz); Sign Out.
