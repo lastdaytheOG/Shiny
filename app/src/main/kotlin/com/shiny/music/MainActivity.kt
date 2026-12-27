@@ -1143,6 +1143,8 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     com.shiny.music.ui.liquid.screens.LocalFirstListen provides firstListen,
                     com.shiny.music.ui.liquid.screens.LocalRecentArt provides remember { androidx.compose.runtime.mutableStateMapOf<String, Pair<String?, Boolean>>() },
+                    LocalMenuState provides remember { com.shiny.music.ui.component.MenuState() },
+                    LocalBottomSheetPageState provides remember { com.shiny.music.ui.component.BottomSheetPageState() },
                     LocalDatabase provides database,
                     LocalIntelligence provides intelligence,
                     LocalContentColor provides if (pureBlack) Color.White else contentColorFor(MaterialTheme.colorScheme.surface),

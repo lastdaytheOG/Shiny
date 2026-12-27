@@ -28,7 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 
-val LocalBottomSheetPageState = compositionLocalOf { BottomSheetPageState() }
+val LocalBottomSheetPageState = compositionLocalOf<BottomSheetPageState> { error("No BottomSheetPageState provided") }
 
 @Stable
 class BottomSheetPageState(

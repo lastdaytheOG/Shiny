@@ -51,7 +51,7 @@ import com.shiny.music.ui.liquid.PanelMargin
 import com.shiny.music.ui.liquid.SheetAtmosphere
 import com.shiny.music.ui.liquid.sheetAtmosphere
 
-val LocalMenuState = compositionLocalOf { MenuState() }
+val LocalMenuState = compositionLocalOf<MenuState> { error("No MenuState provided") }
 
 @Stable
 class MenuState(
