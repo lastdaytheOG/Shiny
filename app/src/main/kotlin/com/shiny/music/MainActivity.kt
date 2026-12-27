@@ -285,6 +285,8 @@ class MainActivity : ComponentActivity() {
         private const val ARTWORK_DECODE_MAX_WAIT_MS = 250L
 
         private const val FIRST_BIND_MAX_DELAY_MS = 500L
+
+        private const val DOWNLOAD_RESUME_DELAY_MS = 3_000L
     }
 
     @Inject
@@ -374,6 +376,13 @@ class MainActivity : ComponentActivity() {
             window.decorView.postDelayed({ bindPlaybackService(requireStarted = true) }, FIRST_BIND_MAX_DELAY_MS)
         }
         hasStartedBefore = true
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            delay(DOWNLOAD_RESUME_DELAY_MS)
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                downloadUtil.get().resumeUnfinished()
+            }
+        }
     }
 
     private var serviceBound = false

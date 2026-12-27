@@ -20,6 +20,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadNotificationHelper
+import androidx.media3.exoplayer.offline.DownloadService
 import com.music.innertube.YouTube
 import com.shiny.music.constants.AudioQuality
 import com.shiny.music.constants.AudioQualityKey
@@ -53,6 +54,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.time.LocalDateTime
 import java.util.concurrent.Executors
@@ -247,6 +249,28 @@ constructor(
             val online = connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork)
                 ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
             DownloadCovers.sync(appContext, database, online)
+        }
+    }
+
+    suspend fun resumeUnfinished() {
+        val unfinished = withContext(Dispatchers.IO) {
+            runCatching {
+                downloadManager.downloadIndex.getDownloads(
+                    Download.STATE_QUEUED,
+                    Download.STATE_DOWNLOADING,
+                    Download.STATE_REMOVING,
+                    Download.STATE_RESTARTING,
+                ).use { it.count > 0 }
+            }.getOrDefault(false)
+        }
+        if (!unfinished) return
+        withContext(Dispatchers.Main) {
+            try {
+                DownloadService.start(appContext, ExoDownloadService::class.java)
+                downloadManager.resumeDownloads()
+            } catch (exception: IllegalStateException) {
+                Timber.tag("DownloadUtil").w(exception, "Downloads will resume the next time Shiny is opened")
+            }
         }
     }
 
