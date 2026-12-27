@@ -912,7 +912,7 @@ private fun LyricLine(
         scaleX = zoom
         scaleY = zoom
 
-        renderEffect = if (com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur) {
+        renderEffect = if (android.os.Build.VERSION.SDK_INT >= 31 && com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur) {
             BlurEffectCache.get((1f - e) * blurIn + out * blurOut, Shader.TileMode.DECAL)
         } else null
 
