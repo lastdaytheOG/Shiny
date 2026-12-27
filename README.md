@@ -42,8 +42,9 @@ No ads, no subscription, and no account needed.</p>
   </tr>
 </table>
 
-## What’s new in 1.4.1
+## What’s new in 1.4.2
 
+- **Safer updates.** Updates download straight from the website, so an old version can't come back.
 - **Lock screen.** The Full Screen layout is redesigned, controls have more room, and you can hide the clock on any layout.
 - **Listening Stats.** Top Songs has a Show all button, so you can see every song.
 - **Eight crash fixes,** including Shiny opening again on Android 8 and 9.

@@ -18,6 +18,22 @@ data class Highlight(val title: String, val text: String, val route: String? = n
  */
 val ShinyReleases: List<Release> = sortReleaseHistory(listOf(
     Release(
+        version = "1.4.2",
+        date = null,
+        summary = "Updates now download straight from the website, so an old version can't come back.",
+        new = listOf(
+            "Shiny can show you an important message from the developer, once, when you open the app.",
+        ),
+        improved = listOf(
+            "Update opens the download on shinymusic.in. Shiny no longer needs permission to install apps.",
+            "If Shiny can't check for updates, you can still download the newest version from the website.",
+        ),
+        fixed = listOf(
+            "Updating from About no longer installs the old version again and again.",
+            "The old update file is removed, which frees about 60 MB.",
+        ),
+    ),
+    Release(
         version = "1.4.1",
         date = null,
         summary = "A better lock screen, every top song in Listening Stats, and fixes for eight crashes.",

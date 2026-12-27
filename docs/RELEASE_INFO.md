@@ -2,6 +2,21 @@
 
 The same notes appear in the app under *Settings → About → What's New*. APKs are on the [Releases](https://github.com/lastdaytheOG/Shiny/releases) page.
 
+## 1.4.2
+
+Updates now download straight from the website, so an old version can't come back.
+
+**New**
+- Shiny can show you an important message from the developer, once, when you open the app.
+
+**Improved**
+- Update opens the download on shinymusic.in. Shiny no longer needs permission to install apps.
+- If Shiny can't check for updates, you can still download the newest version from the website.
+
+**Fixed**
+- Updating from About no longer installs the old version again and again.
+- The old update file is removed, which frees about 60 MB.
+
 ## 1.4.1
 
 A better lock screen, every top song in Listening Stats, and fixes for eight crashes.
