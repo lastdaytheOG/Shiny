@@ -37,7 +37,7 @@ delay. Every playback position is stated at a moment of server time, so any phon
 
 ## Playback (the host conducts)
 
-- Host → `playback {track, playing, buffering, positionMs, at, rate}`: the room was at `positionMs` at server time
+- Host → `playback {track, playing, buffering, positionMs, at, rate, pitch?}`: the room was at `positionMs` at server time
   `at`, advancing at `rate` while `playing && !buffering`. Sent on every change and every 5 s while playing.
 - Host → `queue {items:[{track, addedBy:{id,name}?}]}`: what plays after the current song, in order.
 - Everyone else receives `playback {playback}` / `queue {queue}`.
@@ -57,7 +57,7 @@ video id. `local` marks a file only the host has (its id is then a stand-in).
 | `react {emoji}` | One of 🔥 ❤️ 😂 😍 👏 🎉 🥹 💃; relayed to all as `react {emoji, from, at}`. |
 | `chat {text, replyTo?}` | ≤ 500 chars; `chat {message}` to all; the last 60 are kept for joiners. |
 | `mode {mode}`, `rename {name}` | Updates the member; `room {…}` to all. |
-| `leave` | You leave; if you hosted, the longest-present member becomes host (`notice {kind:"host_changed"}`). |
+| `leave` | You leave; if you hosted, the longest-present member playing on their own phone becomes host (a remote only if nobody else is there) (`notice {kind:"host_changed"}`). |
 
 ## Host only
 

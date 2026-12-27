@@ -166,6 +166,11 @@ async function main() {
   ana.send({ t: "vote", trackId: "bbbbbbbbbbb" });
   const votes = await host.next("votes", (m) => m.votes.bbbbbbbbbbb?.length === 1);
   check(!!votes, "votes are tallied");
+  ana.drain();
+  host.send({ t: "playback", track: track("bbbbbbbbbbb", "Queued"), playing: true, positionMs: 0, at: Date.now(), rate: 1.25, pitch: 0.9 });
+  const started = await ana.next("playback", (m) => m.playback.track?.id === "bbbbbbbbbbb");
+  check(started.playback.rate === 1.25 && started.playback.pitch === 0.9, "speed and pitch reach the guests");
+  check(!!(await ana.next("votes", (m) => !m.votes.bbbbbbbbbbb)), "votes clear when the song starts");
 
   // Reactions and chat
   ben.send({ t: "react", emoji: "🔥" });
@@ -219,6 +224,27 @@ async function main() {
   await new Promise((r) => setTimeout(r, 200));
   const gone = await fetch(`${BASE}/v1/rooms/${code}`);
   check(gone.status === 404, "ended session is gone");
+
+  // The host's phone goes: someone listening on their own phone takes over before a remote
+  const second = await (await fetch(`${BASE}/v1/rooms`, { method: "POST" })).json();
+  const first = new Client("first");
+  await first.open(second.code);
+  first.send({ t: "hello", name: "First", device: "dev-first", hostKey: second.hostKey, mode: "phone" });
+  await first.next("welcome");
+  first.send({ t: "settings", approval: "open" });
+  await first.next("room", (m) => m.settings.approval === "open");
+  const remote = new Client("remote");
+  await remote.open(second.code);
+  remote.send({ t: "hello", name: "Remote", device: "dev-remote", mode: "remote" });
+  await remote.next("welcome");
+  const phone = new Client("phone");
+  await phone.open(second.code);
+  phone.send({ t: "hello", name: "Phone", device: "dev-phone", mode: "phone" });
+  const phoneYou = (await phone.next("welcome")).you.id;
+  first.send({ t: "leave" });
+  check(!!(await remote.next("room", (m) => m.hostId === phoneYou)), "a listening phone takes over, not a remote");
+  phone.send({ t: "end" });
+  await remote.next("ended");
 
   // Unknown code
   const lost = new Client("lost");

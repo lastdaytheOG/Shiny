@@ -370,10 +370,14 @@ export class TogetherRoom extends DurableObject {
       at: num(msg.at) || Date.now(),
       rate: clamp(num(msg.rate) || 1, 0.25, 4),
     };
+    if (num(msg.pitch) > 0) room.playback.pitch = clamp(num(msg.pitch), 0.25, 4);
     let queueChanged = false;
     if ((track?.id ?? null) !== previousId) {
       room.skip = { trackId: track?.id ?? null, voters: [] };
-      if (track) delete room.votes[track.id];
+      if (track && room.votes[track.id]) {
+        delete room.votes[track.id];
+        this.broadcast({ t: "votes", votes: room.votes });
+      }
       this.broadcast({ t: "skip", skip: this.skipState() });
       // A pick that's already playing has arrived, whether or not it passed through Up Next.
       const before = room.pendingAdds.length;
@@ -389,6 +393,7 @@ export class TogetherRoom extends DurableObject {
       previous.playing === next.playing &&
       previous.buffering === next.buffering &&
       previous.rate === next.rate &&
+      previous.pitch === next.pitch &&
       Math.abs(expectedAt(previous, next.at) - next.positionMs) < 1500;
     if (!heartbeat) await this.save();
     this.broadcast({ t: "playback", playback: room.playback }, ws);
@@ -686,7 +691,7 @@ export class TogetherRoom extends DurableObject {
     const room = this.room;
     const next = Object.values(room.members)
       .filter((m) => m.connected && m.id !== room.hostId)
-      .sort((a, b) => a.joinedAt - b.joinedAt)[0];
+      .sort((a, b) => (a.mode === "remote") - (b.mode === "remote") || a.joinedAt - b.joinedAt)[0];
     if (!next) return false;
     const previous = room.members[room.hostId];
     room.hostId = next.id;
