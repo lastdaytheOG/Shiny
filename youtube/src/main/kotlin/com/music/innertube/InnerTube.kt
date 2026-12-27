@@ -225,6 +225,9 @@ class InnerTube {
             this is java.net.UnknownHostException ||
             this is java.net.NoRouteToHostException
 
+    private suspend fun <T> orSignedOut(signedIn: Boolean, request: suspend (Boolean) -> T): T =
+        orSignedOut(signedIn, { (it as? ResponseException)?.response?.status?.value }, request)
+
     private companion object {
         /** A failure later than this after the first attempt started is not retried. */
         const val RETRY_WINDOW_MS = 5_000L
@@ -252,21 +255,23 @@ class InnerTube {
         // no dataSyncId) so the query is NOT recorded in the user's YouTube search
         // history — used for background Spotify→YouTube matching.
         val effectiveLogin = (setLogin ?: useLoginForBrowse) && !cookie.isNullOrEmpty()
-        httpClient.post("search") {
-            ytClient(client, setLogin = effectiveLogin)
-            setBody(
-                SearchBody(
-                    context = client.toContext(
-                        locale,
-                        visitorData,
-                        if (effectiveLogin) dataSyncId else null
-                    ),
-                    query = query,
-                    params = params
+        orSignedOut(effectiveLogin) { signedIn ->
+            httpClient.post("search") {
+                ytClient(client, setLogin = signedIn)
+                setBody(
+                    SearchBody(
+                        context = client.toContext(
+                            locale,
+                            visitorData,
+                            if (signedIn) dataSyncId else null
+                        ),
+                        query = query,
+                        params = params
+                    )
                 )
-            )
-            parameter("continuation", continuation)
-            parameter("ctoken", continuation)
+                parameter("continuation", continuation)
+                parameter("ctoken", continuation)
+            }
         }
     }
 
@@ -373,19 +378,21 @@ class InnerTube {
         params: String?,
         continuation: String? = null,
     ) = withRetry {
-        httpClient.post("next") {
-            ytClient(client, setLogin = true)
-            setBody(
-                NextBody(
-                    context = client.toContext(locale, visitorData, dataSyncId),
-                    videoId = videoId,
-                    playlistId = playlistId,
-                    playlistSetVideoId = playlistSetVideoId,
-                    index = index,
-                    params = params,
-                    continuation = continuation
+        orSignedOut(!cookie.isNullOrEmpty()) { signedIn ->
+            httpClient.post("next") {
+                ytClient(client, setLogin = signedIn)
+                setBody(
+                    NextBody(
+                        context = client.toContext(locale, visitorData, if (signedIn) dataSyncId else null),
+                        videoId = videoId,
+                        playlistId = playlistId,
+                        playlistSetVideoId = playlistSetVideoId,
+                        index = index,
+                        params = params,
+                        continuation = continuation
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -931,3 +938,11 @@ class InnerTube {
 
 
 }
+
+internal suspend fun <T> orSignedOut(signedIn: Boolean, statusOf: (Throwable) -> Int?, request: suspend (Boolean) -> T): T =
+    try {
+        request(signedIn)
+    } catch (e: Exception) {
+        if (!signedIn || statusOf(e) !in setOf(401, 403)) throw e
+        request(false)
+    }
