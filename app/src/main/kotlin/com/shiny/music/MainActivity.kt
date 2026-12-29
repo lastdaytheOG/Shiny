@@ -844,6 +844,7 @@ class MainActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 val homeViewModel: HomeViewModel = hiltViewModel()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
+                SideEffect { com.shiny.music.utils.crashScreen = navBackStackEntry?.destination?.route }
                 val (previousTab, setPreviousTab) = rememberSaveable { mutableStateOf("home") }
 
                 val (listenTogetherInTopBar) = rememberPreference(ListenTogetherInTopBarKey, defaultValue = true)

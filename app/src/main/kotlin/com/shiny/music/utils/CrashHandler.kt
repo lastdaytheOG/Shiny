@@ -100,6 +100,7 @@ private class ForegroundServiceGuard(
 
     override fun uncaughtException(thread: Thread, throwable: Throwable) {
         if (!throwable.isForegroundServiceStartNotAllowed()) {
+            noteCrash(thread, throwable)
             next?.uncaughtException(thread, throwable)
             return
         }
@@ -112,6 +113,7 @@ private class ForegroundServiceGuard(
                 if (e.isForegroundServiceStartNotAllowed()) {
                     Timber.e(e, "Suppressed another ForegroundServiceStartNotAllowedException in CrashHandler")
                 } else {
+                    noteCrash(thread, e)
                     next?.uncaughtException(thread, e)
                     return
                 }

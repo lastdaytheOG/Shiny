@@ -7,6 +7,7 @@ import com.google.firebase.analytics.FirebaseAnalytics
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.shiny.music.utils.PlaybackHealth
 import com.shiny.music.utils.PlaybackHealth.Event
+import com.shiny.music.utils.crashNote
 import com.shiny.music.utils.exceptionReporter
 import timber.log.Timber
 
@@ -31,6 +32,7 @@ object Telemetry {
         val analytics = FirebaseAnalytics.getInstance(context)
 
         exceptionReporter = { crashlytics.recordException(it) }
+        crashNote = { key, value -> crashlytics.setCustomKey(key, value) }
 
         PlaybackHealth.sink = { event ->
             when (event) {
