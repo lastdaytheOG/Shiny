@@ -327,8 +327,48 @@ tasks.register("verifyReleaseSource") {
     }
 }
 
+abstract class UnnamedMediaCallerFactory :
+    com.android.build.api.instrumentation.AsmClassVisitorFactory<com.android.build.api.instrumentation.InstrumentationParameters.None> {
+
+    override fun isInstrumentable(classData: com.android.build.api.instrumentation.ClassData) =
+        classData.className == "androidx.media3.session.legacy.MediaSessionManager\$MediaSessionManagerImplApi28\$RemoteUserInfoImplApi28"
+
+    override fun createClassVisitor(
+        classContext: com.android.build.api.instrumentation.ClassContext,
+        nextClassVisitor: org.objectweb.asm.ClassVisitor,
+    ): org.objectweb.asm.ClassVisitor = object : org.objectweb.asm.ClassVisitor(org.objectweb.asm.Opcodes.ASM9, nextClassVisitor) {
+        private var patched = 0
+
+        override fun visitMethod(access: Int, name: String?, descriptor: String?, signature: String?, exceptions: Array<out String>?) =
+            object : org.objectweb.asm.MethodVisitor(api, super.visitMethod(access, name, descriptor, signature, exceptions)) {
+                override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) {
+                    super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
+                    if (owner == "android/media/session/MediaSessionManager\$RemoteUserInfo" && name == "getPackageName") {
+                        patched++
+                        super.visitMethodInsn(
+                            org.objectweb.asm.Opcodes.INVOKESTATIC,
+                            "com/shiny/music/playback/MediaCallers",
+                            "named",
+                            "(Ljava/lang/String;)Ljava/lang/String;",
+                            false,
+                        )
+                    }
+                }
+            }
+
+        override fun visitEnd() {
+            check(patched == 2) { "media3 changed: RemoteUserInfoImplApi28 has $patched package name reads, expected 2" }
+            super.visitEnd()
+        }
+    }
+}
+
 androidComponents {
     onVariants { variant ->
+        variant.instrumentation.transformClassesWith(
+            UnnamedMediaCallerFactory::class.java,
+            com.android.build.api.instrumentation.InstrumentationScope.ALL,
+        ) {}
         variant.sources.assets?.addGeneratedSourceDirectory(copyLegalDocs, CopyLegalDocs::outputDir)
     }
 }
