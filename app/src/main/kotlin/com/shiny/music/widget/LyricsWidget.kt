@@ -36,7 +36,6 @@ import androidx.core.content.ContextCompat
 import com.shiny.music.MainActivity
 import com.shiny.music.R
 import com.shiny.music.db.MusicDatabase
-import com.shiny.music.lyrics.LyricsEntry
 import com.shiny.music.lyrics.LyricsUtils
 import com.shiny.music.ui.liquid.player.LyricsFxPrefs
 import com.shiny.music.utils.dataStore
@@ -65,6 +64,26 @@ internal fun tickerIndex(times: LongArray, position: Long, lead: Long = 250L): I
     return if (at >= 0) at else -at - 2
 }
 
+internal class TickerLyrics(private val lines: List<String>, private val times: LongArray, private val offset: Long) {
+    val isEmpty get() = lines.isEmpty()
+
+    fun lineAt(position: Long): TickerLine? {
+        val at = tickerIndex(times, position + offset)
+        return if (at < 0) null else TickerLine(lines[at], lines.getOrNull(at + 1).orEmpty())
+    }
+
+    fun opening(title: String) = TickerLine(title, lines.firstOrNull().orEmpty())
+
+    fun waitAfter(position: Long): Long? {
+        val next = times.getOrNull(tickerIndex(times, position + offset) + 1) ?: return null
+        return (next - 250L - position - offset).coerceAtLeast(30L)
+    }
+
+    companion object {
+        val None = TickerLyrics(emptyList(), LongArray(0), 0L)
+    }
+}
+
 private fun openApp(context: Context) = PendingIntent.getActivity(
     context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
 )
@@ -87,9 +106,7 @@ class LyricsTicker(private val context: Context, private val database: MusicData
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private var job: Job? = null
     private var songId: String? = null
-    private var lines: List<LyricsEntry> = emptyList()
-    private var times = LongArray(0)
-    private var offset = 0L
+    private var lyrics = TickerLyrics.None
     private var anchorPosition = 0L
     private var anchorAt = 0L
     private var running = false
@@ -118,34 +135,37 @@ class LyricsTicker(private val context: Context, private val database: MusicData
         active = true
         if (widgets.isNotEmpty()) dress(artwork)
         val changed = id != songId
-        if (changed || lines.isEmpty()) {
+        if (changed || lyrics.isEmpty) {
             songId = id
-            load(id)
+            job?.cancel()
+            lyrics = TickerLyrics.None
+            val loaded = load(id)
+            if (songId != id) return
+            lyrics = loaded
         }
         val expected = anchorPosition + if (running) now - anchorAt else 0L
         val steady = !changed && playing == running && abs(position - expected) < 400L && job?.isActive == playing
-        if (steady && lines.isNotEmpty()) return
+        if (steady && !lyrics.isEmpty) return
         anchorPosition = position
         anchorAt = now
         running = playing
         job?.cancel()
-        if (lines.isEmpty()) {
+        if (lyrics.isEmpty) {
             dismiss()
             show(TickerLine(title, artist), notify = false)
             return
         }
         if (!playing) {
             dismiss()
-            lineAt(position)?.let { show(it, notify = false) }
+            lyrics.lineAt(position)?.let { show(it, notify = false) }
             return
         }
+        val current = lyrics
         job = scope.launch {
             while (power?.isInteractive != false) {
                 val t = anchorPosition + SystemClock.elapsedRealtime() - anchorAt
-                show(lineAt(t) ?: TickerLine(title, lines.first().text), notify = lockScreen)
-                val next = tickerIndex(times, t + offset) + 1
-                if (next > times.lastIndex) break
-                delay((times[next] - 250L - t - offset).coerceAtLeast(30L))
+                show(current.lineAt(t) ?: current.opening(title), notify = lockScreen)
+                delay(current.waitAfter(t) ?: break)
             }
         }
     }
@@ -170,19 +190,12 @@ class LyricsTicker(private val context: Context, private val database: MusicData
         return out
     }
 
-    private suspend fun load(id: String?) {
-        lines = emptyList()
-        times = LongArray(0)
-        val raw = id?.let { database.lyrics(it).first()?.lyrics?.trim() } ?: return
-        if (!raw.startsWith("[")) return
-        lines = LyricsUtils.parseLyrics(raw).filter { it.text.isNotBlank() }.sortedBy { it.time }
-        times = LongArray(lines.size) { lines[it].time }
-        offset = (database.song(id).first()?.song?.lyricsOffset ?: 0).toLong()
-    }
-
-    private fun lineAt(position: Long): TickerLine? {
-        val at = tickerIndex(times, position + offset)
-        return if (at < 0) null else TickerLine(lines[at].text, lines.getOrNull(at + 1)?.text.orEmpty())
+    private suspend fun load(id: String?): TickerLyrics {
+        val raw = id?.let { database.lyrics(it).first()?.lyrics?.trim() } ?: return TickerLyrics.None
+        if (!raw.startsWith("[")) return TickerLyrics.None
+        val lines = LyricsUtils.parseLyrics(raw).filter { it.text.isNotBlank() }.sortedBy { it.time }
+        val offset = (database.song(id).first()?.song?.lyricsOffset ?: 0).toLong()
+        return TickerLyrics(lines.map { it.text }, LongArray(lines.size) { lines[it].time }, offset)
     }
 
     private fun show(value: TickerLine, notify: Boolean) {
@@ -239,7 +252,7 @@ class LyricsTicker(private val context: Context, private val database: MusicData
         running = false
         job?.cancel()
         songId = null
-        lines = emptyList()
+        lyrics = TickerLyrics.None
         dismiss()
     }
 

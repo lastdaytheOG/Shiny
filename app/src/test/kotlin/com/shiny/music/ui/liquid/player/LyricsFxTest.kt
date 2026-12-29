@@ -2,6 +2,8 @@ package com.shiny.music.ui.liquid.player
 
 import com.shiny.music.lyrics.LyricsEntry
 import com.shiny.music.lyrics.WordTimestamp
+import com.shiny.music.widget.TickerLine
+import com.shiny.music.widget.TickerLyrics
 import com.shiny.music.widget.tickerIndex
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -80,5 +82,22 @@ class LyricsFxTest {
         assertEquals(0, tickerIndex(times, 4000))
         assertEquals(1, tickerIndex(times, 4750))
         assertEquals(2, tickerIndex(times, 60_000))
+    }
+
+    @Test
+    fun `the widget copes with a song that has no lyrics`() {
+        assertNull(TickerLyrics.None.lineAt(5000))
+        assertNull(TickerLyrics.None.waitAfter(5000))
+        assertEquals(TickerLine("Song", ""), TickerLyrics.None.opening("Song"))
+    }
+
+    @Test
+    fun `the widget waits for the next line`() {
+        val lyrics = TickerLyrics(listOf("one", "two"), longArrayOf(1000, 5000), 0)
+        assertEquals(TickerLine("Song", "one"), lyrics.lineAt(0) ?: lyrics.opening("Song"))
+        assertEquals(750L, lyrics.waitAfter(0))
+        assertEquals(TickerLine("one", "two"), lyrics.lineAt(1000))
+        assertEquals(3750L, lyrics.waitAfter(1000))
+        assertNull(lyrics.waitAfter(5000))
     }
 }
