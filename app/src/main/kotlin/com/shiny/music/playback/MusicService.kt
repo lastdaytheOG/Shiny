@@ -337,6 +337,7 @@ class MusicService :
     private var audioFocusRequest: AudioFocusRequest? = null
     private var lastAudioFocusState = AudioManager.AUDIOFOCUS_NONE
     private var wasPlayingBeforeAudioFocusLoss = false
+    private var pausedUntilFocusReturns = false
     private var hasAudioFocus = false
     private var waitingForDelayedAudioFocus = false
     private var reentrantFocusGain = false
@@ -1339,7 +1340,7 @@ class MusicService :
                 Timber.tag("fix403").d("audio.advancing item=${player.currentMediaItem?.mediaId}")
             }
         })
-        sleepTimer = SleepTimer(scope, player)
+        sleepTimer = SleepTimer(scope, player, ::stayPaused)
         player.addListener(sleepTimer)
         listenBrainz = ListenBrainzScrobbler(this) { scope }.also { it.attach(player) }
         audioscrobbler = com.shiny.music.playback.scrobble.AudioscrobblerScrobbler(this) { scope }.also { it.attach(player) }
@@ -1871,7 +1872,7 @@ class MusicService :
                 hasAudioFocus = true
                 waitingForDelayedAudioFocus = false
 
-                if (wasPlayingBeforeAudioFocusLoss && !player.isPlaying && !reentrantFocusGain) {
+                if (wasPlayingBeforeAudioFocusLoss && !player.isPlaying && player.mediaItemCount > 0 && !reentrantFocusGain) {
                     reentrantFocusGain = true
                     focusGainJob?.cancel()
                     focusGainJob = scope.launch {
@@ -1911,9 +1912,10 @@ class MusicService :
                 focusGainJob?.cancel()
                 hasAudioFocus = false
                 waitingForDelayedAudioFocus = false
-                wasPlayingBeforeAudioFocusLoss = isPlayingOrAboutTo()
-                if (wasPlayingBeforeAudioFocusLoss) {
-                    player.pause()
+                if (isPlayingOrAboutTo()) {
+                    pauseUntilFocusReturns()
+                } else if (player.playWhenReady) {
+                    wasPlayingBeforeAudioFocusLoss = false
                 }
                 lastAudioFocusState = focusChange
             }
@@ -1951,9 +1953,22 @@ class MusicService :
     private fun isPlayingOrAboutTo(): Boolean =
         player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
 
-    private fun holdPlaybackForCall() {
+    private fun pauseUntilFocusReturns() {
         wasPlayingBeforeAudioFocusLoss = true
-        if (player.playWhenReady) player.pause()
+        if (!player.playWhenReady) return
+        pausedUntilFocusReturns = true
+        player.pause()
+    }
+
+    private fun stayPaused() {
+        wasPlayingBeforeAudioFocusLoss = false
+        waitingForDelayedAudioFocus = false
+        focusGainJob?.cancel()
+        callHoldJob?.cancel()
+    }
+
+    private fun holdPlaybackForCall() {
+        pauseUntilFocusReturns()
         if (callHoldJob?.isActive == true) return
         callHoldJob = scope.launch {
 
@@ -3499,7 +3514,9 @@ class MusicService :
                 }
             }
 
-            if (!playWhenReady && !isPausedByVolumeMute) {
+            if (!playWhenReady && pausedUntilFocusReturns) {
+                pausedUntilFocusReturns = false
+            } else if (!playWhenReady && !isPausedByVolumeMute) {
                 wasPlayingBeforeVolumeMute = false
                 waitingForDelayedAudioFocus = false
                 wasPlayingBeforeAudioFocusLoss = false
@@ -3571,9 +3588,8 @@ class MusicService :
                     when (requestAudioFocusStatus()) {
                         AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> openAudioEffectSession()
                         AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
-                            wasPlayingBeforeAudioFocusLoss = true
                             waitingForDelayedAudioFocus = true
-                            player.pause()
+                            pauseUntilFocusReturns()
                         }
                         else -> holdPlaybackForCall()
                     }

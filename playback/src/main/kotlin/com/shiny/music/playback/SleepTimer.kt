@@ -17,6 +17,7 @@ import kotlin.time.Duration.Companion.minutes
 class SleepTimer(
     private val scope: CoroutineScope,
     var player: Player,
+    private val onPaused: () -> Unit = {},
 ) : Player.Listener {
     private var sleepTimerJob: Job? = null
     var triggerTime by mutableLongStateOf(-1L)
@@ -42,6 +43,7 @@ class SleepTimer(
                         delay(delayTime)
                     }
                     fadeToSilenceThenPause()
+                    onPaused()
                     triggerTime = -1L
                 }
         }
