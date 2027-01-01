@@ -2954,7 +2954,7 @@ class MusicService :
     fun playNext(items: List<MediaItem>) {
         if (items.isEmpty()) return
         items.forEach { autoplayAdded -= it.mediaId }
-        if (player.mediaItemCount == 0 || player.playbackState == STATE_IDLE) {
+        if (player.mediaItemCount == 0) {
             detachFromSourceQueue()
             player.setMediaItems(items)
             player.prepare()
