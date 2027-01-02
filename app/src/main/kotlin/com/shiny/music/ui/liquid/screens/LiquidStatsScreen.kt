@@ -2,8 +2,6 @@ package com.shiny.music.ui.liquid.screens
 
 import com.shiny.music.models.toMediaMetadata
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +49,7 @@ import com.shiny.music.ui.screens.OptionStats
 import com.shiny.music.db.entities.Artist
 import com.shiny.music.ui.liquid.Artwork
 import com.shiny.music.ui.liquid.ArtworkTones
+import com.shiny.music.ui.liquid.limitPeak
 import com.shiny.music.ui.liquid.EmptyState
 import com.shiny.music.ui.liquid.LargeTitlePage
 import com.shiny.music.ui.liquid.Liquid
@@ -124,15 +123,15 @@ fun LiquidTopSongsScreen(
 }
 
 @Composable
-private fun StatTile(value: String, label: String, modifier: Modifier = Modifier) {
+private fun StatTile(palette: com.shiny.music.ui.liquid.ArtworkPalette, value: String, label: String, modifier: Modifier = Modifier) {
     Column(
         modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.18f))
+            .background(palette.fill)
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Text(value, style = LiquidTypography.title2, color = Color.White)
-        Text(label, style = LiquidTypography.footnote, color = Color.White.copy(alpha = 0.8f))
+        Text(value, style = LiquidTypography.title2, color = palette.title)
+        Text(label, style = LiquidTypography.footnote, color = palette.metadata)
     }
 }
 
@@ -155,17 +154,19 @@ private fun ReplayCard(
         vivid = colors.accent,
         accent = lerp(colors.accent, Color.White, 0.16f),
     )
-    val tones = rememberArtworkTones(topArtist?.thumbnailUrl?.resize(544, 544), fallback)
-    val deep by animateColorAsState(tones.deep, tween(600), label = "replayDeep")
-    val vivid by animateColorAsState(tones.vivid, tween(600), label = "replayVivid")
-    val accent by animateColorAsState(tones.accent, tween(600), label = "replayAccent")
+    val raw = rememberArtworkTones(topArtist?.thumbnailUrl?.resize(544, 544), fallback)
+    val palette = com.shiny.music.ui.liquid.rememberArtworkPalette(raw)
+    val tones = palette.tones
+    val deep = tones.deep
+    val vivid = tones.vivid.limitPeak(.46f)
+    val accent = tones.accent.limitPeak(.43f)
     val glowAlpha = if (tones.isMonochrome) 0.28f else 0.55f
     val cardShape = RoundedCornerShape(26.dp)
-    val rim = remember {
+    val rim = remember(palette.rule) {
         Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.24f),
-            0.5f to Color.White.copy(alpha = 0.05f),
-            1f to Color.White.copy(alpha = 0.09f),
+            0f to palette.rule.copy(alpha = 0.24f),
+            0.5f to palette.rule.copy(alpha = 0.05f),
+            1f to palette.rule.copy(alpha = 0.09f),
         )
     }
     Column(
@@ -184,18 +185,18 @@ private fun ReplayCard(
         Text(
             stringResource(R.string.liquid_minutes_listened).uppercase(),
             style = LiquidTypography.caption1.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
-            color = Color.White.copy(alpha = 0.78f),
+            color = palette.metadata,
         )
         Text(
             text = "%,d".format(minutes),
             style = LiquidTypography.largeTitle.copy(fontSize = 60.sp, lineHeight = 66.sp, letterSpacing = (-1).sp),
-            color = Color.White,
+            color = palette.title,
         )
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile("%,d".format(songs), stringResource(R.string.songs), Modifier.weight(1f))
-            StatTile("%,d".format(artists), stringResource(R.string.artists), Modifier.weight(1f))
-            StatTile("%,d".format(albums), stringResource(R.string.albums), Modifier.weight(1f))
+            StatTile(palette, "%,d".format(songs), stringResource(R.string.songs), Modifier.weight(1f))
+            StatTile(palette, "%,d".format(artists), stringResource(R.string.artists), Modifier.weight(1f))
+            StatTile(palette, "%,d".format(albums), stringResource(R.string.albums), Modifier.weight(1f))
         }
         if (topArtist != null) {
             val interaction = remember { MutableInteractionSource() }
@@ -220,16 +221,16 @@ private fun ReplayCard(
                     Text(
                         stringResource(R.string.liquid_top_artist).uppercase(),
                         style = LiquidTypography.caption2.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp),
-                        color = Color.White.copy(alpha = 0.72f),
+                        color = palette.metadata,
                     )
-                    Text(topArtist.title, style = LiquidTypography.headline, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(topArtist.title, style = LiquidTypography.headline, color = palette.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         pluralStringResource(R.plurals.liquid_plays, topArtist.songCount, topArtist.songCount),
                         style = LiquidTypography.footnote,
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = palette.metadata,
                     )
                 }
-                Icon(Icons.Rounded.ChevronRight, null, tint = Color.White.copy(alpha = 0.7f))
+                Icon(Icons.Rounded.ChevronRight, null, tint = palette.metadata)
             }
         }
     }

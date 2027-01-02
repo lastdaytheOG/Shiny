@@ -560,6 +560,7 @@ private fun QueueHeading(
                     .alignByBaseline(),
             )
         }
+        com.shiny.music.ui.liquid.sessions.SessionsButton(Modifier.align(Alignment.CenterVertically))
     }
 }
 

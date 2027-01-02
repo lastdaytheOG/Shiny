@@ -7,6 +7,7 @@ import com.music.innertube.YouTube
 import com.music.innertube.models.SongItem
 import com.shiny.music.extensions.toMediaItem
 import com.shiny.music.models.MediaMetadata
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.withContext
 
@@ -46,6 +47,13 @@ class YouTubePlaylistQueue(
 
     override val pagesAreSource: Boolean get() = true
 
+    override val bookmark: QueueBookmark?
+        get() = continuation?.let { QueueBookmark(KIND, playlistId, it) }
+
+    companion object {
+        const val KIND = "playlist"
+    }
+
     override suspend fun nextPage(): List<MediaItem> {
         return withContext(IO) {
             val currentContinuation = continuation ?: return@withContext emptyList()
@@ -57,6 +65,8 @@ class YouTubePlaylistQueue(
                     continuation = continuationPage.continuation
                     retryCount = 0
                     return@withContext continuationPage.songs.map { it.toMediaItem() }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     lastException = e
                     retryCount++

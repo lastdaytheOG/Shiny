@@ -14,8 +14,9 @@ class YouTubeQueue(
     private var endpoint: WatchEndpoint,
     override val preloadItem: MediaMetadata? = null,
     override val origin: PlaybackOrigin? = null,
+    resumeAt: String? = null,
 ) : Queue {
-    private var continuation: String? = null
+    private var continuation: String? = resumeAt
     private var retryCount = 0
     private val maxRetries = 3
 
@@ -80,6 +81,13 @@ class YouTubeQueue(
     override val pagesAreSource: Boolean
         get() = pendingAutomix.isEmpty() && endpoint.playlistId?.let { !isRadioPlaylistId(it) } == true
 
+    override val bookmark: QueueBookmark?
+        get() {
+            val playlist = endpoint.playlistId ?: return null
+            val page = continuation ?: return null
+            return if (pagesAreSource) QueueBookmark(KIND, playlist, page) else null
+        }
+
     override suspend fun nextPage(): List<MediaItem> {
         if (pendingAutomix.isNotEmpty()) {
             return pendingAutomix.also { pendingAutomix = emptyList() }
@@ -118,6 +126,7 @@ class YouTubeQueue(
     }
 
     companion object {
+        const val KIND = "watch"
 
         fun radio(song: MediaMetadata, origin: PlaybackOrigin? = null): YouTubeQueue {
             return YouTubeQueue(

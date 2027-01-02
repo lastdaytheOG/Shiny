@@ -1,5 +1,7 @@
 package com.shiny.music.playback
 
+import com.shiny.music.models.MediaMetadata
+
 /**
  * How screens tell the playback service what is about to be played, before it is.
  *
@@ -15,15 +17,15 @@ object PlaybackPrewarm {
 
     interface Target {
         /** Null: something that leads to music (an album, a playlist), not a song itself. */
-        fun touched(mediaId: String?)
+        fun touched(mediaId: String?, track: MediaMetadata?)
         fun likely(mediaIds: List<String>)
     }
 
     @Volatile
     var target: Target? = null
 
-    fun touched(mediaId: String?) {
-        target?.touched(mediaId)
+    fun touched(mediaId: String?, track: MediaMetadata? = null) {
+        target?.touched(mediaId, track)
     }
 
     fun likely(mediaIds: List<String>) {

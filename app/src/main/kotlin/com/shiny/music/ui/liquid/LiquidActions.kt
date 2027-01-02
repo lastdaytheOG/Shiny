@@ -55,6 +55,7 @@ class LiquidActions internal constructor(
     private val menuState: MenuState,
     private val scope: CoroutineScope,
     private val haptic: HapticFeedback,
+    private val offline: OfflineMusic? = null,
 ) {
     fun open(item: YTItem) {
         when (item) {
@@ -78,9 +79,14 @@ class LiquidActions internal constructor(
         menuState.show { content(menuState::dismiss) }
     }
 
+    internal fun floatingMenu(content: @Composable (dismiss: () -> Unit) -> Unit) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        menuState.showFloating { content(menuState::dismiss) }
+    }
+
     fun menu(item: YTItem) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        menuState.show {
+        menuState.showFloating {
             when (item) {
                 is SongItem -> YouTubeSongMenu(song = item, navController = navController, onDismiss = menuState::dismiss)
                 is AlbumItem -> YouTubeAlbumMenu(albumItem = item, navController = navController, onDismiss = menuState::dismiss)
@@ -92,7 +98,7 @@ class LiquidActions internal constructor(
 
     fun open(item: LocalItem, radio: Boolean = true) {
         when (item) {
-            is Song -> if (radio) {
+            is Song -> if (radio && offline == null) {
                 playerConnection.playQueue(YouTubeQueue.radio(item.toMediaMetadata()))
             } else {
                 playerConnection.playQueue(ListQueue(items = listOf(item.toMediaItem())))
@@ -108,7 +114,7 @@ class LiquidActions internal constructor(
 
     fun menu(item: LocalItem) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        menuState.show {
+        menuState.showFloating {
             when (item) {
                 is Song -> SongMenu(originalSong = item, navController = navController, onDismiss = menuState::dismiss)
                 is Album -> AlbumMenu(originalAlbum = item, navController = navController, onDismiss = menuState::dismiss)
@@ -121,9 +127,16 @@ class LiquidActions internal constructor(
     /** Plays [songs] as a list, starting at [startIndex]. */
     fun playSongs(title: String?, songs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false, origin: PlaybackOrigin? = null) {
         if (songs.isEmpty()) return
-        val ordered = if (shuffle) songs.shuffled() else songs
+        val playable = if (offline == null) songs else songs.filter { it.id in offline.ids }
+        if (playable.isEmpty()) return
+        val ordered = if (shuffle) playable.shuffled() else playable
+        val start = when {
+            shuffle -> 0
+            offline == null -> startIndex
+            else -> songs.take(startIndex.coerceAtLeast(0)).count { it.id in offline.ids }.coerceAtMost(ordered.lastIndex)
+        }
         playerConnection.playQueue(
-            ListQueue(title = title, items = ordered.map { it.toMediaItem() }, startIndex = if (shuffle) 0 else startIndex, origin = origin)
+            ListQueue(title = title, items = ordered.map { it.toMediaItem() }, startIndex = start, origin = origin)
         )
     }
 
@@ -134,7 +147,7 @@ class LiquidActions internal constructor(
      */
     fun playSongMix(title: String?, songs: List<Song>, index: Int, origin: PlaybackOrigin? = null) {
         val song = songs.getOrNull(index) ?: return
-        if (song.song.isLocal) {
+        if (song.song.isLocal || offline != null) {
             playSongs(title, songs, index, origin = origin)
         } else {
             playerConnection.playQueue(YouTubeQueue.radio(song.toMediaMetadata(), origin))
@@ -197,8 +210,9 @@ fun rememberLiquidActions(navController: NavController): LiquidActions? {
     val menuState = LocalMenuState.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    return remember(navController, playerConnection, menuState, scope, haptic) {
-        LiquidActions(navController, playerConnection, menuState, scope, haptic)
+    val offline = LocalOffline.current
+    return remember(navController, playerConnection, menuState, scope, haptic, offline) {
+        LiquidActions(navController, playerConnection, menuState, scope, haptic, offline)
     }
 }
 

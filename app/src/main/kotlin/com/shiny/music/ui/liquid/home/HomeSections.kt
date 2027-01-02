@@ -130,7 +130,6 @@ import com.shiny.music.ui.utils.resize
 import com.shiny.music.utils.rememberPreference
 
 private val TileWidth = HomeCardSize
-private val RecentWidth = HomeCardSize
 private val ArtistWidth = HomeCardSize
 private val AlbumWidth = HomeCardSize
 private val ShortcutHeight = 58.dp
@@ -170,9 +169,10 @@ internal fun HomeCard(
     subtitleColor: Color = Liquid.colors.secondaryLabel,
     placeholder: androidx.compose.ui.graphics.vector.ImageVector = Icons.Rounded.MusicNote,
     songId: String? = null,
+    radius: androidx.compose.ui.unit.Dp = width * .115f,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val shape = if (circular) CircleShape else RoundedCornerShape(width * 0.115f)
+    val shape = if (circular) CircleShape else RoundedCornerShape(radius)
     val origin = remember { CoverOrigin() }
     val open = {
         origin.mark(artwork, if (circular) shape else shape.withCoverRounding())
@@ -259,11 +259,11 @@ internal fun RecentlyPlayedShelf(section: LatelySection, actions: LiquidActions)
                 title = tile.song.title,
                 subtitle = tile.song.artistLine(),
                 artwork = tile.song.thumbnailUrl?.resize(544, 544),
-                width = RecentWidth,
+                width = RecentlyPlayedCoverSize,
                 onClick = { actions.playSongMix(title, songs, songs.indexOf(tile.song)) },
                 onLongClick = { actions.menu(tile.song) },
             )
-            else -> RecentTile(tile, actions)
+            else -> RecentTile(tile, actions, RecentlyPlayedCoverSize)
         }
     }
 }
@@ -297,7 +297,7 @@ private fun PinCell(tile: LatelyTile, actions: LiquidActions) {
     val circular = item is ArtistItem
     val origin = remember { CoverOrigin() }
     val cover = pin.item.thumbnailUrl?.resize(360, 360)
-    val shape = if (circular) CircleShape else RoundedCornerShape(artworkRadius(RecentWidth))
+    val shape = if (circular) CircleShape else RoundedCornerShape(artworkRadius(HomeCardSize))
     Column(
         Modifier
             .fillMaxWidth()
@@ -366,7 +366,7 @@ private fun PinnedItemTile(tile: PinnedTile, actions: LiquidActions, width: andr
 @Composable
 internal fun RecentArtistsShelf(section: RecentArtistsSection, actions: LiquidActions) {
     HomeHeader(stringResource(R.string.home_recent_artists))
-    HomeRow(items = section.tiles, key = { it.key }) { tile -> RecentTile(tile, actions) }
+    HomeRow(items = section.tiles, key = { it.key }) { tile -> RecentTile(tile, actions, ArtistWidth) }
 }
 
 @Composable
@@ -384,7 +384,7 @@ internal fun <T> ShortcutGrid(tiles: List<T>, cell: @Composable (T, Modifier) ->
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(start = PageMargin, end = PageMargin, top = 22.dp),
+            .padding(start = PageMargin, end = PageMargin, top = if (LocalShortcutLight.current == Color.Unspecified) 22.dp else 2.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         rows.forEach { row ->
@@ -475,7 +475,14 @@ internal fun ShortcutCell(
     val interaction = remember { MutableInteractionSource() }
     val px = with(LocalDensity.current) { ShortcutHeight.roundToPx() }
     val model = remember(cover, px) { cover?.resize(px, px) }
-    val fill = if (colors.isDark) Color.White.copy(alpha = 0.1f) else colors.gray6
+    val light = LocalShortcutLight.current
+    val base = when {
+        colors.themed && light != Color.Unspecified -> colors.cell
+        colors.isDark -> Color.White.copy(alpha = .10f)
+        else -> colors.gray6
+    }
+    val fill = if (light == Color.Unspecified || colors.airy || base == Color.Black) base else
+        androidx.compose.ui.graphics.lerp(base, light.copy(alpha = if (colors.isDark) .30f else 1f), .26f)
     Row(
         modifier
             .height(ShortcutHeight)
@@ -516,15 +523,15 @@ internal fun ShortcutCell(
 }
 
 @Composable
-private fun RecentTile(tile: LatelyTile, actions: LiquidActions) {
+private fun RecentTile(tile: LatelyTile, actions: LiquidActions, width: androidx.compose.ui.unit.Dp) {
     val nav = actions.navController
     when (tile) {
-        is PinnedTile -> PinnedItemTile(tile, actions, width = RecentWidth)
+        is PinnedTile -> PinnedItemTile(tile, actions, width = width)
         is AlbumTile -> HomeCard(
             title = tile.album.title,
             subtitle = tile.album.artists.firstOrNull()?.name,
             artwork = tile.album.thumbnailUrl?.resize(544, 544),
-            width = RecentWidth,
+            width = width,
             onClick = { actions.open(tile.album) },
             onLongClick = { actions.menu(tile.album) },
         )
@@ -533,7 +540,7 @@ private fun RecentTile(tile: LatelyTile, actions: LiquidActions) {
             subtitle = null,
             artwork = tile.image?.resize(544, 544),
             circular = true,
-            width = ArtistWidth,
+            width = width,
             onClick = { actions.open(tile.artist) },
             onLongClick = { actions.menu(tile.artist) },
         )
@@ -541,7 +548,7 @@ private fun RecentTile(tile: LatelyTile, actions: LiquidActions) {
             title = tile.playlist.title,
             subtitle = stringResource(R.string.home_tile_playlist),
             artwork = tile.playlist.thumbnails.firstOrNull(),
-            width = RecentWidth,
+            width = width,
             onClick = { actions.open(tile.playlist) },
             onLongClick = { actions.menu(tile.playlist) },
         )
@@ -615,7 +622,7 @@ internal fun MoreLikeShelf(
 ) {
     val title = stringResource(R.string.home_continue_related, section.artist)
     if (!asList) {
-        PicksShelf(title, section.picks, activeId, actions, onPlayed, width = RecentWidth, kicker = stringResource(R.string.home_kicker_more_like), name = section.artist)
+        PicksShelf(title, section.picks, activeId, actions, onPlayed, width = HomeCardSize, kicker = stringResource(R.string.home_kicker_more_like), name = section.artist)
         return
     }
     val songs = remember(section) { section.picks.map { it.song } }
@@ -1006,9 +1013,10 @@ private fun YouTubeMark() {
 @Composable
 internal fun RecommendationShelf(section: RecommendationRowSection, activeId: String?, actions: LiquidActions) {
     if (section.items.isEmpty()) return
+    val releases = section.kind == RecRowKind.NewReleases
     val featured = section.kind == RecRowKind.BecauseYouLike
     val state = rememberLazyListState()
-    val background = if (featured) {
+    val background = if (featured || releases) {
         var leading by remember(section.key) { mutableIntStateOf(0) }
         LaunchedEffect(state.isScrollInProgress, section.key) {
             if (!state.isScrollInProgress) leading = state.firstVisibleItemIndex
@@ -1056,7 +1064,22 @@ internal fun RecommendationShelf(section: RecommendationRowSection, activeId: St
                 subtitle = subtitle,
                 artwork = item.thumbnail?.resize(544, 544),
                 circular = item is ArtistItem,
-                width = if (featured) 184.dp else if (item is AlbumItem) 152.dp else HomeCardSize,
+                width = if (releases) 160.dp else if (featured) 184.dp else if (item is AlbumItem) 152.dp else HomeCardSize,
+                radius = when {
+                    releases -> 16.dp
+                    featured -> 184.dp * .115f
+                    item is AlbumItem -> 152.dp * .115f
+                    else -> HomeCardSize * .115f
+                },
+                badge = if (releases) ({
+                    Text(
+                        stringResource(R.string.shiny_release_badge),
+                        color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.align(Alignment.TopStart).padding(9.dp)
+                            .background(Color.Black.copy(alpha = .66f), CircleShape)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    )
+                }) else null,
                 titleColor = if (item.id == activeId) Liquid.colors.accent else Liquid.colors.label,
                 onClick = {
                     actions.open(item)

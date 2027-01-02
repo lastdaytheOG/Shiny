@@ -62,7 +62,8 @@ internal fun ArtworkTones.underMoonlight(): ArtworkTones = if (!isMonochrome) th
 
 @Composable
 private fun LyricsDrift(artworkUrl: String?, motion: LyricsMotion, modifier: Modifier) {
-    val tones = rememberArtworkTones(artworkUrl, NeutralTones).underMoonlight()
+    val source = rememberArtworkTones(artworkUrl, NeutralTones).underMoonlight()
+    val tones = com.shiny.music.ui.liquid.rememberArtworkPalette(source).tones
     val lines = motion.timeline.size.coerceAtLeast(1)
     val still = com.shiny.music.ui.liquid.appearance.rememberReducedMotion() ||
         !com.shiny.music.ui.liquid.customize.CustomizeLook.animations

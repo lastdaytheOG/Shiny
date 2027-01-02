@@ -101,6 +101,7 @@ import javax.inject.Inject
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class HomeViewModel @Inject constructor(
+    private val availability: com.shiny.music.ui.liquid.OfflineAvailabilityRepository,
     @ApplicationContext val context: Context,
     val database: MusicDatabase,
     val syncUtils: SyncUtils,
@@ -567,7 +568,8 @@ class HomeViewModel @Inject constructor(
     }
 
     fun refresh() {
-        if (isRefreshing.value) return
+        availability.refresh()
+        if (!online.value || isRefreshing.value) return
         viewModelScope.launch {
             try {
                 isRefreshing.value = true

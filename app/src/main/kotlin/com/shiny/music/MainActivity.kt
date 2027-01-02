@@ -208,6 +208,9 @@ import com.shiny.music.ui.menu.YouTubeSongMenu
 import com.shiny.music.ui.liquid.LocalLiquidBottomInset
 import com.shiny.music.ui.liquid.LocalPageCovered
 import com.shiny.music.ui.liquid.player.LiquidPlayerSheet
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.shiny.music.ui.component.songMenuAnchor
+import com.shiny.music.ui.component.FloatingSongSurface
 import com.shiny.music.ui.liquid.appearance.ArtworkAccent
 import com.shiny.music.ui.liquid.appearance.LocalShinyAppearance
 import com.shiny.music.ui.liquid.appearance.PageTransitions
@@ -256,6 +259,7 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
 import javax.inject.Inject
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shiny.music.utils.getOrNull
 
 @Suppress("DEPRECATION", "ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
@@ -291,6 +295,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var database: MusicDatabase
+
+    @Inject
+    lateinit var offlineAvailability: com.shiny.music.ui.liquid.OfflineAvailabilityRepository
 
     @Inject
     lateinit var intelligence: com.shiny.music.intelligence.IntelligenceRepository
@@ -948,7 +955,7 @@ class MainActivity : ComponentActivity() {
                     else -> false
                 }
                 val showLiquidAccessory = hasMedia && !chromeHidden && !inSettings
-                val liquidChromeState = rememberLiquidChromeState()
+                val liquidChromeState = rememberLiquidChromeState(currentRoute, showLiquidTabs && showLiquidAccessory)
                 val liquidSwipeRoutes = remember {
                     listOf(Screens.Home.route, Screens.Explore.route, Screens.Library.route)
                 }
@@ -1175,7 +1182,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 CompositionLocalProvider(
+                    com.shiny.music.ui.liquid.LocalOffline provides offlineAvailability.state.collectAsStateWithLifecycle().value,
                     com.shiny.music.ui.liquid.screens.LocalFirstListen provides firstListen,
+                    com.shiny.music.ui.liquid.screens.LocalSearchPreview provides remember { com.shiny.music.ui.liquid.screens.SearchPreview() },
                     com.shiny.music.ui.liquid.screens.LocalRecentArt provides remember { androidx.compose.runtime.mutableStateMapOf<String, Pair<String?, Boolean>>() },
                     LocalMenuState provides remember { com.shiny.music.ui.component.MenuState() },
                     LocalBottomSheetPageState provides remember { com.shiny.music.ui.component.BottomSheetPageState() },
@@ -1195,7 +1204,12 @@ class MainActivity : ComponentActivity() {
                     LocalLiquidBottomInset provides liquidBottomInset,
                 ) {
 
-                    SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+                    val songMenu = LocalMenuState.current
+                    val menuBackdrop = rememberLayerBackdrop()
+                    val underMenu = if (songMenu.floating) Modifier.layerBackdrop(menuBackdrop)
+                        .then(Modifier.clearAndSetSemantics { }) else Modifier
+                    SharedTransitionLayout(modifier = Modifier.fillMaxSize()
+                        .songMenuAnchor(songMenu).then(underMenu)) {
                         CompositionLocalProvider(
                             LocalSharedTransitionScope provides this,
                         ) {
@@ -1215,8 +1229,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            val liquidPagerInstant = LocalShinyAppearance.current.transitions == PageTransitions.Instant ||
-                                !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
+                            val liquidPagerInstant = !com.shiny.music.ui.liquid.artworkMotion()
                             val commitLiquidPage: (Int) -> Unit = remember(onNavItemClick, enableHaptics) {
                                 { target ->
                                     val screen = when (target) {
@@ -1374,7 +1387,10 @@ class MainActivity : ComponentActivity() {
                                         }
                                         Box(Modifier.weight(1f)) {
 
-                                            val pageTransitions = LocalShinyAppearance.current.transitions
+                                            // Keep tab state alive while a detail destination owns the screen.
+                                            val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                                            val pageTransitions = if (com.shiny.music.ui.liquid.artworkMotion())
+                                                LocalShinyAppearance.current.transitions else PageTransitions.Instant
                                             val rootModifier = Modifier
                                                 .fillMaxSize()
                                                 .layerBackdrop(appBackdrop)
@@ -1400,6 +1416,7 @@ class MainActivity : ComponentActivity() {
                                                         homeViewModel = homeViewModel,
                                                         selectedIndex = liquidSwipeIndex ?: heldPagerIndex[0],
                                                         swipeState = liquidSwipeState,
+                                                        stateHolder = tabStates,
                                                         onPageCommitted = commitLiquidPage,
                                                         modifier = Modifier.fillMaxSize(),
                                                     )
@@ -1446,6 +1463,10 @@ class MainActivity : ComponentActivity() {
                     com.shiny.music.ui.liquid.screens.SearchFlightOverlay()
                     com.shiny.music.ui.liquid.screens.CoverFlights(navController)
 
+                    if (songMenu.floating) {
+                        FloatingSongSurface(songMenu, menuBackdrop)
+                    }
+                    com.shiny.music.ui.liquid.sessions.SessionNotices()
                     BottomSheetMenu(
                         state = LocalMenuState.current,
                         modifier = Modifier.align(Alignment.BottomCenter)
@@ -1667,6 +1688,7 @@ class MainActivity : ComponentActivity() {
                     ?.takeIf { it > 0L }?.times(1000L) ?: 0L
 
                 if (videoId != null) {
+                    com.shiny.music.playback.PlaybackPrewarm.touched(null)
                     coroutineScope.launch(Dispatchers.IO) {
                         YouTube.queue(listOf(videoId), playlistId).onSuccess { queue ->
                             withContext(Dispatchers.Main) {

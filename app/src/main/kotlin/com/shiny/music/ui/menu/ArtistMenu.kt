@@ -36,6 +36,8 @@ import com.shiny.music.extensions.toMediaItem
 import com.shiny.music.playback.queues.ListQueue
 import com.shiny.music.ui.component.ArtistListItem
 import com.shiny.music.ui.component.Material3MenuGroup
+import com.shiny.music.ui.liquid.sessions.playInNewSession
+import com.shiny.music.ui.liquid.sessions.playInNewSessionItem
 import com.shiny.music.ui.component.Material3MenuItemData
 import com.shiny.music.ui.component.NewAction
 import com.shiny.music.ui.component.NewActionGrid
@@ -217,7 +219,18 @@ fun ArtistMenu(
 
         item {
             Material3MenuGroup(
-                items = listOf(
+                items = listOfNotNull(
+                    if (artist.songCount == 0) null else playInNewSessionItem {
+                        coroutineScope.launch {
+                            val songs = withContext(Dispatchers.IO) {
+                                database.artistSongs(artist.id, ArtistSongSortType.CREATE_DATE, true).first().map { it.toMediaItem() }
+                            }
+                            if (songs.isNotEmpty()) {
+                                playerConnection.playInNewSession(ListQueue(title = artist.artist.name, items = songs), artist.artist.name)
+                            }
+                        }
+                        onDismiss()
+                    },
                     Material3MenuItemData(
                         title = {
                             Text(text = if (artist.artist.bookmarkedAt != null) stringResource(R.string.subscribed) else stringResource(R.string.subscribe))

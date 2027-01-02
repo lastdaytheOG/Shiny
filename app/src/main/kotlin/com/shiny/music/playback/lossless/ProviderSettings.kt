@@ -105,13 +105,14 @@ internal data class ProviderSettings(
     fun provider(
         cache: File,
         modulesDir: File = File(cache, "js-modules"),
+        desk: MatchDesk? = null,
         outputSupportsLossless: () -> Boolean = { true },
     ): FlacProvider {
         require(valid())
         val source = when (type) {
             SourceType.OpenAlbums, SourceType.Netlabels -> AlbumSource(checkNotNull(directoryAlbum), proxySpec())
-            SourceType.JsModule -> JsModuleSource(this, modulesDir, File(cache, "verified-js/$id"), outputSupportsLossless)
-            SourceType.Addon -> AddonSource(this, File(cache, "verified-addons/$id"), outputSupportsLossless)
+            SourceType.JsModule -> JsModuleSource(this, modulesDir, File(cache, "verified-js/$id"), outputSupportsLossless, desk = desk)
+            SourceType.Addon -> AddonSource(this, File(cache, "verified-addons/$id"), outputSupportsLossless, desk = desk)
             SourceType.Archive -> ArchiveSource(proxySpec())
             SourceType.Commons -> CommonsSource(proxySpec())
             else -> ServerSource(this, File(cache, "verified-servers/$id"))

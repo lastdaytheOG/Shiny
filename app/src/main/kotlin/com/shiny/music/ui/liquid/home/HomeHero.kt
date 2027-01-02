@@ -8,12 +8,12 @@ import coil3.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.text.font.FontWeight
@@ -33,6 +33,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.spring
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
@@ -108,7 +109,6 @@ import com.shiny.music.utils.rememberPreference
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -156,14 +156,13 @@ import com.shiny.music.ui.liquid.customize.withCoverRounding
 import com.shiny.music.ui.liquid.GlassIconButton
 import com.shiny.music.ui.liquid.GlassKind
 import com.shiny.music.ui.liquid.Liquid
+import com.shiny.music.ui.liquid.ArtworkPalette
+import com.shiny.music.ui.liquid.NeutralTones
+import com.shiny.music.ui.liquid.rememberArtworkPalette
 import com.shiny.music.ui.liquid.LiquidActions
 import com.shiny.music.ui.liquid.LiquidTypography
-import com.shiny.music.ui.liquid.NeutralTones
 import com.shiny.music.ui.liquid.PageMargin
 import com.shiny.music.ui.liquid.SkeletonBlock
-import com.shiny.music.ui.liquid.cachedArtworkTones
-import com.shiny.music.ui.liquid.loadArtworkTones
-import com.shiny.music.ui.liquid.rememberArtworkTones
 import com.shiny.music.ui.theme.pressScale
 import com.shiny.music.ui.utils.resize
 import kotlinx.coroutines.launch
@@ -181,74 +180,44 @@ private val HeroShape = RoundedCornerShape(22.dp)
 private val HeroDisc = 50.dp
 private val HeroTitleStyle = LiquidTypography.title1.copy(fontSize = 26.sp, lineHeight = 31.sp)
 private val HeroArtistsStyle = LiquidTypography.subheadline.copy(fontSize = 14.sp, lineHeight = 18.sp)
-private val AmbienceHeight = 640.dp
-private val ExpoOut = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
-private const val TonePx = 240
-
 @Stable
 internal class HomeHeroState(val list: LazyListState) {
-    val tones = mutableStateMapOf<Int, HeroTone>()
     val pos = Animatable(0f)
+    val glow = Animatable(1f)
+    var tone by mutableStateOf(NeutralHeroTone)
 
-    private var lastAmbienceColor = Color.Unspecified
-    private var lastAmbienceHeight = -1f
-    private var lastAmbienceBrush: Brush? = null
-
-    fun position(): Float = pos.value
-
-    fun field(pale: Boolean): Color {
-        val at = position().coerceAtLeast(0f)
-        val before = tones[floor(at).toInt()] ?: NeutralHeroTone
-        val after = tones[ceil(at).toInt()] ?: before
-        return if (pale) {
-            lerp(before.paleField, after.paleField, at - floor(at))
-        } else {
-            lerp(before.field, after.field, at - floor(at))
-        }
-    }
-
-    fun cachedAmbienceBrush(colour: Color, height: Float): Brush {
-        val existing = lastAmbienceBrush
-        if (existing != null && colour == lastAmbienceColor && height == lastAmbienceHeight) return existing
-        lastAmbienceColor = colour
-        lastAmbienceHeight = height
-        return Brush.verticalGradient(
-            0f to colour,
-            0.42f to colour.copy(alpha = 0.62f),
-            1f to colour.copy(alpha = 0f),
-        ).also { lastAmbienceBrush = it }
+    suspend fun afterglow() {
+        glow.snapTo(0f)
+        glow.animateTo(1f, tween(820, easing = androidx.compose.animation.core.LinearEasing))
     }
 }
 
 @Composable
 internal fun BoxScope.HomeAmbience(hero: HomeHeroState, page: LazyListState, reduceMotion: Boolean) {
-    val pale = !Liquid.colors.isDark
-    val fadeOverPx = with(LocalDensity.current) { 460.dp.toPx() }
-    val appear = remember { Animatable(if (reduceMotion) 1f else 0f) }
-    val toned = hero.tones.isNotEmpty()
-    LaunchedEffect(toned) {
-        if (toned) appear.animateTo(1f, tween(900, easing = ExpoOut))
-    }
-    Spacer(
-        Modifier
-            .align(Alignment.TopCenter)
-            .fillMaxWidth()
-            .height(AmbienceHeight)
-            .graphicsLayer {
-                val scrolled = when (page.firstVisibleItemIndex) {
-                    0 -> page.firstVisibleItemScrollOffset.toFloat()
-                    1 -> page.firstVisibleItemScrollOffset + 60.dp.toPx()
-                    else -> fadeOverPx
-                }
-                translationY = -scrolled * 0.55f
-                alpha = appear.value * (1f - scrolled / fadeOverPx).coerceIn(0f, 1f)
-            }
-            .drawBehind {
-                val colour = hero.field(pale)
-                val brush = hero.cachedAmbienceBrush(colour, size.height)
-                drawRect(brush)
-            },
+    val colors = Liquid.colors
+    val tint = animateColorAsState(
+        homeLight(hero.tone, colors),
+        if (reduceMotion) snap() else tween(1200, easing = CubicBezierEasing(.16f, 1f, .3f, 1f)), label = "coverLight",
     )
+    // Anchor the spill to the measured item, including reordered or resized tops.
+    // Scrolling moves the layer without rebuilding a gradient at every pixel.
+    Spacer(Modifier.fillMaxWidth().height(300.dp)
+        .graphicsLayer {
+            val top = page.layoutInfo.visibleItemsInfo.firstOrNull {
+                it.key == "hero" || (it.key as? String)?.startsWith("home_top_") == true
+            }
+            if (top == null) alpha = 0f else {
+                translationY = top.offset + top.size - 110.dp.toPx()
+                alpha = (1f + top.offset.toFloat() / top.size.coerceAtLeast(1)).coerceIn(0f, 1f)
+            }
+        }
+        .drawWithCache {
+            val light = Brush.verticalGradient(
+                0f to Color.Transparent, .25f to tint.value,
+                .43f to tint.value.copy(alpha = tint.value.alpha * .66f), 1f to Color.Transparent,
+            )
+            onDrawBehind { drawRect(light) }
+        })
 }
 
 @Composable
@@ -414,6 +383,7 @@ internal class HeroCard(
     val labelName: String?,
     val roundCover: Boolean,
     val title: String,
+    val byline: String = "",
     val art: String?,
     val mediaId: String?,
     val metadata: MediaMetadata? = null,
@@ -428,7 +398,6 @@ internal fun HeroCarousel(
     modifier: Modifier = Modifier,
     hero: HomeHeroState,
     cards: List<HeroCard>,
-    immersive: Boolean = true,
     activeId: String?,
     isPlaying: Boolean,
     reduceMotion: Boolean,
@@ -453,19 +422,31 @@ internal fun HeroCarousel(
     val nearTop by remember { derivedStateOf { latestProgress() < HeroStillFrom } }
 
     val context = LocalContext.current
-    val covered by LocalPageCovered.current
+    val pageCovered by LocalPageCovered.current
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+    val covered = pageCovered || !lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+    val dataSaver by rememberPreference(DataSaverEnabledKey, false)
     val current by remember(n) { derivedStateOf { Math.floorMod(hero.pos.value.roundToInt(), n) } }
-    LaunchedEffect(n, reduceMotion, dragging, touched, manualBrowsing, covered) {
-        if (reduceMotion || n < 2 || dragging || touched || manualBrowsing || covered) return@LaunchedEffect
+    LaunchedEffect(n, reduceMotion, dragging, touched, manualBrowsing, covered, nearTop) {
+        if (dragging || touched || manualBrowsing) return@LaunchedEffect
+        // A press or lifecycle change can interrupt an automatic dissolve.
+        val nearest = hero.pos.value.roundToInt().toFloat()
+        if (hero.pos.value != nearest) {
+            if (reduceMotion || covered || !nearTop) hero.pos.snapTo(nearest)
+            else hero.pos.animateTo(nearest, HeroSettle)
+        }
+        if (reduceMotion || n < 2 || covered || !nearTop) return@LaunchedEffect
         while (true) {
-            delay(7_000L)
+            delay(13_000L)
             // Paused while scrolled away so the showcase stays still behind the fading chrome.
-            if (!nearTop) continue
+            if (!nearTop || hero.list.isScrollInProgress) continue
             hero.pos.animateTo(hero.pos.value.roundToInt() + 1f, HeroFade)
         }
     }
     // Warm the current and next cover so neither frame 0 nor auto-advance fades in from nothing.
-    LaunchedEffect(current, cards) {
+    LaunchedEffect(current, cards, dataSaver, covered) {
+        if (covered || dataSaver) return@LaunchedEffect
         cards[current].art?.let { url ->
             context.imageLoader.enqueue(ImageRequest.Builder(context).data(url).build())
         }
@@ -474,6 +455,7 @@ internal fun HeroCarousel(
         }
     }
 
+    val instant by androidx.compose.runtime.rememberUpdatedState(reduceMotion)
     val flickThresholdPx = with(LocalDensity.current) { 360.dp.toPx() }
     val swipeModifier = if (n > 1) {
         Modifier
@@ -508,11 +490,14 @@ internal fun HeroCarousel(
                         else -> pos.roundToInt().toFloat()
                     }
                     haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    scope.launch { hero.pos.animateTo(target, HeroSettle) }
+                    scope.launch { if (instant) hero.pos.snapTo(target) else hero.pos.animateTo(target, HeroSettle) }
                 },
                 onDragCancel = {
                     dragging = false
-                    scope.launch { hero.pos.animateTo(hero.pos.value.roundToInt().toFloat(), HeroSettle) }
+                    scope.launch {
+                        val target = hero.pos.value.roundToInt().toFloat()
+                        if (instant) hero.pos.snapTo(target) else hero.pos.animateTo(target, HeroSettle)
+                    }
                 },
             ) { change, dx ->
                 change.consume()
@@ -526,40 +511,74 @@ internal fun HeroCarousel(
         Modifier
     }
 
-    BoxWithConstraints(
-        modifier
-            .fillMaxWidth()
-            .height(height)
-            .clipToBounds()
-            .then(swipeModifier),
-    ) {
-        visible.forEach { index ->
-            val card = cards[index]
-            key(card.key) {
-                val centered by remember(hero, index, n) { derivedStateOf { abs(distance(index)) < 0.05f } }
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val away = abs(distance(index)).coerceAtMost(1f)
-                            alpha = 1f - away
-                            val scale = 1f + away * 0.04f
-                            scaleX = scale
-                            scaleY = scale
-                            renderEffect = heroBlur(away * 28f)
-                        },
-                ) {
-                    val playing = card.mediaId != null && card.mediaId == activeId
-                    HeroArtSlide(
-                        card = card,
-                        playing = playing && isPlaying,
-                        immersive = immersive,
-                        motionAllowed = !reduceMotion && !dragging && !covered && nearTop && centered,
-                        onPlay = { if (playing) actions.togglePlayPause() else card.play() },
-                    )
+    val selected = cards[current]
+    val selectedPalette = rememberArtworkPalette(hero.tone.cover ?: NeutralTones)
+    val themed = Liquid.colors.themed
+    val active = selected.mediaId != null && selected.mediaId == activeId
+    val selectedPlaying = active && isPlaying
+    val scrolling by remember(hero) { derivedStateOf { hero.list.isScrollInProgress } }
+    val allowEffects = !reduceMotion && !covered && nearTop && !scrolling
+    Box(modifier.fillMaxWidth().height(height).clipToBounds().then(swipeModifier)) {
+        // Mask the composited covers once so the shelf light stays steady
+        // during a dissolve, even when both slides are visible.
+        val melt = if (Liquid.colors.scene != null) Modifier.meltIntoScene(.84f)
+        else Modifier.graphicsLayer {
+            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+        }.drawWithCache {
+            val mask = Brush.verticalGradient(.84f to Color.Black, 1f to Color.Transparent)
+            onDrawWithContent {
+                drawContent()
+                drawRect(mask, blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+            }
+        }
+        Box(Modifier.fillMaxSize().then(melt)) {
+            visible.forEachIndexed { layer, index ->
+                val card = cards[index]
+                key(card.key) {
+                    val centered by remember(hero, index, n) { derivedStateOf { abs(distance(index)) < 0.05f } }
+                    val frame = rememberHeroFrame(card.art, !dataSaver && !covered)
+                    if (current == index) {
+                        LaunchedEffect(frame.tone) { hero.tone = frame.tone }
+                    }
+                    Box(Modifier.fillMaxSize().graphicsLayer {
+                        val away = abs(distance(index)).coerceAtMost(1f)
+                        // An opaque base avoids a dip to black at the midpoint.
+                        alpha = if (layer == 0) 1f else 1f - away
+                        val scale = if (reduceMotion) 1f else 1f + away * .025f
+                        scaleX = scale
+                        scaleY = scale
+                        renderEffect = if (reduceMotion || dragging || away > .96f) null else heroBlur(away * 12f)
+                    }) {
+                        HeroArtSlide(card, false,
+                            allowEffects && !dragging && centered,
+                            onPlay = {}, frame = frame, artOnly = true, reduceMotion = reduceMotion)
+                    }
                 }
             }
         }
+        if (allowEffects) {
+            Spacer(Modifier.fillMaxSize().drawWithCache {
+                val glow = Brush.radialGradient(
+                    listOf(lerp(if (themed) selectedPalette.tones.vivid else hero.tone.field, selectedPalette.title, .36f), Color.Transparent),
+                    center = Offset(size.width * .26f, size.height * .52f), radius = size.maxDimension * .68f)
+                onDrawBehind {
+                    val t = hero.glow.value
+                    if (t < 1f) {
+                        val wave = kotlin.math.sin(t * Math.PI).toFloat()
+                        withTransform({
+                            translate(top = (t - .32f) * size.height * .55f)
+                            scale(.7f + t, .7f + t)
+                        }) { drawRect(glow, alpha = wave * .23f) }
+                    }
+                }
+            })
+        }
+        HeroCaption(selectedPalette, selected, selectedPlaying, reduceMotion, {
+            if (!selectedPlaying && !selected.opensPage && allowEffects) scope.launch {
+                hero.afterglow()
+            }
+            if (active) actions.togglePlayPause() else selected.play()
+        }, Modifier.align(Alignment.BottomStart))
     }
 }
 
@@ -575,62 +594,99 @@ internal fun heroHeight(): androidx.compose.ui.unit.Dp {
     return screen.screenHeightDp.dp * (if (wide) 0.84f else HeroHeightFraction)
 }
 
-private val HeroFade = tween<Float>(1150, easing = CubicBezierEasing(0.32f, 0f, 0.15f, 1f))
+private val HeroFade = tween<Float>(1300, easing = CubicBezierEasing(0.32f, 0f, 0.15f, 1f))
 internal const val HeroStillFrom = 0.08f
 private val HeroSettle = tween<Float>(600, easing = FastOutSlowInEasing)
-private const val HeroDim = 0.36f
+
 
 private enum class HeroPillKind { Play, Pause, View, Open }
 
-private val HeroPillFill = Color.White.copy(alpha = 0.82f)
 private val HeroPillInk = Color(0xFF1F1F23)
 
 @Composable
 internal fun HeroArtSlide(
     card: HeroCard,
     playing: Boolean,
-    immersive: Boolean,
     motionAllowed: Boolean,
     onPlay: () -> Unit,
+    frame: HeroFrame = HeroFrame(),
+    artOnly: Boolean = false,
+    reduceMotion: Boolean = true,
 ) {
     val background = Liquid.colors.background
     val dataSaver by rememberPreference(DataSaverEnabledKey, false)
     val motionPref by rememberPreference(LiquidPrefs.MotionArtwork, true)
-    val motionEnabled = immersive && !card.isJumpBackIn && card.metadata != null && motionPref && !dataSaver
+    val motionEnabled = !reduceMotion && !card.isJumpBackIn && card.metadata != null && motionPref && !dataSaver
     val motion = if (motionEnabled) rememberMotionArtwork(card.metadata, enabled = true) else null
     var mediaPx by remember { mutableStateOf(IntSize.Zero) }
     var videoUnavailable by remember(motion) { mutableStateOf(false) }
 
-    val scrim = remember(background) {
+    val dark = Liquid.colors.isDark
+    val palette = rememberArtworkPalette(frame.tone.cover ?: NeutralTones)
+    val themed = Liquid.colors.themed
+    val scrim = remember(background, frame.brightness, dark, palette, themed) {
+        val shadeColor = if (themed) lerp(Color.Black, palette.tones.edge, .65f) else Color.Black
+        val shade = .49f + .30f * frame.brightness
         Brush.verticalGradient(
             0f to Color.Black.copy(alpha = 0.72f),
             0.22f to Color.Black.copy(alpha = 0.42f),
-            0.46f to Color.Black.copy(alpha = 0.08f),
-            0.54f to Color.Black.copy(alpha = 0.14f),
-            0.76f to background.copy(alpha = 0.76f),
+            0.40f to Color.Black.copy(alpha = 0.08f),
+            0.55f to Color.Black.copy(alpha = shade * .79f),
+            0.69f to shadeColor.copy(alpha = shade),
+            0.82f to shadeColor.copy(alpha = if (dark) .88f else .75f),
             0.98f to background,
             1f to background,
         )
     }
 
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().meltIntoScene().background(background)) {
+        Box(Modifier.fillMaxSize()
+            .then(if (artOnly) Modifier else Modifier.meltIntoScene(.84f))
+            .background(background)) {
             if (card.isJumpBackIn && card.collage.isNotEmpty()) {
                 HeroCollageSlide(covers = card.collage, modifier = Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(scrim))
-            } else if (immersive) {
+            } else {
                 Box(
                     Modifier
                         .fillMaxSize()
                         .onSizeChanged { mediaPx = it },
                 ) {
+                    val video = motion != null && motion.preferredAnimationUrl != null && !videoUnavailable
+                    val aspect = if (mediaPx.height > 0) mediaPx.width.toFloat() / mediaPx.height else 1f
+                    val protect = !video && frame.haze != null && frame.protect(aspect)
+                    if (protect) {
+                        androidx.compose.foundation.Image(frame.haze, null,
+                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .38f)))
+                    }
+                    val drift = remember { Animatable(0f) }
+                    val breathe = motionAllowed && motionPref && !video && !dataSaver &&
+                        !protect && !frame.busy && !frame.closeUp && frame.haze != null
+                    LaunchedEffect(breathe) {
+                        if (breathe) while (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                            drift.animateTo(1f, tween(20_000, easing = FastOutSlowInEasing))
+                            drift.animateTo(0f, tween(20_000, easing = FastOutSlowInEasing))
+                        }
+                    }
                     AsyncImage(
                         model = card.art,
                         contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                        alignment = if (protect) Alignment.Center else androidx.compose.ui.BiasAbsoluteAlignment(
+                            cropBias(frame.focusX, aspect / frame.aspect),
+                            cropBias(frame.focusY, frame.aspect / aspect)),
+                        contentScale = if (protect) ContentScale.Fit else ContentScale.Crop,
+                        modifier = if (protect) Modifier.align(Alignment.TopCenter).padding(top = 48.dp)
+                            .fillMaxWidth(.80f).fillMaxHeight(.62f).clip(RoundedCornerShape(18.dp))
+                        else Modifier.fillMaxSize().graphicsLayer {
+                            val t = if (reduceMotion || video) 0f else drift.value
+                            scaleX = 1f + .035f * t
+                            scaleY = scaleX
+                            translationX = 2.dp.toPx() * t
+                            translationY = -3.dp.toPx() * t
+                        },
                     )
-                    if (motion != null && motion.preferredAnimationUrl != null && !videoUnavailable && mediaPx.width > 0 && mediaPx.height > 0) {
+                    if (video && mediaPx.width > 0 && mediaPx.height > 0) {
                         CanvasArtworkPlayer(
                             primaryUrl = motion.animated,
                             fallbackUrl = motion.videoUrl,
@@ -642,68 +698,32 @@ internal fun HeroArtSlide(
                     }
                 }
                 Box(Modifier.fillMaxSize().background(scrim))
-            } else {
-                val posterTones = rememberArtworkTones(card.art?.resize(240, 240), NeutralTones)
-                val monoScale = if (posterTones.isMonochrome) 0.50f else 1f
-                Canvas(Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val h = size.height
-                    val maxDim = maxOf(w, h)
-                    val c1 = Offset(w * 0.25f, h * 0.28f)
-                    val r1 = maxDim * 0.78f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0f to posterTones.vivid.copy(alpha = 0.46f * monoScale),
-                            0.55f to posterTones.vivid.copy(alpha = 0.18f * monoScale),
-                            1f to Color.Transparent,
-                            center = c1,
-                            radius = r1,
-                        ),
-                        radius = r1,
-                        center = c1,
-                    )
-                    val c2 = Offset(w * 0.78f, h * 0.40f)
-                    val r2 = maxDim * 0.66f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0f to posterTones.accent.copy(alpha = 0.34f * monoScale),
-                            0.55f to posterTones.accent.copy(alpha = 0.12f * monoScale),
-                            1f to Color.Transparent,
-                            center = c2,
-                            radius = r2,
-                        ),
-                        radius = r2,
-                        center = c2,
-                    )
-                    drawRect(scrim)
-                }
-                BoxWithConstraints(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 35.dp)) {
-                    val artSize = maxWidth * 0.66f
-                    AsyncImage(
-                        model = card.art,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.align(Alignment.TopCenter).size(artSize).clip(RoundedCornerShape(28.dp).withCoverRounding()),
-                    )
-                }
             }
         }
-        HeroInfo(
-            kicker = if (playing) stringResource(R.string.home_now_playing) else card.label,
-            labelName = if (playing) null else card.labelName,
-            labelCover = card.labelCover,
-            roundCover = card.roundCover,
-            title = card.title,
-            pill = when {
-                card.isJumpBackIn -> HeroPillKind.Open
-                card.opensPage -> HeroPillKind.View
-                playing -> HeroPillKind.Pause
-                else -> HeroPillKind.Play
-            },
-            onPillClick = onPlay,
-            modifier = Modifier.align(Alignment.BottomStart),
-        )
+        if (!artOnly) HeroCaption(palette, card, playing, reduceMotion, onPlay, Modifier.align(Alignment.BottomStart))
     }
+}
+
+@Composable
+private fun HeroCaption(palette: ArtworkPalette, card: HeroCard, playing: Boolean, reduceMotion: Boolean, onPlay: () -> Unit, modifier: Modifier) {
+    HeroInfo(
+        palette = palette,
+        byline = card.byline,
+        reduceMotion = reduceMotion,
+        kicker = if (playing) stringResource(R.string.home_now_playing) else card.label,
+        labelName = if (playing) null else card.labelName,
+        labelCover = card.labelCover,
+        roundCover = card.roundCover,
+        title = card.title,
+        pill = when {
+            card.isJumpBackIn -> HeroPillKind.Open
+            card.opensPage -> HeroPillKind.View
+            playing -> HeroPillKind.Pause
+            else -> HeroPillKind.Play
+        },
+        onPillClick = onPlay,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -749,6 +769,9 @@ private fun HeroCollageSlide(covers: List<String>, modifier: Modifier = Modifier
 
 @Composable
 private fun HeroInfo(
+    palette: ArtworkPalette,
+    byline: String,
+    reduceMotion: Boolean,
     kicker: String?,
     labelName: String?,
     labelCover: String?,
@@ -758,10 +781,14 @@ private fun HeroInfo(
     onPillClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.padding(start = HomeInset, end = HomeInset, bottom = 58.dp)) {
+    val compact = heroHeight().value / LocalDensity.current.fontScale < 368f
+    val inline = byline.isNotBlank() && (compact || title.length + byline.length <= 14)
+    val headline = if (inline) "$title · $byline" else title
+    val credit = if (inline) "" else byline
+    Column(modifier.padding(start = HomeHeroInset, end = HomeHeroInset, bottom = if (compact) 24.dp else 46.dp)) {
         if (kicker != null || labelName != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (kicker != null) Text(kicker, style = HeroKickerStyle, color = Color.White.copy(alpha = 0.72f), maxLines = 1)
+                if (kicker != null) Text(kicker, style = HeroKickerStyle, color = palette.metadata.copy(alpha = .92f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (labelName != null) {
                     Spacer(Modifier.width(5.dp))
                     if (labelCover != null) {
@@ -778,44 +805,68 @@ private fun HeroInfo(
             }
             Spacer(Modifier.height(4.dp))
         }
+        val rise = with(LocalDensity.current) { 6.dp.roundToPx() }
         AnimatedContent(
-            targetState = title,
-            transitionSpec = { heroTitleSwap() },
+            targetState = headline to credit,
+            transitionSpec = {
+                if (reduceMotion) (fadeIn(snap()) togetherWith fadeOut(snap())).using(null)
+                else ((slideInVertically(tween(350, 105)) { rise } + fadeIn(tween(275, 105)))
+                    togetherWith fadeOut(tween(100))).using(null)
+            },
+            contentAlignment = Alignment.BottomStart,
             label = "heroTitle",
-        ) { shownTitle ->
-            Text(shownTitle, style = HomeTitleStyle, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        ) { (name, artist) ->
+            Column {
+                Text(name, style = HomeTitleStyle.copy(
+                    fontSize = if (compact) 24.sp else 28.sp,
+                    lineHeight = if (compact) 28.sp else 32.sp,
+                    letterSpacing = (-.04).em,
+                ), color = palette.title, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+                if (artist.isNotEmpty()) {
+                    val reveal = remember { Animatable(if (reduceMotion) 1f else 0f) }
+                    LaunchedEffect(reduceMotion) {
+                        if (reduceMotion) reveal.snapTo(1f) else reveal.animateTo(1f, tween(300, 150))
+                    }
+                    Text(artist, style = HeroKickerStyle.copy(fontSize = 16.sp, lineHeight = 21.sp),
+                        color = palette.metadata.copy(alpha = .94f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp).graphicsLayer { alpha = reveal.value })
+                }
+            }
         }
-        Spacer(Modifier.height(12.dp))
-        HeroPill(kind = pill, onClick = onPillClick)
+        Spacer(Modifier.height(if (compact) 4.dp else 9.dp))
+        HeroPill(fill = palette.action, kind = pill, reduceMotion = reduceMotion, onClick = onPillClick)
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HeroPill(
+    fill: Color,
     kind: HeroPillKind,
+    reduceMotion: Boolean,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val showArrow = kind == HeroPillKind.View || kind == HeroPillKind.Open
     Box(
         modifier = Modifier
-            .pressScale(interaction, 0.94f)
-            .height(34.dp)
+            .heightIn(min = 48.dp)
+            .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(vertical = 4.dp)
+            .then(if (reduceMotion) Modifier else Modifier.pressScale(interaction, .94f))
             .clip(CircleShape)
-            .background(HeroPillFill)
-            .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
+            .background(fill.copy(alpha = .96f)),
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
             targetState = kind,
-            transitionSpec = { heroPillSwap() },
+            transitionSpec = { if (reduceMotion) (fadeIn(snap()) togetherWith fadeOut(snap())).using(null) else heroPillSwap() },
             label = "heroPill",
         ) { current ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .height(34.dp)
+                    .heightIn(min = 40.dp)
                     .padding(
                         start = 18.dp,
                         end = if (showArrow) 15.dp else 18.dp,
@@ -862,11 +913,6 @@ private fun <S> AnimatedContentTransitionScope<S>.heroPillSwap(): ContentTransfo
         .togetherWith(scaleOut(targetScale = 0.7f, animationSpec = tween(100)) + fadeOut(tween(90)))
         .using(SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 0.75f, stiffness = 520f) })
 
-private fun <S> AnimatedContentTransitionScope<S>.heroTitleSwap(): ContentTransform =
-    (slideInVertically(spring(dampingRatio = 0.82f, stiffness = 420f)) { it / 3 } + fadeIn(tween(220)))
-        .togetherWith(slideOutVertically(tween(150)) { -it / 3 } + fadeOut(tween(140)))
-        .using(SizeTransform(clip = false))
-
 private val HeroKickerStyle = TextStyle(fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 17.sp, letterSpacing = (-0.03).em)
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -891,6 +937,7 @@ private fun StyleButton(onClick: () -> Unit) {
 @Composable
 internal fun ShowcaseHeroSkeleton() {
     val height = heroHeight()
+    val compact = height.value / LocalDensity.current.fontScale < 368f
     val background = Liquid.colors.background
     Box(
         Modifier
@@ -908,13 +955,17 @@ internal fun ShowcaseHeroSkeleton() {
         Column(
             Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = HomeInset, end = HomeInset, bottom = 58.dp),
+                .padding(start = HomeHeroInset, end = HomeHeroInset, bottom = if (compact) 28.dp else 50.dp),
         ) {
             SkeletonBlock(Modifier.size(width = 110.dp, height = 14.dp), shape = CircleShape)
             Spacer(Modifier.height(10.dp))
             SkeletonBlock(Modifier.fillMaxWidth(0.72f).height(26.dp), shape = RoundedCornerShape(8.dp))
-            Spacer(Modifier.height(14.dp))
-            SkeletonBlock(Modifier.size(width = 96.dp, height = 34.dp), shape = CircleShape)
+            if (!compact) {
+                Spacer(Modifier.height(6.dp))
+                SkeletonBlock(Modifier.size(width = 132.dp, height = 17.dp), shape = CircleShape)
+            }
+            Spacer(Modifier.height(if (compact) 8.dp else 13.dp))
+            SkeletonBlock(Modifier.size(width = 96.dp, height = 40.dp), shape = CircleShape)
         }
     }
 }

@@ -39,22 +39,41 @@ import kotlinx.coroutines.withContext
 import java.net.URLDecoder
 import javax.inject.Inject
 
+internal enum class SearchScope {
+    All, Catalogue, Library;
+
+    val online get() = this != Library
+    val local get() = this != Catalogue
+
+    fun route(term: String) = "search/" + java.net.URLEncoder.encode(term, "UTF-8") + "?scope=" + name
+
+    companion object {
+        fun from(value: String) = entries.firstOrNull { it.name == value } ?: All
+    }
+}
+
 @HiltViewModel
 class OnlineSearchViewModel
 @Inject
 constructor(
     @ApplicationContext val context: Context,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
+    private val availability: com.shiny.music.ui.liquid.OfflineAvailabilityRepository,
 ) : ViewModel() {
     val query = try {
         URLDecoder.decode(savedStateHandle.get<String>("query")!!, "UTF-8")
     } catch (e: IllegalArgumentException) {
         savedStateHandle.get<String>("query")!!
     }
+    val searchScope = savedStateHandle.getStateFlow("scope", "All")
+    fun changeScope(value: String) {
+        savedStateHandle["scope"] = value
+        filter.value = null
+    }
     val filter = MutableStateFlow<YouTube.SearchFilter?>(null)
     var summary by mutableStateOf<RankedSummary?>(null)
     val viewStateMap = mutableStateMapOf<String, ItemsPage?>()
-    private val corrections = mutableMapOf<String, String?>()
+    val corrections = androidx.compose.runtime.mutableStateMapOf<String, String?>()
     private val pagesRead = mutableMapOf<String, Int>()
     private var loadingMore: Job? = null
 
@@ -68,10 +87,13 @@ constructor(
 
     init {
         viewModelScope.launch {
-            combine(filter, retries) { selected, _ -> selected }.collectLatest { selected ->
+            combine(filter, retries, searchScope, availability.state) { selected, _, scope, offline ->
+                selected to if (offline == null) scope else SearchScope.Library.name
+            }.collectLatest { (selected, scope) ->
                 loadingMore?.cancel()
                 failed = false
                 moreFailed = false
+                if (!SearchScope.from(scope).online) return@collectLatest
                 val filter = selected
                 try {
                     withTimeoutOrNull(12000L) { load(filter) }
@@ -94,6 +116,7 @@ constructor(
                         val hideExplicit = context.dataStore.get(HideExplicitKey, false)
                         val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
                         val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
+                        corrections[""] = it.correctedQuery
                         val page = it.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs).filterYoutubeShorts(hideYoutubeShorts)
                         summary = withContext(Dispatchers.Default) { SearchResults.summary(query, page) }
                             .also { ranked -> SearchResults.log(ranked.report) }
@@ -116,6 +139,7 @@ constructor(
     }
 
     fun loadMore(retry: Boolean = false) {
+        if (availability.state.value != null || !SearchScope.from(searchScope.value).online) return
         if (moreFailed && !retry) return
         val filter = filter.value ?: return
         if (loadingMore?.isActive == true) return

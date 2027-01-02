@@ -66,6 +66,8 @@ import com.shiny.music.playback.queues.ListQueue
 import com.shiny.music.playback.queues.YouTubeQueue
 import com.shiny.music.ui.component.DefaultDialog
 import com.shiny.music.ui.component.Material3MenuGroup
+import com.shiny.music.ui.liquid.sessions.playInNewSession
+import com.shiny.music.ui.liquid.sessions.playInNewSessionItem
 import com.shiny.music.ui.component.Material3MenuItemData
 import com.shiny.music.ui.component.NewAction
 import com.shiny.music.ui.component.NewActionGrid
@@ -474,6 +476,16 @@ val editable: Boolean = playlist.playlist.isEditable == true
                         )
                     )
 
+                    if (songs.isNotEmpty()) {
+                        add(
+                            playInNewSessionItem {
+                                onDismiss()
+                                playerConnection.playInNewSession(
+                                    ListQueue(title = playlist.playlist.name, items = songs.map(Song::toMediaItem)), playlist.playlist.name,
+                                )
+                            },
+                        )
+                    }
                 }
             )
         }

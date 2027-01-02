@@ -20,13 +20,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,11 +118,31 @@ fun LiquidNewScreen(
     val chartsRefreshing by discover.isRefreshing.collectAsState()
     val reduceMotion = rememberReducedMotion() || !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
     val listState = rememberListState(discover.scroll)
+    val offlineScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val pullState = rememberPullToRefreshState()
     val ui = rememberDiscoverUi(discover, actions, reduceMotion)
-    var chartSelection by rememberSaveable { mutableStateOf(DiscoverChartSelection.Songs) }
+    // The pager and the navigation host can both present this destination.
+    val chartSelection by discover.chartSelection.collectAsState()
     var showRegionSheet by remember { mutableStateOf(false) }
     var chartsCountry by rememberPreference(HomeChartsCountryKey, HomeCharts.AUTO)
+    val offline = com.shiny.music.ui.liquid.LocalOffline.current
+    if (offline != null) {
+        val picks = remember(offline) {
+            offline.songs.sortedBy { it.song.totalPlayTime }.distinctBy { it.artists.firstOrNull()?.id ?: it.id }.take(24)
+        }
+        LargeTitlePage(title = stringResource(R.string.liquid_tab_discover), state = offlineScroll, scrollToTopSignal = navController) {
+            if (picks.isNotEmpty()) {
+                item("offline_discovery") {
+                    com.shiny.music.ui.liquid.home.LibrarySongShelf("Less played · Offline", picks, "offline_music",
+                        androidx.compose.material.icons.Icons.Rounded.DownloadDone, mediaMetadata?.id, actions)
+                }
+                if (offline.songs.any { it.song.totalPlayTime > 0 }) item("offline_rotation") {
+                    com.shiny.music.ui.liquid.home.MostPlayedShelf(offline.songs.take(12), mediaMetadata?.id, actions)
+                }
+            } else if (offline.ready) item("empty_offline") { com.shiny.music.ui.liquid.home.QuietStart(false) }
+        }
+        return
+    }
     DiscoverLifecycle(discover)
     DiscoverEvents(discover, actions)
 
@@ -163,7 +183,7 @@ fun LiquidNewScreen(
                 region = chartRegion,
                 ui = ui,
                 selection = chartSelection,
-                onSelectionChange = { chartSelection = it },
+                onSelectionChange = { discover.chartSelection.value = it },
                 onRegionClick = { showRegionSheet = true },
                 onSeeAll = { selected ->
                     navController.navigate(
@@ -180,6 +200,7 @@ fun LiquidNewScreen(
                 artistItems = artistItems,
             )
 
+            item("discover_moods") { BrowseMoodsLink { navController.navigate("mood_and_genres") } }
             val current = feed
             val chartsShown = charts?.isEmpty == false
             val visibleSections = current?.sections.orEmpty().filter { section ->

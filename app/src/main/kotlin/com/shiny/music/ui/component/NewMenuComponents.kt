@@ -2,6 +2,7 @@
 
 package com.shiny.music.ui.component
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -176,11 +177,8 @@ fun menuSurface(): Color {
 @Composable
 fun menuRowSurface(): Color {
     val colors = com.shiny.music.ui.liquid.Liquid.colors
-    return when {
-        colors.themed -> androidx.compose.ui.graphics.lerp(colors.secondaryBackground, colors.tertiaryBackground, 0.6f)
-        colors.isDark -> Color(0xFF161619)
-        else -> Color.White
-    }
+    return if (colors.themed) androidx.compose.ui.graphics.lerp(colors.secondaryBackground, colors.tertiaryBackground, 0.6f)
+    else if (colors.isDark) Color(0xFF161619) else Color.White
 }
 
 // the big cards at the top of a menu, for the things people open the menu for
@@ -191,6 +189,32 @@ fun NewActionGrid(
     columns: Int = 3
 ) {
     val colors = com.shiny.music.ui.liquid.Liquid.colors
+    if (LocalFloatingSongMenu.current) {
+        Column(Modifier.fillMaxWidth()) {
+            SongMenuRule()
+            actions.forEach { action ->
+                var perform by remember { mutableStateOf(false) }
+                if (perform) {
+                    action.onClick()
+                    LaunchedEffect(Unit) { perform = false }
+                }
+                val interaction = remember { MutableInteractionSource() }
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .clickable(interaction, com.shiny.music.ui.liquid.rememberRowHighlight(),
+                            enabled = action.enabled, role = Role.Button) { perform = true }
+                        .heightIn(min = 50.dp).padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) { action.icon() }
+                    Spacer(Modifier.width(14.dp))
+                    Text(action.text, style = com.shiny.music.ui.liquid.LiquidTypography.body,
+                        color = if (action.enabled) colors.label else colors.tertiaryLabel)
+                }
+            }
+        }
+        return
+    }
     val surface = menuRowSurface()
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -272,16 +296,17 @@ fun MenuHeader(
     artwork: @Composable () -> Unit,
 ) {
     val colors = com.shiny.music.ui.liquid.Liquid.colors
+    val floating = LocalFloatingSongMenu.current
     com.shiny.music.ui.liquid.SheetAtmosphereEffect(atmosphere)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 20.dp),
+            .then(if (floating) Modifier.padding(8.dp) else Modifier.padding(top = 4.dp, bottom = 20.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
-                .size(MenuHeaderArtwork)
+                .size(if (floating) 44.dp else MenuHeaderArtwork)
                 .clip(RoundedCornerShape(16.dp))
                 .background(menuRowSurface()),
             contentAlignment = Alignment.Center,

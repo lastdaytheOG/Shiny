@@ -59,6 +59,13 @@ fun Material3MenuGroup(
     glyphs: MenuGlyphs = MenuGlyphs.Leading,
     descriptions: Boolean = false,
 ) {
+    if (LocalFloatingSongMenu.current) {
+        if (items.isNotEmpty()) Column(modifier.fillMaxWidth()) {
+            SongMenuRule()
+            items.forEach { MenuPillRow(it, descriptions = true) }
+        }
+        return
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -73,6 +80,7 @@ fun Material3MenuGroup(
 @Composable
 private fun MenuPillRow(item: Material3MenuItemData, descriptions: Boolean) {
     val colors = Liquid.colors
+    val floating = LocalFloatingSongMenu.current
     val enabled = item.onClick != null || item.customComposable != null || item.trailingContent != null
     val base = if (item.destructive) colors.destructive else colors.label
     val ink = if (enabled) base else base.copy(alpha = 0.35f)
@@ -82,10 +90,10 @@ private fun MenuPillRow(item: Material3MenuItemData, descriptions: Boolean) {
             .fillMaxWidth()
             .pressScale(interaction, 0.98f)
             .clip(MenuPillShape)
-            .background(menuRowSurface())
+            .then(if (floating) Modifier else Modifier.background(menuRowSurface()))
             .then(
                 if (item.onClick != null) {
-                    Modifier.clickable(interactionSource = interaction, indication = null, onClick = item.onClick)
+                    Modifier.clickable(interactionSource = interaction, indication = if (floating) com.shiny.music.ui.liquid.rememberRowHighlight() else null, onClick = item.onClick)
                 } else {
                     Modifier
                 }
@@ -99,25 +107,25 @@ private fun MenuPillRow(item: Material3MenuItemData, descriptions: Boolean) {
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 50.dp)
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(horizontal = 12.dp, vertical = if (floating) 9.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             item.icon?.let { icon ->
                 CompositionLocalProvider(LocalContentColor provides ink) {
-                    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { icon() }
+                    Box(Modifier.size(if (floating) 22.dp else 20.dp), contentAlignment = Alignment.Center) { icon() }
                 }
                 Spacer(modifier = Modifier.width(14.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 CompositionLocalProvider(LocalContentColor provides ink) {
-                    ProvideTextStyle(TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ink)) {
+                    ProvideTextStyle(if (floating) com.shiny.music.ui.liquid.LiquidTypography.body.copy(color = ink) else TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ink)) {
                         item.title?.invoke()
                     }
                 }
                 // menus stay one line per option, sheets that explain choices turn this on
                 if (descriptions) {
                     item.description?.let { desc ->
-                        ProvideTextStyle(TextStyle(fontSize = 12.sp, color = colors.label.copy(alpha = 0.55f))) {
+                        ProvideTextStyle(if (floating) com.shiny.music.ui.liquid.LiquidTypography.footnote.copy(color = colors.secondaryLabel) else TextStyle(fontSize = 12.sp, color = colors.label.copy(alpha = 0.55f))) {
                             desc()
                         }
                     }
@@ -128,7 +136,7 @@ private fun MenuPillRow(item: Material3MenuItemData, descriptions: Boolean) {
                     Spacer(modifier = Modifier.width(8.dp))
                     item.trailingContent.invoke()
                 }
-                item.chevron -> {
+                item.chevron && !floating -> {
                     Spacer(modifier = Modifier.width(8.dp))
                     Icon(
                         imageVector = Icons.Rounded.ChevronRight,

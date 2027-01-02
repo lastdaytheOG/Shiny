@@ -18,7 +18,7 @@ import com.shiny.music.ui.screens.Screens
  * Page transitions in the UIKit idiom.
  *
  * A push is the new page sliding in from the right edge over the old one, which drifts a
- * third of its width to the left and dims; a pop is the exact inverse. The curve is the
+ * fifth of its width to the left and dims; a pop is the exact inverse. The curve is the
  * fast-out, long-settle shape of UINavigationController — most of the distance in the
  * first 40% — rather than Material's symmetric ease.
  *
@@ -28,9 +28,9 @@ import com.shiny.music.ui.screens.Screens
  * to avoid a Navigation Compose back-stack race; normal back handling remains enabled.
  */
 object LiquidNav {
-    private val IosEase = CubicBezierEasing(0.2f, 0.9f, 0.25f, 1f)
-    private const val PushMillis = 420
-    private const val TabMillis = 160
+    private val IosEase = CubicBezierEasing(0.24f, 0.76f, 0.22f, 1f)
+    private const val PushMillis = 360
+    private const val TabMillis = 185
     private const val FadeMillis = 200
 
     fun pushSpec(): AnimationSpec<Float> = tween(PushMillis, easing = IosEase)
@@ -39,12 +39,12 @@ object LiquidNav {
         slideInHorizontally(tween(PushMillis, easing = IosEase)) { it }
 
     val pushExit: ExitTransition =
-        slideOutHorizontally(tween(PushMillis, easing = IosEase)) { -it / 3 } +
-            fadeOut(tween(PushMillis, easing = IosEase), targetAlpha = 0.55f)
+        slideOutHorizontally(tween(PushMillis, easing = IosEase)) { -it / 5 } +
+            fadeOut(tween(PushMillis, easing = IosEase), targetAlpha = 0.72f)
 
     val popEnter: EnterTransition =
-        slideInHorizontally(tween(PushMillis, easing = IosEase)) { -it / 3 } +
-            fadeIn(tween(PushMillis, easing = IosEase), initialAlpha = 0.55f)
+        slideInHorizontally(tween(PushMillis, easing = IosEase)) { -it / 5 } +
+            fadeIn(tween(PushMillis, easing = IosEase), initialAlpha = 0.72f)
 
     val popExit: ExitTransition =
         slideOutHorizontally(tween(PushMillis, easing = IosEase)) { it }

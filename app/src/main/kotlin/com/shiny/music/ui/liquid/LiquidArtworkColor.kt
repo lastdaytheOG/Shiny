@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
+import com.shiny.music.ui.utils.resize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,6 +33,8 @@ data class ArtworkTones(
     val accent: Color = vivid,
     /** True when the image is predominantly greyscale/monochrome. */
     val isMonochrome: Boolean = false,
+    /** Mean colour just above the bottom edge, excluding transparent pixels and borders. */
+    val edge: Color = deep,
 )
 
 private val toneCache = LruCache<String, ArtworkTones>(160)
@@ -43,20 +47,65 @@ private val toneCache = LruCache<String, ArtworkTones>(160)
 @Composable
 fun rememberArtworkTones(url: String?, fallback: ArtworkTones): ArtworkTones {
     val context = LocalContext.current
-    var tones by remember(url) { mutableStateOf(url?.let(::cachedArtworkTones)) }
+    // Keep the previous palette during a cache miss. Clear it if loading fails.
+    var loaded by remember { mutableStateOf<ArtworkTones?>(null) }
+    val hit = remember(url) { url?.let(::cachedArtworkTones) }
     LaunchedEffect(url) {
-        if (url == null || tones != null) return@LaunchedEffect
-        loadArtworkTones(context, url)?.let { tones = it }
+        loaded = hit ?: url?.let { loadArtworkTones(context, it) }
     }
-    val target = tones ?: fallback
-    val deep by animateColorAsState(target.deep, tween(450), label = "toneDeep")
-    val vivid by animateColorAsState(target.vivid, tween(450), label = "toneVivid")
-    val accent by animateColorAsState(target.accent, tween(450), label = "toneAccent")
-    return ArtworkTones(deep = deep, vivid = vivid, accent = accent, isMonochrome = target.isMonochrome)
+    val target = if (url == null) fallback else hit ?: loaded ?: fallback
+    val transition = if (artworkMotion()) tween<Color>(420) else snap<Color>()
+    val deep by animateColorAsState(target.deep, transition, label = "toneDeep")
+    val vivid by animateColorAsState(target.vivid, transition, label = "toneVivid")
+    val accent by animateColorAsState(target.accent, transition, label = "toneAccent")
+    val edge by animateColorAsState(target.edge, transition, label = "toneEdge")
+    return ArtworkTones(deep, vivid, accent, target.isMonochrome, edge)
 }
 
 /** The tones already extracted for [url], if it has been read before. Never touches the image. */
-fun cachedArtworkTones(url: String): ArtworkTones? = toneCache.get(url)
+fun cachedArtworkTones(url: String): ArtworkTones? = toneCache.get(url.resize(160, 160))
+
+// Small and large decodes can yield different dominant swatches. Keep the first
+// complete sample for the lifetime of the entry, including concurrent loads.
+internal fun cacheArtworkTones(url: String, tones: ArtworkTones): ArtworkTones {
+    val key = url.resize(160, 160)
+    return synchronized(toneCache) {
+        toneCache.get(key) ?: tones.also { toneCache.put(key, it) }
+    }
+}
+
+internal fun ArtworkTones.withCoverEdge(bitmap: android.graphics.Bitmap): ArtworkTones {
+    val w = bitmap.width
+    val h = bitmap.height
+    // Ignore a decoder that did not honour the small image request.
+    if (w > 512 || h > 512 || bitmap.config == android.graphics.Bitmap.Config.HARDWARE) return this
+    val start = h * 4 / 5
+    val rows = (h * 19 / 20 - start).coerceAtLeast(1)
+    val strip = IntArray(w * rows)
+    bitmap.getPixels(strip, 0, w, 0, start, w, rows)
+    return copy(edge = edgeColour(strip, deep))
+}
+
+internal fun edgeColour(pixels: IntArray, fallback: Color): Color {
+    var red = 0
+    var green = 0
+    var blue = 0
+    var total = 0
+    for (pixel in pixels) {
+        val alpha = pixel ushr 24
+        if (alpha < 128) continue
+        val r = pixel ushr 16 and 255
+        val g = pixel ushr 8 and 255
+        val b = pixel and 255
+        // Reduce the influence of lettering, borders and narrow black bars.
+        val weight = if (maxOf(r, g, b) < 18 || minOf(r, g, b) > 235) 1 else 4
+        red += r * weight
+        green += g * weight
+        blue += b * weight
+        total += weight
+    }
+    return if (total == 0) fallback else Color(red / total, green / total, blue / total)
+}
 
 internal fun tonesFromSwatches(swatches: List<Pair<Int, Int>>, fallbackArgb: Int): ArtworkTones {
     val tones = AppearanceColor.stageTonesOf(swatches, fallbackArgb)
@@ -86,11 +135,10 @@ suspend fun loadArtworkTones(context: Context, url: String): ArtworkTones? {
             val swatches = palette.swatches.map { it.rgb to it.population }
             if (swatches.isEmpty()) return@runCatching null
             val fallbackRgb = palette.dominantSwatch?.rgb ?: swatches.first().first
-            tonesFromSwatches(swatches, fallbackRgb)
+            tonesFromSwatches(swatches, fallbackRgb).withCoverEdge(bitmap)
         }.getOrNull()
     }
-    if (extracted != null) toneCache.put(url, extracted)
-    return extracted
+    return extracted?.let { cacheArtworkTones(url, it) } ?: cachedArtworkTones(url)
 }
 
 val NeutralTones = ArtworkTones(

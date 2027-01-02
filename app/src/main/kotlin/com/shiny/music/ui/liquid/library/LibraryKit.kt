@@ -60,7 +60,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -76,6 +79,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shiny.music.ui.liquid.Artwork
+import com.shiny.music.ui.liquid.customize.withCoverRounding
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.PageMargin
@@ -99,44 +103,41 @@ class LibraryPalette(
 fun libraryPalette(): LibraryPalette {
     val colors = Liquid.colors
     return remember(colors) {
-        if (colors.themed) {
-            val outlined = colors.background == Color.Black
-            LibraryPalette(
-                tile = if (outlined) colors.tertiaryBackground else colors.secondaryBackground,
-                tileHigh = colors.tertiaryBackground,
-                track = if (colors.scene != null) colors.label.copy(alpha = 0.08f) else colors.secondaryBackground,
-                chip = colors.tertiaryBackground,
-                thumb = colors.label.copy(alpha = 0.16f),
-                field = if (colors.scene != null) colors.label.copy(alpha = 0.10f) else if (outlined) colors.tertiaryBackground else colors.secondaryBackground,
-                rule = colors.opaqueSeparator,
-                count = Color(0xFF9A9AA0),
-                placeholder = Color(0xFF85858B),
-            )
-        } else if (colors.isDark) {
-            LibraryPalette(
-                tile = Color(0xFF121214),
-                tileHigh = Color(0xFF1C1C1F),
-                track = Color(0xFF161618),
-                chip = Color(0xFF232326),
-                thumb = Color(0xFF3D3D41),
-                field = Color(0xFF141416),
-                rule = Color(0xFF232326),
-                count = Color(0xFF9A9AA0),
-                placeholder = Color(0xFF77777D),
-            )
-        } else {
-            LibraryPalette(
-                tile = Color(0xFFF2F2F7),
-                tileHigh = Color(0xFFE5E5EA),
-                track = Color(0xFFEFEFF4),
-                chip = Color(0xFFE3E3E8),
-                thumb = Color(0xFFFFFFFF),
-                field = Color(0xFFEFEFF4),
-                rule = Color(0xFFE5E5EA),
-                count = Color(0xFF8A8A8F),
-                placeholder = Color(0xFF9A9AA0),
-            )
-        }
+        if (!colors.themed) return@remember if (colors.isDark) LibraryPalette(
+            tile = Color(0xFF121214),
+            tileHigh = Color(0xFF1C1C1F),
+            track = Color(0xFF161618),
+            chip = Color(0xFF232326),
+            thumb = Color(0xFF3D3D41),
+            field = Color(0xFF141416),
+            rule = Color(0xFF232326),
+            count = Color(0xFF9A9AA0),
+            placeholder = Color(0xFF77777D),
+        ) else LibraryPalette(
+            tile = Color(0xFFF2F2F7),
+            tileHigh = Color(0xFFE5E5EA),
+            track = Color(0xFFEFEFF4),
+            chip = Color(0xFFE3E3E8),
+            thumb = Color(0xFFFFFFFF),
+            field = Color(0xFFEFEFF4),
+            rule = Color(0xFFE5E5EA),
+            count = Color(0xFF8A8A8F),
+            placeholder = Color(0xFF9A9AA0),
+        )
+        val scenic = colors.scene != null
+        val tile = if (colors.background == Color.Black) colors.tertiaryBackground else colors.secondaryBackground
+        val high = if (colors.isDark) colors.tertiaryBackground else colors.gray5
+        LibraryPalette(
+            tile = tile,
+            tileHigh = high,
+            track = if (scenic) colors.quaternaryFill else colors.secondaryBackground,
+            chip = high,
+            thumb = if (colors.isDark) colors.selection ?: colors.label.copy(alpha = .16f) else colors.tertiaryBackground,
+            field = if (scenic) colors.tertiaryFill else tile,
+            rule = colors.opaqueSeparator,
+            count = colors.secondaryLabel,
+            placeholder = colors.secondaryLabel,
+        )
     }
 }
 
@@ -155,10 +156,10 @@ private val CardTitleStyle = TextStyle(
 )
 
 // cards fade and rise in one after another when the tab changes. draw phase only, nothing recomposes
-fun Modifier.libraryReveal(progress: () -> Float, order: Int, rise: Dp = 18.dp): Modifier = graphicsLayer {
-    val t = ((progress() - order * 0.07f) / 0.55f).coerceIn(0f, 1f)
+fun Modifier.libraryReveal(progress: () -> Float, order: Int, rise: Dp = 10.dp): Modifier = graphicsLayer {
+    val t = ((progress() - order.coerceAtMost(6) * 0.035f) / 0.55f).coerceIn(0f, 1f)
     val eased = 1f - (1f - t) * (1f - t) * (1f - t)
-    alpha = eased
+    alpha = .48f + .52f * eased
     translationY = (1f - eased) * rise.toPx()
 }
 
@@ -197,8 +198,12 @@ fun LibraryCapsLabel(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun LibraryCount(count: Int) {
+private fun LibraryCount(count: Int?) {
     val palette = libraryPalette()
+    if (count == null || !com.shiny.music.ui.liquid.artworkMotion()) {
+        Text(count?.toString() ?: "\u2014", style = CountStyle, color = palette.count, maxLines = 1)
+        return
+    }
     // numbers roll up or down when they change instead of just swapping
     AnimatedContent(
         targetState = count,
@@ -214,60 +219,50 @@ private fun LibraryCount(count: Int) {
     }
 }
 
-@Composable
-private fun CoverTile(url: String?, round: Boolean, corner: Dp, modifier: Modifier) {
-    val palette = libraryPalette()
-    val shape = if (round) CircleShape else RoundedCornerShape(corner)
-    Box(
-        modifier
-            .clip(shape)
-            .background(palette.tileHigh),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (url != null) {
-            Artwork(model = url, shape = shape, hairline = false, modifier = Modifier.fillMaxSize())
-        } else {
-            Icon(Icons.Rounded.MusicNote, null, tint = palette.placeholder, modifier = Modifier.fillMaxSize(0.4f))
-        }
-    }
-}
-
+// Every cover stays opaque: the ones behind are dimmed with a flat wash, not a blended layer.
 @Composable
 private fun CoverStack(
     covers: List<String>,
     tile: Dp,
     round: Boolean,
     modifier: Modifier = Modifier,
-    front: (@Composable (Modifier) -> Unit)? = null,
+    layers: Int = 2,
+    step: Dp = tile * 0.55f,
+    press: () -> Float = { 0f },
 ) {
-    val shown = remember(covers) { covers.take(2) }
-    if (shown.isEmpty() && front == null) return
-    val back = if (front != null) shown.firstOrNull() else shown.getOrNull(1)
-    val corner = tile * 0.22f
-    Box(modifier.size(width = tile * 1.55f, height = tile)) {
-        // back cover first so the front one sits on top of it
-        if (back != null) {
-            CoverTile(
-                url = back,
-                round = round,
-                corner = corner,
+    val shown = remember(covers, layers) { covers.asSequence().filter { it.isNotBlank() }.distinct().take(layers).toList().asReversed() }
+    if (shown.isEmpty()) return
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
+    val shape = if (round) CircleShape else RoundedCornerShape(tile * 0.2f)
+    val outline = if (round) shape else shape.withCoverRounding()
+    val wash = libraryPalette().tile
+    Box(modifier.coverStackLayer().size(width = tile + step * (layers - 1), height = tile), contentAlignment = Alignment.CenterEnd) {
+        shown.forEachIndexed { index, cover ->
+            val depth = shown.lastIndex - index
+            val turn = if (round) 0f else 6f - depth * (14f / (layers - 1).coerceAtLeast(1))
+            Artwork(
+                model = cover,
+                shape = shape,
+                scaleCorners = !round,
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
+                    .padding(end = step * depth)
                     .size(tile)
                     .graphicsLayer {
-                        alpha = 0.55f
-                        rotationZ = if (round) 0f else -9f
-                    },
+                        val p = press()
+                        scaleX = 1f - depth * .05f
+                        scaleY = scaleX
+                        rotationZ = direction * (turn + p * if (depth == 0) 1.5f else -2f * depth)
+                        translationX = -direction * depth * p * 3.dp.toPx()
+                        if (depth > 0) {
+                            this.shape = outline
+                            clip = true
+                        }
+                    }
+                    .then(if (depth == 0) Modifier else Modifier.drawWithContent {
+                        drawContent()
+                        drawRect(wash, alpha = .16f * depth)
+                    }),
             )
-        }
-        val frontModifier = Modifier
-            .align(Alignment.CenterEnd)
-            .size(tile)
-            .graphicsLayer { rotationZ = if (round) 0f else 7f }
-        if (front != null) {
-            front(frontModifier.clip(RoundedCornerShape(corner)))
-        } else {
-            CoverTile(url = shown[0], round = round, corner = corner, modifier = frontModifier)
         }
     }
 }
@@ -283,6 +278,8 @@ fun LikedArt(modifier: Modifier) {
     }
 }
 
+private val StillPress: () -> Float = { 0f }
+
 @Composable
 private fun CardSurface(
     onClick: () -> Unit,
@@ -290,18 +287,22 @@ private fun CardSurface(
     corner: Dp,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
-    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+    content: @Composable androidx.compose.foundation.layout.BoxScope.(press: () -> Float) -> Unit,
 ) {
     val palette = libraryPalette()
     val interaction = remember { MutableInteractionSource() }
+    val lit = LocalLibraryLighting.current != null
+    val press = if (lit) libraryPress(interaction) else StillPress
     val haptics = LocalHapticFeedback.current
     @OptIn(ExperimentalFoundationApi::class)
     Box(
         modifier
             .height(height)
-            .pressScale(interaction, 0.97f)
+            .then(if (lit) Modifier.libraryScale(press, .027f)
+                else Modifier.pressScale(interaction, .97f))
             .clip(RoundedCornerShape(corner))
             .background(palette.tile)
+            .then(if (Liquid.colors.themed) Modifier.libraryDepth() else Modifier)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
@@ -314,8 +315,7 @@ private fun CardSurface(
                     }
                 },
             ),
-        content = content,
-    )
+    ) { content(press) }
 }
 
 @Composable
@@ -328,11 +328,14 @@ fun LibraryCategoryCard(
     round: Boolean = false,
 ) {
     // the covers hang off the corner on purpose, the card's clip cuts them
-    CardSurface(onClick = onClick, height = 78.dp, corner = 16.dp, modifier = modifier) {
+    val sizes = rememberLibraryArtSizes()
+    CardSurface(onClick = onClick, height = 78.dp, corner = 16.dp, modifier = modifier) { press ->
         CoverStack(
             covers = covers,
-            tile = 46.dp,
+            tile = sizes.grid,
             round = round,
+            step = sizes.grid * 0.42f,
+            press = press,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .offset(x = 10.dp, y = 12.dp),
@@ -383,26 +386,29 @@ fun LibraryShortcutCard(
 @Composable
 fun LibraryWideCard(
     title: String,
-    count: Int,
+    count: Int?,
     covers: List<String>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    front: (@Composable (Modifier) -> Unit)? = null,
 ) {
-    CardSurface(onClick = onClick, height = 104.dp, corner = 18.dp, modifier = modifier.fillMaxWidth()) {
+    val sizes = rememberLibraryArtSizes()
+    val step = sizes.wide * 0.46f
+    CardSurface(onClick = onClick, height = 104.dp, corner = 18.dp, modifier = modifier.fillMaxWidth()) { press ->
         CoverStack(
             covers = covers,
-            tile = 60.dp,
+            tile = sizes.wide,
             round = false,
-            front = front,
+            layers = 3,
+            step = step,
+            press = press,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .offset(x = 10.dp, y = 14.dp),
+                .offset(x = 8.dp, y = 8.dp),
         )
         Column(
             Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 14.dp, bottom = 14.dp, end = 110.dp),
+                .padding(start = 14.dp, bottom = 14.dp, end = if (covers.isEmpty()) 14.dp else sizes.wide + step * (covers.size.coerceAtMost(3) - 1) + 4.dp),
         ) {
             Text(title, style = CardTitleStyle, color = Liquid.colors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
             LibraryCount(count)
@@ -418,14 +424,36 @@ fun LibraryHeroCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     action: String? = null,
+    covers: List<String> = emptyList(),
 ) {
     val colors = Liquid.colors
     val palette = libraryPalette()
-    CardSurface(onClick = onClick, height = if (count != null) 128.dp else 112.dp, corner = 20.dp, modifier = modifier.fillMaxWidth()) {
+    val sizes = rememberLibraryArtSizes()
+    val step = sizes.hero * 0.34f
+    val artwork = if (covers.isEmpty()) 0.dp else sizes.hero + step * (covers.size.coerceAtMost(2) - 1)
+    // Beside covers the title can take two lines, so the card grows with larger type.
+    val scale = LocalDensity.current.fontScale
+    val height = when {
+        count == null -> 112.dp
+        artwork > 0.dp -> maxOf(128.dp, 36.dp + 92.dp * scale)
+        else -> 128.dp
+    }
+    CardSurface(onClick = onClick, height = height, corner = 20.dp, modifier = modifier.fillMaxWidth()) { press ->
+        CoverStack(
+            covers = covers,
+            tile = sizes.hero,
+            round = false,
+            step = step,
+            press = press,
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 16.dp),
+        )
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(18.dp),
+                .padding(18.dp)
+                .padding(end = if (artwork > 0.dp) artwork + 8.dp else 0.dp),
         ) {
             Text(
                 text = title,

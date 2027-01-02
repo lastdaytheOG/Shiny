@@ -63,6 +63,27 @@ class SourceRecoveryTest {
         override fun close() = server.close()
     }
 
+    @Test fun laterPhraseRecoversWhenEveryInitialCandidateFails() = runBlocking {
+        Local { path ->
+            when {
+                path.contains("/search") -> {
+                    val key = if (path.contains("SoundtrackName")) "good" else "dead"
+                    "application/json" to
+                        """{"tracks":[{"id":"$key","title":"My Song","artist":"Asha","duration":224,"format":"flac"}]}""".toByteArray()
+                }
+                path.contains("/stream/good") -> "audio/flac" to flac
+                else -> null
+            }
+        }.use { server ->
+            val source = AddonSource(ProviderSettings(SourceType.Addon, name = "Fixture",
+                endpoint = server.url + "/manifest.json", allowInsecureLocal = true), folder.root)
+            val track = song.copy(album = MediaMetadata.Album("album", "SoundtrackName"))
+            assertNotNull(source.lookup(track) { true })
+            assertEquals(1, server.paths.count { it.contains("/stream/dead") })
+            assertEquals("good", VerifiedRecordings(folder.root).read(Recording.of(track)))
+        }
+    }
+
     @Test fun staleAddonIdFallsBackToFreshSearch() = runBlocking {
         Local { path ->
             when {

@@ -74,6 +74,8 @@ import com.shiny.music.playback.queues.YouTubeQueue
 import com.shiny.music.ui.component.DefaultDialog
 import com.shiny.music.ui.component.ListDialog
 import com.shiny.music.ui.component.Material3MenuGroup
+import com.shiny.music.ui.liquid.sessions.playInNewSession
+import com.shiny.music.ui.liquid.sessions.playInNewSessionItem
 import com.shiny.music.utils.rememberPreference
 import com.shiny.music.ui.component.Material3MenuItemData
 import com.shiny.music.ui.component.NewAction
@@ -466,6 +468,12 @@ val isPinned by database.speedDialDao.isPinned(playlist.id).collectAsState(initi
                             onDismiss()
                         }
                     ),
+                    playlist.playEndpoint?.let { playEndpoint ->
+                        playInNewSessionItem {
+                            playerConnection.playInNewSession(YouTubeQueue(playEndpoint), playlist.title)
+                            onDismiss()
+                        }
+                    },
                     Material3MenuItemData(
                         title = { Text(text = stringResource(R.string.add_to_playlist)) },
                         description = { Text(text = stringResource(R.string.add_to_playlist_desc)) },

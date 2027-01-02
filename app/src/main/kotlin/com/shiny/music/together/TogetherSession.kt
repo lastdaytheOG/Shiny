@@ -1210,6 +1210,7 @@ class TogetherSession @Inject constructor(
         if (savedRepeat == null) savedRepeat = player.repeatMode
         if (savedShuffle == null) savedShuffle = player.shuffleModeEnabled
         if (ownQueue == null) {
+            connection.service.sessions.control.keepPlace()
             ownQueue = OwnQueue(
                 items = List(player.mediaItemCount) { player.getMediaItemAt(it) },
                 index = player.currentMediaItemIndex,
@@ -1308,7 +1309,8 @@ class TogetherSession @Inject constructor(
         val playback = room.playback
         val track = playback?.track
         stopFollowing(pause = false)
-        connection.service.leaveSourceQueue()
+        connection.service.takeOverQueue()
+        connection.service.sessions.control.onQueueAdopted()
         val onIt = wasFollowing && track != null && player.currentMediaItem?.mediaId == track.id
         val aheadOfIt = wasFollowing && player.currentMediaItem?.mediaId in room.queue.map { it.track.id }
         if (!onIt && !aheadOfIt) {

@@ -6,10 +6,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -110,6 +112,71 @@ class AddonSourceTest {
 
         val wrongDuration = sampleMp4("alac", rate = 44_100, bits = 16, durationSec = 200)
         assertNull(FlacInfo.alacFromMp4Prefix(wrongDuration, 268))
+    }
+
+    private fun mp4Box(type: String, payload: ByteArray) =
+        ByteBuffer.allocate(8 + payload.size).putInt(8 + payload.size).put(type.toByteArray()).put(payload).array()
+
+    private fun splitMp4(): Pair<ByteArray, ByteArray> {
+        val whole = sampleMp4("alac", rate = 44_100, bits = 16, durationSec = 268)
+        val head = ByteBuffer.wrap(whole).int
+        return whole.copyOf(head) to whole.copyOfRange(head, whole.size)
+    }
+
+    @Test fun alacIndexAfterTheAudioIsFound() {
+        val (ftyp, moov) = splitMp4()
+        val audio = mp4Box("mdat", ByteArray(300_000))
+        val file = ftyp + audio + moov
+        val head = file.copyOf(98_304)
+        assertNull(FlacInfo.alacFromMp4Prefix(head, 268))
+        val at = FlacInfo.lateMp4Index(head, file.size.toLong())
+        assertEquals((ftyp.size + audio.size).toLong(), at)
+        assertEquals("ALAC", FlacInfo.alacFromLateIndex(head, moov, 268)?.codec)
+        assertNull(FlacInfo.alacFromLateIndex(head, moov, 200))
+        assertNull(FlacInfo.lateMp4Index(head, head.size.toLong()))
+        assertNull(FlacInfo.lateMp4Index(ftyp + moov + audio, file.size.toLong()))
+    }
+
+    @Test fun alacWithALargeCoverIsReadBeforeTheWholeIndexArrives() {
+        val (ftyp, moov) = splitMp4()
+        val index = mp4Box("moov", moov.copyOfRange(8, moov.size) + mp4Box("udta", ByteArray(900_000)))
+        val head = (ftyp + index).copyOf(98_304)
+        assertEquals(44_100, FlacInfo.alacFromMp4Prefix(head, 268)?.rate)
+    }
+
+    @Test fun addonAlacWithItsIndexAtTheEndIsAccepted() {
+        val (ftyp, moov) = splitMp4()
+        val file = ftyp + mp4Box("mdat", ByteArray(300_000)) + moov
+        val ranges = java.util.Collections.synchronizedList(mutableListOf<String>())
+        java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1")).use { server ->
+            kotlin.concurrent.thread(isDaemon = true) {
+                while (true) {
+                    val socket = runCatching { server.accept() }.getOrNull() ?: break
+                    socket.use {
+                        val input = it.getInputStream().bufferedReader()
+                        val range = generateSequence { input.readLine()?.takeIf(String::isNotEmpty) }.toList()
+                            .first { line -> line.startsWith("Range:", true) }.substringAfter("bytes=")
+                        ranges += range
+                        val (from, to) = range.split('-').map(String::toInt)
+                        it.getOutputStream().write(("HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Type: audio/mp4\r\n" +
+                            "Content-Range: bytes $from-${minOf(to, file.lastIndex)}/${file.size}\r\n" +
+                            "Content-Length: ${minOf(to, file.lastIndex) - from + 1}\r\n\r\n").toByteArray() +
+                            file.copyOfRange(from, minOf(to, file.lastIndex) + 1))
+                    }
+                }
+            }
+            val url = "http://127.0.0.1:${server.localPort}/stream/1".toHttpUrl()
+            var opened = 0
+            val audio = kotlinx.coroutines.runBlocking(MatchOpening { opened++ }) {
+                FlacHttp.prepareAddonStream(url, 268, "Test", url, allowInsecureLocal = true)
+            }
+            assertEquals("ALAC", audio.codec)
+            assertEquals(file.size.toLong(), audio.length)
+            assertEquals((file.size - moov.size).toLong(), audio.indexAt)
+            assertTrue(moov.contentEquals(audio.index!!))
+            assertEquals(listOf("0-98303", "${audio.indexAt}-${file.lastIndex}"), ranges.toList())
+            assertEquals(1, opened)
+        }
     }
 
     @Test fun manifestParserReadsFlagsResourcesAndSettings() {
@@ -416,6 +483,22 @@ class AddonSourceTest {
         results.forEachIndexed { idx, out ->
             assertTrue(out.contains("Track${idx + 1}"))
         }
+    }
+
+    @Test fun modulesOpeningAndClosingTogetherAllAnswer() = runBlocking {
+        val script = "module.exports = { async searchTracks(q, limit) { return [{ id: String(limit), title: q }]; } }"
+        val failures = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        coroutineScope {
+            repeat(3) { lane ->
+                launch(Dispatchers.Default) {
+                    repeat(1_500) { i ->
+                        runCatching { JsModuleSandbox.invokeSearch(script, "Track$lane-$i", i, emptyMap(), false, null) }
+                            .onFailure { failures += it.message.orEmpty() }
+                    }
+                }
+            }
+        }
+        assertEquals(emptyList<String>(), failures.toList())
     }
 
     @Test fun pinnedPrioritySourceGetsHeadStartAndUnusableSourceIsSkippedWithoutMissCache() = runBlocking {

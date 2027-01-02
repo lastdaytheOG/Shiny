@@ -3,22 +3,31 @@ package com.shiny.music.ui.liquid.screens
 import com.shiny.music.models.toMediaMetadata
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.semantics.Role
+import com.shiny.music.constants.DataSaverEnabledKey
+import com.shiny.music.ui.liquid.artworkMotion
+import com.shiny.music.ui.liquid.artworkHue
+import com.shiny.music.ui.liquid.rememberArtworkPalette
+import com.shiny.music.ui.liquid.rememberArtworkTones
+import com.shiny.music.ui.liquid.NeutralTones
+import com.shiny.music.ui.liquid.library.LocalLibraryLighting
+import com.shiny.music.ui.liquid.library.rememberLibraryLighting
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.FilterList
+import com.shiny.music.ui.liquid.library.LibrarySearchField
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
-import coil3.compose.AsyncImage
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.unit.Dp
 import com.shiny.music.ui.liquid.prewarmOnTouch
 import com.shiny.music.ui.liquid.ExplicitBadge
-import com.shiny.music.ui.liquid.library.libraryPalette
 import com.shiny.music.ui.liquid.library.libraryReveal
-import com.shiny.music.ui.liquid.library.LoadingDots
-import com.shiny.music.ui.liquid.library.LibraryEmptyLine
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
@@ -30,19 +39,10 @@ import com.music.innertube.models.PlaylistItem
 import com.shiny.music.ui.liquid.library.LibraryScaffold
 import com.shiny.music.ui.liquid.library.LibraryAvatar
 import com.shiny.music.ui.liquid.library.LibraryChips
-import com.shiny.music.ui.liquid.library.LibraryRule
-import com.shiny.music.viewmodels.coverKey
 import com.music.innertube.utils.parseCookieString
 import com.shiny.music.constants.InnerTubeCookieKey
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.sp
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,7 +54,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -86,6 +85,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.alpha
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -93,12 +93,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -114,7 +112,6 @@ import com.music.innertube.models.ArtistItem
 import com.music.innertube.models.SongItem
 import com.music.innertube.models.WatchEndpoint
 import com.music.innertube.models.YTItem
-import com.music.innertube.pages.MoodAndGenres
 import com.music.innertube.utils.YouTubeUrlParser
 import com.shiny.music.LocalDatabase
 import com.shiny.music.R
@@ -129,20 +126,12 @@ import com.shiny.music.playback.queues.YouTubeQueue
 import com.shiny.music.search.SearchKind
 import com.shiny.music.search.SearchShelf
 import com.shiny.music.search.searchKind
-import com.shiny.music.ui.liquid.ActivityIndicator
 import com.shiny.music.ui.liquid.Artwork
 import com.shiny.music.ui.liquid.EmptyState
-import com.shiny.music.ui.liquid.Hairline
-import com.shiny.music.ui.liquid.LargeTitlePage
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidActions
-import com.shiny.music.ui.liquid.LiquidBackButton
-import com.shiny.music.ui.liquid.LiquidSearchField
 import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.PageMargin
-import com.shiny.music.ui.liquid.ScopeCapsule
-import com.shiny.music.ui.liquid.SectionHeader
-import com.shiny.music.ui.liquid.ShelfGap
 import com.shiny.music.ui.liquid.SongRow
 import com.shiny.music.ui.liquid.rememberLiquidActions
 import com.shiny.music.ui.liquid.rememberRowHighlight
@@ -153,13 +142,12 @@ import com.shiny.music.utils.rememberPreference
 import com.shiny.music.viewmodels.LocalFilter
 import com.shiny.music.viewmodels.LocalSearchResult
 import com.shiny.music.viewmodels.LocalSearchViewModel
-import com.shiny.music.viewmodels.MoodAndGenresViewModel
 import com.shiny.music.viewmodels.OnlineSearchSuggestionViewModel
 import com.shiny.music.viewmodels.OnlineSearchViewModel
 import com.shiny.music.viewmodels.SearchSuggestionViewState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.net.URLEncoder
+import com.shiny.music.viewmodels.SearchScope
 
 /**
  * Where a search looks.
@@ -172,7 +160,17 @@ internal val LocalRecentArt = androidx.compose.runtime.staticCompositionLocalOf 
     androidx.compose.runtime.mutableStateMapOf<String, Pair<String?, Boolean>>()
 }
 
-private enum class SearchScope { All, Catalogue, Library }
+private data class Marks(val saved: Set<String>, val offline: Set<String>)
+private val LocalMarks = androidx.compose.runtime.compositionLocalOf { Marks(emptySet(), emptySet()) }
+
+@Composable
+private fun searchMarks(): Marks {
+    val db = LocalDatabase.current
+    val saved by remember(db) { db.librarySongIds() }.collectAsState(initial = emptyList())
+    val offline by remember(db) { db.downloadedSongIdsForSearch() }.collectAsState(initial = emptyList())
+    return remember(saved, offline) { Marks(saved.toHashSet(), offline.toHashSet()) }
+}
+
 
 /**
  * Search: find something fast, or find something to look for.
@@ -187,7 +185,7 @@ fun LiquidSearchScreen(
     navController: NavController,
     suggestionViewModel: OnlineSearchSuggestionViewModel = hiltViewModel(),
     localViewModel: LocalSearchViewModel = hiltViewModel(),
-    browseViewModel: MoodAndGenresViewModel = hiltViewModel(),
+    discover: com.shiny.music.viewmodels.DiscoverViewModel = hiltViewModel(),
     accountImageUrl: String? = null,
 ) {
     val actions = rememberLiquidActions(navController) ?: return
@@ -201,21 +199,33 @@ fun LiquidSearchScreen(
 
     var query by rememberSaveable { mutableStateOf("") }
 
-    var searchScope by rememberSaveable { mutableStateOf(SearchScope.All) }
+    var preferredScope by rememberSaveable { mutableStateOf(SearchScope.All) }
+    val offline = com.shiny.music.ui.liquid.LocalOffline.current
+    val searchScope = if (offline == null) preferredScope else SearchScope.Library
     val pauseHistory by rememberPreference(PauseSearchHistoryKey, false)
     val viewState by suggestionViewModel.viewState.collectAsState()
     val local by localViewModel.result.collectAsState()
-    val browseGroups by browseViewModel.moodAndGenres.collectAsState()
-    val browseFailed by browseViewModel.failed.collectAsState()
+    val charts by discover.charts.collectAsState()
     val recentArt = LocalRecentArt.current
     LaunchedEffect(pauseHistory) { if (pauseHistory) recentArt.clear() }
 
-    LaunchedEffect(query) {
-        suggestionViewModel.query.value = query
-        localViewModel.query.value = query
+    LaunchedEffect(query, searchScope) {
+        suggestionViewModel.query.value = if (searchScope == SearchScope.Library) "" else query
+        localViewModel.query.value = if (!searchScope.local) "" else query
     }
     LaunchedEffect(searchScope) {
         localViewModel.wide.value = searchScope == SearchScope.Library
+    }
+
+    val preview = LocalSearchPreview.current
+    var previous by remember(searchScope) { mutableStateOf<SearchSuggestionViewState?>(null) }
+    val pending = searchScope.online && (viewState.term != query || viewState.loading)
+    val retained = previous?.takeIf { pending && relatedSearch(it.term, query) }
+    val visibleSuggestions = if (pending) retained ?: SearchSuggestionViewState(loading = true) else viewState
+    LaunchedEffect(query, viewState, searchScope) {
+        if (query.isBlank() || searchScope == SearchScope.Library) previous = null
+        else if (!pending) previous = viewState.takeIf { !it.failed && it.items.isNotEmpty() }
+        else if (retained == null) previous = null
     }
 
     val submit: (String) -> Unit = { text ->
@@ -223,12 +233,16 @@ fun LiquidSearchScreen(
         if (q.isNotEmpty()) {
             focusManager.clearFocus()
             keyboard?.hide()
-            when (val parsed = YouTubeUrlParser.parse(q)) {
+            when (val parsed = if (searchScope == SearchScope.Library) null else YouTubeUrlParser.parse(q)) {
                 is YouTubeUrlParser.ParsedUrl.Video ->
                     actions.playerConnection.playQueue(YouTubeQueue(WatchEndpoint(videoId = parsed.id)))
 
                 is YouTubeUrlParser.ParsedUrl.Artist -> navController.navigate("artist/${parsed.id}")
-                null -> navController.navigate("search/${URLEncoder.encode(q, "UTF-8")}")
+                null -> {
+                    val exact = viewState.term == q && !viewState.loading && searchScope.online
+                    preview.submit(q, if (exact) viewState.items else emptyList())
+                    navController.navigate(searchScope.route(q))
+                }
             }
             if (!pauseHistory) {
                 scope.launch(Dispatchers.IO) { database.query { insert(SearchHistory(query = q)) } }
@@ -251,12 +265,16 @@ fun LiquidSearchScreen(
     val engaged = active || typing
     val reveal = remember { Animatable(1f) }
     val seen = remember { booleanArrayOf(engaged) }
-    LaunchedEffect(engaged) {
+    val motion = artworkMotion()
+    LaunchedEffect(engaged, motion) {
+        if (!motion) reveal.snapTo(1f)
         if (seen[0] == engaged) return@LaunchedEffect
         seen[0] = engaged
         listState.scrollToItem(0)
-        reveal.snapTo(0f)
-        reveal.animateTo(1f, tween(190))
+        if (motion) {
+            reveal.snapTo(0f)
+            reveal.animateTo(1f, tween(190))
+        }
     }
     val progress = { reveal.value }
 
@@ -266,86 +284,103 @@ fun LiquidSearchScreen(
         focusManager.clearFocus()
     }
 
-    LibraryScaffold(
-        title = stringResource(R.string.liquid_search),
-        state = listState,
-        query = query,
-        onQueryChange = { query = it },
-        placeholder = stringResource(R.string.liquid_search_placeholder),
-        onSearch = submit,
-        scrollToTopSignal = navController,
-        collapsed = engaged,
-        fieldModifier = Modifier.onGloballyPositioned { coordinates -> searchFlight?.field = coordinates.boundsInWindow() },
-        compactSearch = true,
-        focusRequester = focusRequester,
-        onFieldFocus = { if (it) active = true },
-        avatar = if (engaged) null else ({
-            LibraryAvatar(
-                imageUrl = if (loggedIn) accountImageUrl else null,
-                onClick = { navController.navigate("hub") },
-            )
-        }),
-        fieldLeading = if (engaged) {
-            {
-                RowGlyph(Icons.AutoMirrored.Rounded.ArrowBack, size = 20.dp) {
-                    query = ""
-                    active = false
-                    focusManager.clearFocus()
-                    keyboard?.hide()
+    val saver by rememberPreference(DataSaverEnabledKey, false)
+    val lastCover = if (pauseHistory || typing) null else viewState.history.firstOrNull()?.let { recentArt[it.query]?.first }
+    if (!engaged && !saver && searchScope.online) {
+        androidx.compose.runtime.DisposableEffect(discover) {
+            val viewer = Any()
+            discover.setVisible(viewer, true)
+            onDispose { discover.setVisible(viewer, false) }
+        }
+    }
+    val lighting = rememberLibraryLighting(lastCover ?: charts?.songs?.entries?.firstOrNull()?.artwork, saver || engaged)
+    CompositionLocalProvider(LocalLibraryLighting provides lighting, LocalMarks provides searchMarks()) {
+        LibraryScaffold(
+            title = stringResource(R.string.liquid_search),
+            state = listState,
+            query = query,
+            onQueryChange = { query = it },
+            placeholder = stringResource(R.string.liquid_search_placeholder),
+            onSearch = submit,
+            scrollToTopSignal = navController,
+            collapsed = engaged,
+            fieldModifier = Modifier.onGloballyPositioned { coordinates -> searchFlight?.field = coordinates.boundsInWindow() },
+            compactSearch = true,
+            focusRequester = focusRequester,
+            onFieldFocus = { if (it) active = true },
+            avatar = if (engaged) null else ({
+                LibraryAvatar(
+                    imageUrl = if (loggedIn) accountImageUrl else null,
+                    onClick = { navController.navigate("hub") },
+                )
+            }),
+            fieldLeading = if (engaged) {
+                {
+                    RowGlyph(Icons.AutoMirrored.Rounded.ArrowBack, size = 20.dp) {
+                        query = ""
+                        active = false
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                    }
                 }
+            } else {
+                null
+            },
+            fieldTrailing = {
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { navController.navigate("recognition") },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Mic, stringResource(R.string.recognition), tint = Liquid.colors.secondaryLabel, modifier = Modifier.size(20.dp))
+                }
+            },
+        ) {
+            when {
+                typing -> typeaheadContent(
+                    query = query,
+                    searchScope = searchScope,
+                    onScope = { preferredScope = it; listState.requestScrollToItem(0) },
+                    viewState = visibleSuggestions,
+                    pending = pending,
+                    retry = suggestionViewModel::retry,
+                    local = local,
+                    actions = actions,
+                    activeId = mediaMetadata?.id,
+                    isPlaying = isPlaying,
+                    onSubmit = submit,
+                    onFill = { query = it },
+                    reveal = progress,
+                )
+                active && !pauseHistory && viewState.history.isNotEmpty() -> historyContent(
+                    history = viewState.history,
+                    reveal = progress,
+                    onSubmit = submit,
+                    onFill = { query = it },
+                    onDelete = { h -> recentArt.remove(h.query); scope.launch(Dispatchers.IO) { database.query { delete(h) } } },
+                    onClear = { recentArt.clear(); scope.launch(Dispatchers.IO) { database.query { clearSearchHistory() } } },
+                )
+                offline != null -> item("offline_library") {
+                    if (offline.songs.isEmpty()) {
+                        if (offline.ready) com.shiny.music.ui.liquid.home.QuietStart(false)
+                    } else com.shiny.music.ui.liquid.home.LibrarySongShelf(
+                        "Available offline", offline.songs.take(16), "offline_music",
+                        Icons.Rounded.DownloadDone, mediaMetadata?.id, actions)
+                }
+                else -> restingContent(
+                    history = if (pauseHistory) emptyList() else viewState.history,
+                    trends = if (searchScope == SearchScope.Library) emptyList() else charts?.songs?.entries.orEmpty().take(5),
+                    artistQueries = viewState.history.filter { recentArt[it.query]?.second == true }.take(6),
+                    onSubmit = submit,
+                    onDeleteHistory = { h -> recentArt.remove(h.query); scope.launch(Dispatchers.IO) { database.query { delete(h) } } },
+                    onClearHistory = { recentArt.clear(); scope.launch(Dispatchers.IO) { database.query { clearSearchHistory() } } },
+                    onBrowse = { navController.navigate("mood_and_genres") },
+                )
             }
-        } else {
-            null
-        },
-        fieldTrailing = {
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .combinedClickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { navController.navigate("recognition") },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.Mic, stringResource(R.string.recognition), tint = Liquid.colors.secondaryLabel, modifier = Modifier.size(20.dp))
-            }
-        },
-    ) {
-        when {
-            typing -> typeaheadContent(
-                query = query,
-                searchScope = searchScope,
-                onScope = { searchScope = it; listState.requestScrollToItem(0) },
-                viewState = if (viewState.term == query) viewState else SearchSuggestionViewState(loading = true),
-                retry = suggestionViewModel::retry,
-                local = local,
-                actions = actions,
-                activeId = mediaMetadata?.id,
-                isPlaying = isPlaying,
-                onSubmit = submit,
-                onFill = { query = it },
-                reveal = progress,
-            )
-            active && !pauseHistory && viewState.history.isNotEmpty() -> historyContent(
-                history = viewState.history,
-                reveal = progress,
-                onSubmit = submit,
-                onFill = { query = it },
-                onDelete = { h -> recentArt.remove(h.query); scope.launch(Dispatchers.IO) { database.query { delete(h) } } },
-                onClear = { recentArt.clear(); scope.launch(Dispatchers.IO) { database.query { clearSearchHistory() } } },
-            )
-            else -> restingContent(
-                history = if (pauseHistory) emptyList() else viewState.history,
-                browseGroups = browseGroups,
-                browseFailed = browseFailed,
-                covers = browseViewModel.covers,
-                onCovers = browseViewModel::requestCovers,
-                onSubmit = submit,
-                onDeleteHistory = { h -> recentArt.remove(h.query); scope.launch(Dispatchers.IO) { database.query { delete(h) } } },
-                onClearHistory = { recentArt.clear(); scope.launch(Dispatchers.IO) { database.query { clearSearchHistory() } } },
-                onBrowse = { navController.navigate("youtube_browse/${it.endpoint.browseId}?params=${it.endpoint.params}") },
-                onRetryBrowse = browseViewModel::load,
-            )
         }
     }
 }
@@ -392,16 +427,15 @@ private fun LazyListScope.historyContent(
 /** Recent searches, then the catalogue to browse. Two sections, each earning its place. */
 private fun LazyListScope.restingContent(
     history: List<SearchHistory>,
-    browseGroups: List<MoodAndGenres>?,
-    browseFailed: Boolean,
-    covers: Map<String, List<String>>,
-    onCovers: (String, String?) -> Unit,
+    trends: List<com.shiny.music.discover.ChartEntry>,
+    artistQueries: List<SearchHistory>,
     onSubmit: (String) -> Unit,
     onDeleteHistory: (SearchHistory) -> Unit,
     onClearHistory: () -> Unit,
-    onBrowse: (MoodAndGenres.Item) -> Unit,
-    onRetryBrowse: () -> Unit,
+    onBrowse: () -> Unit,
 ) {
+    item("moods") { BrowseMoodsLink(onBrowse) }
+    val otherHistory = history.filterNot { it in artistQueries }
     if (history.isNotEmpty()) {
         item("recent_strip") {
             val database = LocalDatabase.current
@@ -410,8 +444,8 @@ private fun LazyListScope.restingContent(
                 Text(stringResource(R.string.liquid_clear), color = Liquid.colors.secondaryLabel,
                     modifier = Modifier.clickable(onClick = onClearHistory).padding(vertical = 12.dp))
             })
-            LazyRow(contentPadding = PaddingValues(horizontal = PageMargin), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(history.take(10), key = { it.id }) { entry ->
+            if (otherHistory.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = PageMargin), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(otherHistory.take(10), key = { it.id }) { entry ->
                     val art by produceState<Pair<String?, Boolean>?>(recentArt[entry.query], entry.query, recentArt[entry.query]) {
                         val cached = recentArt[entry.query]
                         if (cached != null) {
@@ -423,11 +457,11 @@ private fun LazyListScope.restingContent(
                         value = (artist?.thumbnailUrl ?: song?.thumbnailUrl) to (artist != null)
                     }
                     val press = remember { MutableInteractionSource() }
-                    Column(Modifier.width(86.dp).pressScale(press, 0.97f).combinedClickable(
+                    Column(Modifier.width(104.dp).pressScale(press, 0.97f).combinedClickable(
                         interactionSource = press, indication = null,
                         onClick = { onSubmit(entry.query) }, onLongClick = { onDeleteHistory(entry) },
                     ), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Artwork(art?.first, Modifier.size(84.dp),
+                        Artwork(art?.first?.resize(320, 320), Modifier.size(104.dp),
                             shape = if (art?.second == true) CircleShape else RoundedCornerShape(16.dp),
                             dissolve = true, placeholderContent = {
                                 Text(entry.query.take(1).uppercase(), Modifier.align(Alignment.Center), color = Liquid.colors.secondaryLabel, fontSize = 26.sp)
@@ -440,60 +474,46 @@ private fun LazyListScope.restingContent(
             Spacer(Modifier.height(16.dp))
         }
     }
-    val groups = browseGroups
-    when {
-        !groups.isNullOrEmpty() -> groups.forEachIndexed { groupIndex, group ->
-            item(key = "browse_header_${group.title}") { MoodSectionTitle(group.title) }
-            val categories = group.items.distinctBy { it.title }
-            val featured = if (groupIndex == 0) categories.firstOrNull() else null
-            if (featured != null) item("featured_mood") {
-                val key = coverKey(featured.endpoint.browseId, featured.endpoint.params)
-                LaunchedEffect(key) { onCovers(featured.endpoint.browseId, featured.endpoint.params) }
-                MoodCard(featured.title, Color(featured.stripeColor), covers[key].orEmpty(),
-                    { onBrowse(featured) }, Modifier.padding(horizontal = PageMargin).padding(bottom = 12.dp).fillMaxWidth(), true)
-            }
-            items(
-                categories.drop(if (featured != null) 1 else 0).chunked(2),
-                key = { "bg_${group.title}_${it.first().title}" },
-            ) { row ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = PageMargin)
-                        .padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    row.forEach { item ->
-                        val key = coverKey(item.endpoint.browseId, item.endpoint.params)
-                        LaunchedEffect(key) { onCovers(item.endpoint.browseId, item.endpoint.params) }
-                        MoodCard(
-                            title = item.title,
-                            color = Color(item.stripeColor),
-                            covers = covers[key].orEmpty(),
-                            onClick = { onBrowse(item) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-
+    if (artistQueries.isNotEmpty()) item("recent_artists") {
+        SearchHeader(stringResource(R.string.search_recent_artists))
+        val art = LocalRecentArt.current
+        LazyRow(contentPadding = PaddingValues(horizontal = PageMargin), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            items(artistQueries, key = { it.id }) { entry ->
+                Column(Modifier.width(84.dp).combinedClickable(onClick = { onSubmit(entry.query) }, onLongClick = { onDeleteHistory(entry) }), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Artwork(art[entry.query]?.first?.resize(200, 200), Modifier.size(76.dp), shape = CircleShape)
+                    Text(entry.query, Modifier.padding(vertical = 8.dp), color = Liquid.colors.label,
+                        fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
-
-        // Offline, or YouTube could not be reached: say so once instead of spinning forever.
-        browseFailed || groups != null -> item(key = "browse_failed") {
-            EmptyState(
-                icon = Icons.Rounded.Search,
-                title = stringResource(R.string.liquid_search_start_title),
-                message = stringResource(R.string.liquid_browse_offline) + " " +
-                    stringResource(R.string.liquid_search_offline_body),
-                actionLabel = stringResource(R.string.retry),
-                onAction = onRetryBrowse,
-            )
+    }
+    if (trends.isNotEmpty()) {
+        item("trends") { SearchHeader(stringResource(R.string.search_chart_trends)) }
+        itemsIndexed(trends, key = { i, _ -> "trend_" + i }) { _, song ->
+            Row(Modifier.fillMaxWidth().clickable { onSubmit(song.title + " " + song.artist) }
+                .padding(horizontal = PageMargin, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(song.position.toString(), Modifier.width(26.dp), color = Liquid.colors.accent)
+                Artwork(song.artwork, Modifier.size(46.dp), shape = RoundedCornerShape(10.dp))
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(song.title, color = Liquid.colors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(song.artist, color = Liquid.colors.secondaryLabel, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Rounded.Search, null, tint = Liquid.colors.secondaryLabel, modifier = Modifier.size(18.dp))
+            }
         }
+    }
+}
 
-        else -> item(key = "browse_loading") {
-            Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { ActivityIndicator() }
-        }
+@Composable
+internal fun BrowseMoodsLink(open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = PageMargin, vertical = 8.dp)
+        .clip(RoundedCornerShape(16.dp)).background(Liquid.colors.accent.copy(alpha = .10f))
+        .clickable(onClick = open).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.LibraryMusic, null, tint = Liquid.colors.accent)
+        Text(stringResource(R.string.liquid_moods), Modifier.weight(1f).padding(horizontal = 12.dp),
+            color = Liquid.colors.label, fontWeight = FontWeight.SemiBold)
+        Icon(Icons.Rounded.ChevronRight, null, tint = Liquid.colors.secondaryLabel)
     }
 }
 
@@ -502,6 +522,7 @@ private fun LazyListScope.typeaheadContent(
     searchScope: SearchScope,
     onScope: (SearchScope) -> Unit,
     viewState: SearchSuggestionViewState,
+    pending: Boolean,
     retry: () -> Unit,
     local: LocalSearchResult,
     actions: LiquidActions,
@@ -512,7 +533,9 @@ private fun LazyListScope.typeaheadContent(
     reveal: () -> Float,
 ) {
     item(key = "scopes") {
-        LibraryChips(
+        if (com.shiny.music.ui.liquid.LocalOffline.current != null) {
+            Text("Available offline", color = Liquid.colors.accent, modifier = Modifier.padding(horizontal = PageMargin, vertical = 12.dp))
+        } else LibraryChips(
             labels = SearchScope.entries.map { s ->
                 when (s) {
                     SearchScope.All -> stringResource(R.string.liquid_search_scope_all)
@@ -526,7 +549,10 @@ private fun LazyListScope.typeaheadContent(
         )
     }
 
-    val wantsLibrary = searchScope != SearchScope.Catalogue
+    if (query.isNotBlank() && searchScope != SearchScope.Library) item(key = "sourceFinder") {
+        com.shiny.music.ui.liquid.player.ProviderFinder(query, onSubmit)
+    }
+    val wantsLibrary = searchScope.local
     val libraryHits = if (!wantsLibrary || local.query != query) {
         emptyList()
     } else {
@@ -539,8 +565,8 @@ private fun LazyListScope.typeaheadContent(
         searchScope == SearchScope.Library -> local.lyrics
         else -> local.lyrics.take(3)
     }
-    val online = searchScope != SearchScope.Library
-    val suggestions = if (online) viewState.suggestions.distinct().take(2) else emptyList()
+    val online = searchScope.online
+    val suggestions = if (online && !pending) viewState.suggestions.distinct().take(2) else emptyList()
     val topItems = if (online) viewState.items.distinctBy { it.id }
         .filterNot { hit -> shownLibrary.any { it.id == hit.id } } else emptyList()
     var first = true
@@ -549,10 +575,10 @@ private fun LazyListScope.typeaheadContent(
         val ruleAbove = !first
         item(key = "lib_header") {
             Spacer(Modifier.height(10.dp))
-            SearchHeader(stringResource(R.string.liquid_search_in_library), Modifier.libraryReveal(reveal, 2), ruleAbove = ruleAbove)
+            SearchHeader(stringResource(R.string.liquid_search_in_library), Modifier.libraryReveal(reveal, 2), ruleAbove = ruleAbove, library = true)
         }
-        items(shownLibrary, key = { "lib_${it.id}" }) { item ->
-            LocalSearchRow(item, actions, isActive = item.id == activeId, match = query, modifier = Modifier.animateItem(fadeInSpec = tween(150), placementSpec = null).libraryReveal(reveal, 3))
+        itemsIndexed(shownLibrary, key = { index, item -> "lib_${item.id}_$index" }) { _, item ->
+            LocalSearchRow(item, actions, isActive = item.id == activeId, match = query, modifier = (if (artworkMotion()) Modifier.animateItem(fadeInSpec = tween(150), placementSpec = null) else Modifier).libraryReveal(reveal, 3))
         }
         first = false
     }
@@ -561,10 +587,32 @@ private fun LazyListScope.typeaheadContent(
         val ruleAbove = !first
         item(key = "items_header") {
             Spacer(Modifier.height(10.dp))
-            SearchHeader(stringResource(R.string.liquid_top_result), Modifier.libraryReveal(reveal, 1), ruleAbove = ruleAbove)
+            Box {
+                SearchHeader(stringResource(R.string.liquid_top_result), Modifier.libraryReveal(reveal, 1), ruleAbove = ruleAbove)
+                if (pending) SearchPending(Modifier.align(Alignment.CenterEnd))
+            }
         }
-        items(topItems, key = { "i_${it.id}" }) { item ->
-            YouTubeResultRow(item, actions, isActive = item.id == activeId, artSize = 44.dp, rule = false, match = query, modifier = Modifier.animateItem(fadeInSpec = tween(150), placementSpec = null).libraryReveal(reveal, 2))
+        items(topItems.take(1), key = { "i_${it.id}" }) { item ->
+            YouTubeResultRow(
+                item, actions, isActive = item.id == activeId, rule = false, match = query,
+                enabled = !pending,
+                modifier = (if (artworkMotion()) Modifier.animateItem(fadeInSpec = tween(140), placementSpec = null, fadeOutSpec = null)
+                    else Modifier).libraryReveal(reveal, 2),
+            )
+        }
+        val groups = topItems.drop(1).groupBy { row ->
+            when (row) {
+                is SongItem -> if (row.searchKind().widePreview()) R.string.liquid_videos else R.string.songs
+                is ArtistItem -> R.string.artists
+                is AlbumItem -> R.string.albums
+                is PlaylistItem -> R.string.playlists
+            }
+        }
+        groups.forEach { (label, rows) ->
+            item("group_" + label) { SearchHeader(stringResource(label)) }
+            items(rows, key = { "i_" + it.id }) { item ->
+                YouTubeResultRow(item, actions, item.id == activeId, match = query, enabled = !pending)
+            }
         }
         first = false
     }
@@ -574,7 +622,7 @@ private fun LazyListScope.typeaheadContent(
             SearchHeader(stringResource(R.string.liquid_search_suggestions), Modifier.libraryReveal(reveal, 0), ruleAbove = false)
         }
         items(suggestions, key = { "sg_$it" }) { text ->
-            SuggestionPill(text = text, onClick = { onSubmit(text) }, onFill = { onFill(text) }, modifier = Modifier.libraryReveal(reveal, 1))
+            SuggestionPill(text = text, query = query, onClick = { onSubmit(text) }, onFill = { onFill(text) }, modifier = Modifier.libraryReveal(reveal, 1))
         }
         first = false
     }
@@ -586,7 +634,7 @@ private fun LazyListScope.typeaheadContent(
             SearchHeader(stringResource(R.string.liquid_search_in_lyrics), ruleAbove = ruleAbove)
         }
         items(lyricHits, key = { "ly_${it.id}" }) { song ->
-            LocalSearchRow(song, actions, isActive = song.id == activeId)
+            LocalSearchRow(song, actions, isActive = song.id == activeId, match = query, lyric = cachedLyricExcerpt(song.id, query))
         }
         first = false
     }
@@ -595,13 +643,7 @@ private fun LazyListScope.typeaheadContent(
         item("retry_online") { SearchRetry(retry) }
     } else if (first) {
         item(key = "waiting") {
-            Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-                if ((!online || !viewState.loading) && local.query == query) {
-                    Text(stringResource(R.string.liquid_no_results), color = Liquid.colors.secondaryLabel, fontSize = 13.sp)
-                } else {
-                    LoadingDots()
-                }
-            }
+            if ((!online || !viewState.loading) && local.query == query) SearchEmpty() else SearchSkeleton()
         }
     }
 }
@@ -611,6 +653,7 @@ private fun SearchHeader(
     title: String,
     modifier: Modifier = Modifier,
     ruleAbove: Boolean = true,
+    library: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Column(
@@ -622,16 +665,20 @@ private fun SearchHeader(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(1.dp)
-                    .background(libraryPalette().rule),
+                    .height(.5.dp)
+                    .background(Liquid.colors.panelSeparator),
             )
             Spacer(Modifier.height(18.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (library) {
+                Icon(Icons.Rounded.LibraryMusic, null, tint = Liquid.colors.accent, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+            }
             Text(
                 text = title,
                 color = Liquid.colors.label,
-                fontSize = 22.sp,
+                fontSize = if (library) 18.sp else 21.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.6).sp,
                 maxLines = 1,
@@ -654,6 +701,8 @@ private fun RowGlyph(icon: ImageVector, size: Dp = 16.dp, onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, stringResource(when (icon) {
+            Icons.Rounded.MoreVert -> R.string.search_row_actions
+            Icons.Rounded.FilterList -> R.string.search_within_loaded
             Icons.Rounded.Close -> R.string.search_delete
             Icons.Rounded.NorthWest -> R.string.search_fill
             else -> R.string.search_back
@@ -663,20 +712,24 @@ private fun RowGlyph(icon: ImageVector, size: Dp = 16.dp, onClick: () -> Unit) {
 
 // a suggestion sits on its own soft pill, the arrow drops it into the field to keep typing
 @Composable
-private fun SuggestionPill(text: String, onClick: () -> Unit, onFill: () -> Unit, modifier: Modifier = Modifier) {
+private fun SuggestionPill(text: String, query: String, onClick: () -> Unit, onFill: () -> Unit, modifier: Modifier = Modifier) {
     val interaction = remember { MutableInteractionSource() }
     Row(
         modifier
             .fillMaxWidth()
             .padding(horizontal = PageMargin, vertical = 4.dp)
             .pressScale(interaction, 0.98f)
-
+            .clip(CircleShape)
+            .background(Liquid.colors.quaternaryFill)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(vertical = 2.dp),
+            .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val colors = Liquid.colors
+        Icon(Icons.Rounded.Search, null, tint = colors.secondaryLabel, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
         Text(
-            text = text,
+            text = remember(text, query, colors.label) { highlightedMatch(text, query, colors.label) },
             color = Liquid.colors.label,
             fontSize = 15.sp,
             maxLines = 1,
@@ -728,31 +781,39 @@ private fun SearchResultRow(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     round: Boolean = false,
+    video: Boolean = false,
+    lyric: String? = null,
     active: Boolean = false,
     explicit: Boolean = false,
-    artSize: Dp = 46.dp,
+    artSize: Dp = 54.dp,
     rule: Boolean = true,
     songId: String? = null,
+    track: com.shiny.music.models.MediaMetadata? = null,
     albumId: String? = null,
+    enabled: Boolean = true,
     match: String = "",
 ) {
     val flight = LocalSearchFlight.current
     val press = remember { MutableInteractionSource() }
     val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
     val colors = Liquid.colors
+    val height = if (round) 62.dp else artSize
+    val width = if (video) height * (16f / 9f) else height
+    val shape = if (round) CircleShape else RoundedCornerShape(12.dp)
     val haptics = LocalHapticFeedback.current
     Column(modifier) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .prewarmOnTouch(songId)
+                .prewarmOnTouch(if (enabled) songId else null, track)
                 .pressScale(press, 0.985f)
                 .combinedClickable(
                     interactionSource = press,
                     indication = rememberRowHighlight(),
+                    enabled = enabled,
                     onClick = {
-                        if (albumId != null) flight?.start(albumId, artwork, bounds[0], SearchFlight.Target.Album)
-                        else if (!active) flight?.start(songId, artwork, bounds[0])
+                        if (albumId != null) flight?.start(albumId, artwork, bounds[0], SearchFlight.Target.Album, shape)
+                        else if (!active) flight?.start(songId, artwork, bounds[0], shape = shape)
                         onClick()
                     },
                     onLongClick = {
@@ -765,24 +826,18 @@ private fun SearchResultRow(
         ) {
             Artwork(
                 model = artwork,
-                shape = if (round) CircleShape else RoundedCornerShape(8.dp),
-                hairline = false,
-                modifier = Modifier.size(artSize).onGloballyPositioned { bounds[0] = it.boundsInWindow() },
+                shape = shape,
+                scaleCorners = !round,
+                modifier = Modifier.size(width, height).onGloballyPositioned { bounds[0] = it.boundsInWindow() },
             )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = remember(title, match) {
-                        androidx.compose.ui.text.buildAnnotatedString {
-                            append(title)
-                            val index = title.indexOf(match, ignoreCase = true)
-                            if (match.isNotBlank() && index >= 0) {
-                                addStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.ExtraBold), index, index + match.length)
-                            }
-                        }
+                    text = remember(title, match, active, colors) {
+                        highlightedMatch(title, match, if (active) colors.accent else colors.label)
                     },
                     color = if (active) colors.accent else colors.label,
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.3).sp,
                     maxLines = 1,
@@ -797,21 +852,37 @@ private fun SearchResultRow(
                         Text(
                             text = subtitle.orEmpty(),
                             color = colors.secondaryLabel,
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
+                if (lyric != null) {
+                    Text(
+                        text = remember(lyric, match, colors.label) { highlightedMatch(lyric, match, colors.label) },
+                        color = colors.secondaryLabel, style = LiquidTypography.footnote,
+                        modifier = Modifier.padding(top = 4.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+            if (songId != null) {
+                val marks = LocalMarks.current
+                if (songId in marks.offline || songId in marks.saved) {
+                    Icon(if (songId in marks.offline) Icons.Rounded.DownloadDone else Icons.Rounded.LibraryMusic,
+                        stringResource(if (songId in marks.offline) R.string.search_offline_mark else R.string.liquid_search_in_library),
+                        tint = colors.accent, modifier = Modifier.size(16.dp))
+                }
+            }
+            if (enabled) RowGlyph(Icons.Rounded.MoreVert, 20.dp, onLongClick)
         }
         if (rule) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = PageMargin)
-                    .height(1.dp)
-                    .background(libraryPalette().rule),
+                    .padding(start = PageMargin + width + 14.dp, end = PageMargin)
+                    .height(.5.dp)
+                    .background(Liquid.colors.panelSeparator),
             )
         }
     }
@@ -823,7 +894,11 @@ private fun clock(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds
 private fun ytSubtitle(item: YTItem): String {
     val dot = " · "
     return when (item) {
-        is SongItem -> listOfNotNull(item.artists.joinToString { it.name }.takeIf { it.isNotBlank() }, item.duration?.let(::clock)).joinToString(dot)
+        is SongItem -> listOfNotNull(stringResource(when (item.searchKind()) {
+            SearchKind.MusicVideo -> R.string.liquid_music_video
+            SearchKind.Video -> R.string.liquid_video
+            else -> R.string.liquid_song
+        }), item.artists.joinToString { it.name }.takeIf { it.isNotBlank() }, item.duration?.let(::clock)).joinToString(dot)
         is AlbumItem -> listOfNotNull(stringResource(R.string.liquid_album), item.artists?.joinToString { it.name }?.takeIf { it.isNotBlank() }).joinToString(dot)
         is ArtistItem -> stringResource(R.string.liquid_artist)
         is PlaylistItem -> listOfNotNull(stringResource(R.string.liquid_playlist), item.author?.name).joinToString(dot)
@@ -836,31 +911,37 @@ private fun YouTubeResultRow(
     actions: LiquidActions,
     isActive: Boolean,
     modifier: Modifier = Modifier,
-    artSize: Dp = 46.dp,
+    artSize: Dp = 54.dp,
     rule: Boolean = true,
     match: String = "",
+    enabled: Boolean = true,
 ) {
     SearchResultRow(
+        enabled = enabled,
         match = match,
         title = item.title,
         subtitle = ytSubtitle(item),
         artwork = item.thumbnail?.resize(240, 240),
         round = item is ArtistItem,
+        video = item.searchKind().widePreview(),
         active = isActive,
         explicit = item.explicit,
         artSize = artSize,
         rule = rule,
         songId = (item as? SongItem)?.id,
+        track = androidx.compose.runtime.remember(item) { (item as? SongItem)?.toMediaMetadata() },
         albumId = (item as? AlbumItem)?.id,
         onClick = { actions.open(item) },
         onLongClick = { actions.menu(item) },
-        modifier = modifier,
+        modifier = if (enabled) modifier else modifier.alpha(.58f),
     )
 }
 
 @Composable
-private fun LocalSearchRow(item: LocalItem, actions: LiquidActions, isActive: Boolean, modifier: Modifier = Modifier, rule: Boolean = false, match: String = "") {
+private fun LocalSearchRow(item: LocalItem, actions: LiquidActions, isActive: Boolean, modifier: Modifier = Modifier, rule: Boolean = false, match: String = "", lyric: String? = null) {
     SearchResultRow(
+        lyric = lyric,
+        video = item is Song && item.song.isVideo,
         match = match,
         title = item.title,
         subtitle = when (item) {
@@ -875,7 +956,7 @@ private fun LocalSearchRow(item: LocalItem, actions: LiquidActions, isActive: Bo
         },
         round = item is Artist,
         active = isActive,
-        artSize = 44.dp,
+        artSize = 54.dp,
         rule = rule,
         songId = (item as? Song)?.id,
         albumId = (item as? Album)?.id,
@@ -1029,6 +1110,9 @@ fun LiquidSearchResultScreen(
     val loggedIn = remember(cookie) { "SAPISID" in parseCookieString(cookie) }
     var field by rememberSaveable { mutableStateOf(viewModel.query) }
     val recentArt = LocalRecentArt.current
+    val preview = LocalSearchPreview.current
+    val previewRows = remember(viewModel) { preview.forQuery(viewModel.query) }
+    LaunchedEffect(viewModel) { preview.clear(viewModel.query) }
     val topHit = viewModel.summary?.top
     LaunchedEffect(topHit, pauseHistory) {
         if (!pauseHistory && topHit?.thumbnail != null) {
@@ -1037,7 +1121,19 @@ fun LiquidSearchResultScreen(
         }
     }
 
-    LaunchedEffect(viewModel.query) { localViewModel.query.value = viewModel.query }
+    val scopeName by viewModel.searchScope.collectAsState()
+    val offline = com.shiny.music.ui.liquid.LocalOffline.current
+    val searchScope = if (offline == null) SearchScope.from(scopeName) else SearchScope.Library
+    var expanded by remember { mutableStateOf(false) }
+    var filtering by rememberSaveable { mutableStateOf(false) }
+    var within by rememberSaveable { mutableStateOf("") }
+    val needle = within.trim()
+    LaunchedEffect(viewModel.query, searchScope) {
+        localViewModel.wide.value = searchScope == SearchScope.Library
+        localViewModel.query.value = if (!searchScope.local) "" else viewModel.query
+    }
+    val scopeLabels = listOf(stringResource(R.string.liquid_search_scope_all),
+        stringResource(R.string.search_shiny_online), stringResource(R.string.liquid_library))
 
     val scopes = listOf(
         Scope(stringResource(R.string.liquid_search_scope_all), null),
@@ -1049,7 +1145,8 @@ fun LiquidSearchResultScreen(
         Scope(stringResource(R.string.library_search_featured), YouTube.SearchFilter.FILTER_FEATURED_PLAYLIST),
     )
 
-    LaunchedEffect(listState, filter) {
+    LaunchedEffect(listState, filter, searchScope, needle) {
+        if (searchScope == SearchScope.Library || needle.isNotEmpty()) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
             .collect { last ->
                 val total = listState.layoutInfo.totalItemsCount
@@ -1063,125 +1160,255 @@ fun LiquidSearchResultScreen(
         if (q.isNotEmpty() && q != viewModel.query) {
             if (!pauseHistory) scope.launch(Dispatchers.IO) { database.query { insert(SearchHistory(query = q)) } }
             navController.popBackStack()
-            navController.navigate("search/${URLEncoder.encode(q, "UTF-8")}")
+            navController.navigate(searchScope.route(q))
         }
     }
 
-    LibraryScaffold(
-        title = stringResource(R.string.liquid_search),
-        state = listState,
-        query = field,
-        onQueryChange = { field = it },
-        placeholder = stringResource(R.string.liquid_search_placeholder),
-        onSearch = resubmit,
-        clearOnBack = false,
-        collapsed = true,
-        compactSearch = true,
-        fieldLeading = {
-            RowGlyph(Icons.AutoMirrored.Rounded.ArrowBack, size = 20.dp) { navController.navigateUp() }
-        },
-        below = {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-            ) {
-                LibraryChips(
-                    labels = scopes.map { it.label },
-                    selected = scopes.indexOfFirst { it.filter?.value == filter?.value }.coerceAtLeast(0),
-                    onSelect = { viewModel.filter.value = scopes[it].filter },
-                    modifier = Modifier.padding(horizontal = PageMargin),
-                )
-            }
-        },
-    ) {
-        if (filter == null) {
-            val libraryHits = listOf(LocalFilter.SONG, LocalFilter.ALBUM, LocalFilter.ARTIST, LocalFilter.PLAYLIST)
-                .flatMap { local.map[it].orEmpty() }
-                .take(4)
-            if (libraryHits.isNotEmpty()) {
-                item(key = "lib_header") { SearchHeader(stringResource(R.string.liquid_search_in_library), ruleAbove = false) }
-                items(libraryHits, key = { "lib_${it.id}" }) { item ->
-                    LocalSearchRow(item, actions, isActive = item.id == mediaMetadata?.id, rule = true)
-                }
-                item(key = "lib_gap") { Spacer(Modifier.height(18.dp)) }
-            }
-
-            val summary = viewModel.summary
-            val top = summary?.top
-            when {
-                viewModel.failed -> item("retry") { SearchRetry(viewModel::retry) }
-                summary == null -> item(key = "loading") {
-                    Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) { LoadingDots() }
-                }
-
-                top == null -> if (libraryHits.isEmpty()) {
-                    item(key = "empty") { LibraryEmptyLine(stringResource(R.string.liquid_no_results)) }
-                }
-
-                else -> {
-                    item(key = "top_header") {
-                        SearchHeader(stringResource(R.string.liquid_top_results), ruleAbove = libraryHits.isNotEmpty())
-                    }
-                    item(key = "top_card") {
-                        TopResultCard(top, actions, active = top.id == mediaMetadata?.id, playing = isPlaying)
-                        Spacer(Modifier.height(22.dp))
-                    }
-                    summary.sections.forEachIndexed { sectionIndex, section ->
-                        val rows = section.items.filter { it.id != top.id }
-                        if (rows.isNotEmpty()) {
-                            // A YouTube shelf can contain the same item more than once. Compose
-                            // requires LazyList keys to identify an occurrence, not just the item.
-                            item(key = "sum_header_${sectionIndex}_${section.shelf}") { SearchHeader(shelfTitle(section.shelf)) }
-                            itemsIndexed(rows, key = { itemIndex, item ->
-                                "sum_${sectionIndex}_${section.shelf}_${item.id.ifBlank { "t:${item.title}" }}_$itemIndex"
-                            }) { _, item ->
-                                YouTubeResultRow(item, actions, isActive = item.id == mediaMetadata?.id)
+    CompositionLocalProvider(LocalMarks provides searchMarks()) {
+        LibraryScaffold(
+            title = stringResource(R.string.liquid_search),
+            state = listState,
+            query = field,
+            onQueryChange = { field = it },
+            placeholder = stringResource(R.string.liquid_search_placeholder),
+            onSearch = resubmit,
+            clearOnBack = false,
+            collapsed = true,
+            compactSearch = true,
+            fieldLeading = {
+                RowGlyph(Icons.AutoMirrored.Rounded.ArrowBack, size = 20.dp) { navController.navigateUp() }
+            },
+            below = {
+                Row(Modifier.fillMaxWidth().padding(start = PageMargin), verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        if (offline != null) Text("Available offline", color = Liquid.colors.accent,
+                            modifier = Modifier.padding(vertical = 12.dp))
+                        else Text(scopeLabels[searchScope.ordinal] + " ▾", color = Liquid.colors.accent,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            modifier = Modifier.clickable { expanded = true }.padding(vertical = 12.dp, horizontal = 4.dp))
+                        androidx.compose.material3.DropdownMenu(expanded && offline == null, { expanded = false },
+                            containerColor = Liquid.colors.sheetBackground, shape = RoundedCornerShape(20.dp)) {
+                            SearchScope.entries.forEach { option ->
+                                androidx.compose.material3.DropdownMenuItem(text = { Text(scopeLabels[option.ordinal], color = if (option == searchScope) Liquid.colors.accent else Liquid.colors.label) }, onClick = {
+                                    expanded = false
+                                    viewModel.changeScope(option.name)
+                                    listState.requestScrollToItem(0)
+                                })
                             }
-                            item(key = "sum_gap_${sectionIndex}_${section.shelf}") { Spacer(Modifier.height(18.dp)) }
+                        }
+                    }
+                    Box(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                        if (searchScope.online) LibraryChips(
+                            labels = scopes.map { it.label },
+                            selected = scopes.indexOfFirst { it.filter?.value == filter?.value }.coerceAtLeast(0),
+                            onSelect = { viewModel.filter.value = scopes[it].filter; listState.requestScrollToItem(0) },
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    }
+                    RowGlyph(if (filtering) Icons.Rounded.Close else Icons.Rounded.FilterList, 20.dp) {
+                        filtering = !filtering
+                        within = ""
+                        listState.requestScrollToItem(0)
+                    }
+                }
+            },
+        ) {
+            if (filtering) item("within") {
+                LibrarySearchField(within, { within = it }, stringResource(R.string.search_within_loaded),
+                    Modifier.padding(horizontal = PageMargin, vertical = 8.dp))
+            }
+            val libraryOnly = searchScope == SearchScope.Library
+            val localReady = local.query == viewModel.query
+            val libraryHits = if (!searchScope.local || !localReady) emptyList() else
+                listOf(LocalFilter.SONG, LocalFilter.ALBUM, LocalFilter.ARTIST, LocalFilter.PLAYLIST)
+                    .flatMap { local.map[it].orEmpty() }
+                    .filter { it.title.contains(needle, true) || (it is Song && it.artists.any { a -> a.name.contains(needle, true) }) }
+                    .take(if (libraryOnly) Int.MAX_VALUE else 4)
+            if (!libraryOnly) viewModel.corrections[filter?.value.orEmpty()]?.takeIf {
+                it.isNotBlank() && !it.equals(viewModel.query, true)
+            }?.let { correction ->
+                item("correction") {
+                    Text(stringResource(R.string.search_correction_prompt, correction), color = Liquid.colors.accent,
+                        modifier = Modifier.fillMaxWidth().clickable { resubmit(correction) }.padding(horizontal = PageMargin, vertical = 12.dp))
+                }
+            }
+            if (filter == null || libraryOnly) {
+                if (libraryHits.isNotEmpty()) {
+                    item(key = "lib_header") { SearchHeader(stringResource(R.string.liquid_search_in_library), ruleAbove = false, library = true) }
+                    itemsIndexed(libraryHits, key = { index, item -> "lib_${item.id}_$index" }) { _, item ->
+                        LocalSearchRow(item, actions, isActive = item.id == mediaMetadata?.id, rule = true, match = viewModel.query)
+                    }
+                    item(key = "lib_gap") { Spacer(Modifier.height(18.dp)) }
+                }
+
+                if (libraryOnly) {
+                    val lyrics = if (localReady) local.lyrics.filter { it.title.contains(needle, true) } else emptyList()
+                    if (!localReady) item("local_loading") { SearchSkeleton() }
+                    else if (lyrics.isEmpty() && libraryHits.isEmpty()) item("local_empty") { SearchEmpty() }
+                    if (lyrics.isNotEmpty()) item("local_lyrics") { SearchHeader(stringResource(R.string.liquid_search_in_lyrics)) }
+                    items(lyrics, key = { "lyrics_" + it.id }) { song ->
+                        LocalSearchRow(song, actions, song.id == mediaMetadata?.id, match = viewModel.query,
+                            lyric = cachedLyricExcerpt(song.id, viewModel.query))
+                    }
+                    return@LibraryScaffold
+                }
+                val summary = viewModel.summary
+                val top = summary?.top
+                if (needle.isNotEmpty() && summary != null) {
+                    val matches = (listOfNotNull(top) + summary.sections.flatMap { it.items })
+                        .distinctBy { it.id }.filter { it.matchesWithin(needle) }
+                    if (matches.isEmpty() && libraryHits.isEmpty()) item("empty_matches") { SearchEmpty() }
+                    items(matches, key = { "match_" + it.id }) { row ->
+                        YouTubeResultRow(row, actions, row.id == mediaMetadata?.id, match = needle)
+                    }
+                    return@LibraryScaffold
+                }
+                when {
+                    viewModel.failed -> item("retry") { SearchRetry(viewModel::retry) }
+                    summary == null && previewRows.isNotEmpty() -> {
+                        item(key = "preview_heading") {
+                            Box {
+                                SearchHeader(stringResource(R.string.liquid_top_results), ruleAbove = libraryHits.isNotEmpty())
+                                SearchPending(Modifier.align(Alignment.CenterEnd))
+                            }
+                        }
+                        items(previewRows, key = { "preview_" + it.id }) { row ->
+                            YouTubeResultRow(row, actions, isActive = false, rule = false, enabled = false)
+                        }
+                    }
+                    summary == null -> item(key = "loading") {
+                        SearchSkeleton(featured = true)
+                    }
+
+                    top == null -> if (libraryHits.isEmpty()) {
+                        item(key = "empty") { SearchEmpty() }
+                    }
+
+                    else -> {
+                        item(key = "top_header") {
+                            SearchHeader(stringResource(R.string.liquid_top_results), ruleAbove = libraryHits.isNotEmpty())
+                        }
+                        item(key = "top_card") {
+                            TopResultCard(top, actions, active = top.id == mediaMetadata?.id, playing = isPlaying)
+                            Spacer(Modifier.height(22.dp))
+                        }
+                        summary.sections.forEachIndexed { sectionIndex, section ->
+                            val rows = section.items.filter { it.id != top.id }
+                            if (rows.isNotEmpty()) {
+                                // A YouTube shelf can contain the same item more than once. Compose
+                                // requires LazyList keys to identify an occurrence, not just the item.
+                                item(key = "sum_header_${sectionIndex}_${section.shelf}") { SearchHeader(shelfTitle(section.shelf)) }
+                                if (section.shelf.artworkShelf()) {
+                                    item(key = "sum_covers_$sectionIndex") {
+                                        SearchCoverShelf(rows, actions, viewModel.query)
+                                    }
+                                } else {
+                                    itemsIndexed(rows, key = { itemIndex, item ->
+                                        "sum_${sectionIndex}_${section.shelf}_${item.id}_$itemIndex"
+                                    }) { _, item ->
+                                        YouTubeResultRow(item, actions, isActive = item.id == mediaMetadata?.id, match = viewModel.query)
+                                    }
+                                }
+                                item(key = "sum_gap_${sectionIndex}_${section.shelf}") { Spacer(Modifier.height(18.dp)) }
+                            }
                         }
                     }
                 }
-            }
-        } else {
-            val page = viewModel.viewStateMap[filter?.value]
-            when {
-                viewModel.failed -> item("retry") { SearchRetry(viewModel::retry) }
-                page == null -> item(key = "loading_f") {
-                    Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) { LoadingDots() }
-                }
+            } else {
+                val page = viewModel.viewStateMap[filter?.value]
+                val shown = page?.items.orEmpty().let { rows -> if (needle.isEmpty()) rows else rows.filter { it.matchesWithin(needle) } }
+                when {
+                    viewModel.failed -> item("retry") { SearchRetry(viewModel::retry) }
+                    page == null -> item(key = "loading_f") {
+                        SearchSkeleton()
+                    }
 
-                page.items.isEmpty() -> item(key = "empty_f") { LibraryEmptyLine(stringResource(R.string.liquid_no_results)) }
+                    shown.isEmpty() -> item(key = "empty_f") { SearchEmpty() }
 
-                else -> items(page.items, key = { "f_${it.id}" }) { item ->
-                    YouTubeResultRow(item, actions, isActive = item.id == mediaMetadata?.id)
+                    else -> itemsIndexed(shown, key = { index, item -> "f_${item.id}_$index" }) { _, item ->
+                        YouTubeResultRow(item, actions, isActive = item.id == mediaMetadata?.id, match = viewModel.query)
+                    }
                 }
+                if (viewModel.moreFailed) item("more_retry") { SearchRetry { viewModel.loadMore(true) } }
             }
-            if (viewModel.moreFailed) item("more_retry") { SearchRetry { viewModel.loadMore(true) } }
         }
     }
 }
 
-// the likeliest match gets a card of its own, its cover blurred behind it
+private fun YTItem.matchesWithin(term: String): Boolean = title.contains(term, true) || when (this) {
+    is SongItem -> artists.any { it.name.contains(term, true) }
+    is AlbumItem -> artists?.any { it.name.contains(term, true) } == true
+    is PlaylistItem -> author?.name?.contains(term, true) == true
+    else -> false
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SearchCoverShelf(rows: List<YTItem>, actions: LiquidActions, query: String) {
+    val flight = LocalSearchFlight.current
+    val colors = Liquid.colors
+    val haptics = LocalHapticFeedback.current
+    val width = ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 60.dp) / 2.1f)
+        .coerceIn(134.dp, 174.dp)
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = PageMargin),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        itemsIndexed(rows, key = { index, item -> "${item.id}_$index" }) { _, item ->
+            val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
+            val press = remember { MutableInteractionSource() }
+            val cover = remember(item.thumbnail) { item.thumbnail?.resize(480, 480) }
+            val shape = RoundedCornerShape(16.dp)
+            Column(Modifier.width(width).pressScale(press, .965f)
+                .combinedClickable(
+                    interactionSource = press, indication = null, role = Role.Button,
+                    onClick = {
+                        if (item is AlbumItem) flight?.start(item.id, cover, bounds[0], SearchFlight.Target.Album, shape)
+                        actions.open(item)
+                    },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        actions.menu(item)
+                    },
+                )) {
+                Artwork(cover, Modifier.size(width).onGloballyPositioned { bounds[0] = it.boundsInWindow() },
+                    shape = shape, placeholder = Icons.Rounded.LibraryMusic)
+                Spacer(Modifier.height(9.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.explicit) ExplicitBadge(Modifier.padding(end = 4.dp))
+                    Text(remember(item.title, query, colors.label) { highlightedMatch(item.title, query, colors.label) },
+                        style = LiquidTypography.subheadline.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Text(ytSubtitle(item), color = colors.secondaryLabel, style = LiquidTypography.footnote,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TopResultCard(item: YTItem, actions: LiquidActions, active: Boolean, playing: Boolean) {
     val flight = LocalSearchFlight.current
     val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
+    val video = item.searchKind().widePreview()
+    val shape = if (item is ArtistItem) CircleShape else RoundedCornerShape(16.dp)
+    val cover = remember(item.thumbnail, video) {
+        item.thumbnail?.resize(if (video) 640 else 400, 400)
+    }
     val open = {
-        if (item is AlbumItem) flight?.start(item.id, item.thumbnail, bounds[0], SearchFlight.Target.Album)
-        if (!active && item is SongItem) flight?.start(item.id, item.thumbnail.resize(400, 400), bounds[0])
+        if (item is AlbumItem) flight?.start(item.id, cover, bounds[0], SearchFlight.Target.Album, shape)
+        if (!active && item is SongItem) flight?.start(item.id, cover, bounds[0], shape = shape)
         actions.open(item)
     }
     val interaction = remember { MutableInteractionSource() }
-    val elementBlur = com.shiny.music.ui.liquid.customize.CustomizeLook.elementBlur
-    val blur = remember(elementBlur) {
-        if (elementBlur && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            android.graphics.RenderEffect.createBlurEffect(70f, 70f, android.graphics.Shader.TileMode.CLAMP).asComposeRenderEffect()
-        } else {
-            null
-        }
-    }
+    val saver by rememberPreference(DataSaverEnabledKey, false)
+    val raw = if (saver) {
+        remember(cover) { cover?.let { com.shiny.music.ui.liquid.cachedArtworkTones(it) } ?: NeutralTones }
+    } else rememberArtworkTones(cover, NeutralTones)
+    val palette = rememberArtworkPalette(raw)
+    val tones = palette.tones
     val kind = when (item.searchKind()) {
         SearchKind.Song -> stringResource(R.string.liquid_song)
         SearchKind.MusicVideo -> stringResource(R.string.liquid_music_video)
@@ -1200,64 +1427,61 @@ private fun TopResultCard(item: YTItem, actions: LiquidActions, active: Boolean,
             .padding(horizontal = PageMargin)
             .fillMaxWidth()
             .pressScale(interaction, 0.98f)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Liquid.colors.raised(Color(0xFF151517)))
+            .clip(RoundedCornerShape(24.dp))
+            .drawWithCache {
+                val x = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) .19f else .81f
+                val glow = Brush.radialGradient(
+                    0f to tones.vivid, .68f to tones.accent, 1f to tones.deep,
+                    center = Offset(size.width * x, size.height * .18f), radius = size.width * .96f,
+                )
+                val shade = Brush.verticalGradient(
+                    0f to tones.deep.copy(alpha = .08f),
+                    .48f to tones.deep.copy(alpha = .35f),
+                    .65f to tones.deep.copy(alpha = .92f),
+                    1f to tones.deep,
+                    endY = minOf(size.height, 238.dp.toPx()),
+                )
+                onDrawBehind {
+                    drawRect(glow)
+                    drawRect(shade)
+                }
+            }
+            .border(.75.dp, palette.rule, RoundedCornerShape(24.dp))
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
+                role = Role.Button,
                 onClick = open,
                 onLongClick = { actions.menu(item) },
             ),
     ) {
-        if (item.thumbnail != null) {
-            AsyncImage(
-                model = item.thumbnail?.resize(256, 256),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        alpha = 0.55f
-                        renderEffect = blur
-                    },
-            )
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = 0.35f),
-                            0.55f to Color.Black.copy(alpha = 0.62f),
-                            1f to Color.Black.copy(alpha = 0.88f),
-                        ),
-                    ),
-            )
-        }
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(18.dp)) {
             Artwork(
-                model = item.thumbnail?.resize(400, 400),
-                shape = if (item is ArtistItem) CircleShape else RoundedCornerShape(10.dp),
-                hairline = false,
-                modifier = Modifier.size(108.dp).onGloballyPositioned { bounds[0] = it.boundsInWindow() },
+                model = cover, shape = shape, scaleCorners = item !is ArtistItem,
+                modifier = Modifier.size(if (video) 234.67.dp else 132.dp, 132.dp)
+                    .onGloballyPositioned { bounds[0] = it.boundsInWindow() },
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        text = item.title,
-                        color = Color.White,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.4).sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (item.explicit) ExplicitBadge(Modifier.padding(end = 6.dp), color = palette.metadata)
+                        Text(
+                            text = item.title,
+                            color = palette.title,
+                            fontSize = 21.sp, lineHeight = 25.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = detail,
-                        color = Color.White.copy(alpha = 0.62f),
-                        fontSize = 12.sp,
-                        maxLines = 1,
+                        color = palette.metadata,
+                        fontSize = 14.sp, lineHeight = 19.sp,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -1266,10 +1490,10 @@ private fun TopResultCard(item: YTItem, actions: LiquidActions, active: Boolean,
                     Spacer(Modifier.width(12.dp))
                     Box(
                         Modifier
-                            .size(46.dp)
+                            .size(52.dp)
                             .pressScale(play, 0.9f)
                             .clip(CircleShape)
-                            .background(Color.White)
+                            .background(palette.action)
                             .clickable(interactionSource = play, indication = null) {
                                 if (active) actions.togglePlayPause() else open()
                             },
@@ -1277,7 +1501,7 @@ private fun TopResultCard(item: YTItem, actions: LiquidActions, active: Boolean,
                     ) {
                         Icon(
                             imageVector = if (active && playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
+                            contentDescription = stringResource(if (active && playing) R.string.pause else R.string.play),
                             tint = Color.Black,
                             modifier = Modifier.size(24.dp),
                         )
@@ -1289,12 +1513,6 @@ private fun TopResultCard(item: YTItem, actions: LiquidActions, active: Boolean,
 }
 
 @Composable
-private fun MoodSectionTitle(title: String) {
-    Text(title, Modifier.padding(horizontal = PageMargin).padding(top = 14.dp, bottom = 14.dp),
-        color = Liquid.colors.label, fontSize = 23.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
-}
-
-@Composable
 private fun SearchRetry(retry: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = PageMargin, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.search_unavailable), Modifier.weight(1f), color = Liquid.colors.secondaryLabel, fontSize = 15.sp)
@@ -1303,27 +1521,11 @@ private fun SearchRetry(retry: () -> Unit) {
 }
 
 @Composable
-private fun MoodCard(
-    title: String,
-    color: Color,
-    covers: List<String>,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    featured: Boolean = false,
-) {
-    val press = remember { MutableInteractionSource() }
-    Box(modifier.heightIn(min = if (featured) 174.dp else 110.dp)
-        .pressScale(press, 0.97f).clip(RoundedCornerShape(if (featured) 24.dp else 18.dp))
-        .background(lerp(Color(0xff18181d), color, 0.42f))
-        .clickable(interactionSource = press, indication = null, onClick = onClick)) {
-        covers.firstOrNull()?.let {
-            Artwork(it.resize(if (featured) 780 else 420, if (featured) 780 else 420), Modifier.matchParentSize(),
-                shape = RoundedCornerShape(0.dp), hairline = false, dissolve = true, placeholderContent = {})
-        }
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-            listOf(Color.Black.copy(alpha = 0.08f), Color.Black.copy(alpha = 0.76f)))))
-        Text(title, Modifier.align(Alignment.BottomStart).padding(if (featured) 20.dp else 14.dp),
-            color = Color.White, fontSize = if (featured) 28.sp else 17.sp, lineHeight = if (featured) 32.sp else 21.sp,
-            fontWeight = FontWeight.Bold, letterSpacing = (-0.35).sp)
+private fun SearchPending(modifier: Modifier) {
+    val dot = modifier.padding(end = PageMargin).size(14.dp)
+    if (artworkMotion()) {
+        androidx.compose.material3.CircularProgressIndicator(modifier = dot, color = Liquid.colors.accent, strokeWidth = 2.dp)
+    } else {
+        Text("...", modifier.padding(end = PageMargin), color = Liquid.colors.secondaryLabel)
     }
 }

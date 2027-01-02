@@ -41,7 +41,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,18 +50,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import com.shiny.music.ui.liquid.artworkMotion
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import com.shiny.music.constants.DataSaverEnabledKey
+import com.shiny.music.utils.rememberPreference
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.util.lerp
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
 import com.shiny.music.ui.liquid.screens.LocalSearchFlight
@@ -77,7 +82,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
 import com.shiny.music.LocalPlayerConnection
 import com.shiny.music.R
 import com.shiny.music.ui.component.backdrop.Backdrop
@@ -88,6 +92,10 @@ import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.LocalLiquidBackdrop
 import com.shiny.music.ui.liquid.glassPressScale
 import com.shiny.music.ui.liquid.liquidGlass
+import com.shiny.music.ui.liquid.opticalGlassEnabled
+import com.shiny.music.ui.liquid.opticalPanel
+import com.shiny.music.ui.liquid.opticalMotionEnabled
+import com.shiny.music.ui.liquid.lensTravel
 import com.shiny.music.ui.liquid.rememberGlassPress
 import com.shiny.music.ui.player.ArtworkAnchor
 import com.shiny.music.ui.player.playerArtworkAnchor
@@ -104,6 +112,7 @@ import kotlin.math.roundToInt
 val TabBarHeight = 62.dp
 val AccessoryHeight = 54.dp
 val ChromeGap = 8.dp
+private val HomeChrome = androidx.compose.runtime.compositionLocalOf { false }
 private val TabLabelGap = 2.dp
 
 @Immutable
@@ -112,61 +121,6 @@ data class LiquidTab(
     val label: String,
     val icon: ImageVector,
 )
-
-/**
- * Whether the tab bar is minimised, driven by the direction content is being scrolled.
- *
- * iOS 26 shrinks the tab bar to a single button while you read downwards and restores
- * it the moment you scroll back up; the mini player slides into the space it frees.
- */
-@Stable
-class LiquidChromeState internal constructor() {
-    internal val collapse = Animatable(0f)
-    var collapsed by mutableStateOf(false)
-        private set
-    private var accumulated = 0f
-
-    val progress: Float get() = collapse.value
-
-    val nestedScrollConnection = object : NestedScrollConnection {
-        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if (source != NestedScrollSource.UserInput && source != NestedScrollSource.SideEffect) return Offset.Zero
-            val dy = consumed.y
-            if (dy == 0f) return Offset.Zero
-            if ((dy < 0f && accumulated > 0f) || (dy > 0f && accumulated < 0f)) accumulated = 0f
-            accumulated += dy
-            if (accumulated < -ThresholdPx && !collapsed) {
-                collapsed = true
-                accumulated = 0f
-            } else if (accumulated > ThresholdPx && collapsed) {
-                collapsed = false
-                accumulated = 0f
-            }
-            return Offset.Zero
-        }
-    }
-
-    fun expand() {
-        collapsed = false
-        accumulated = 0f
-    }
-
-    private companion object {
-        const val ThresholdPx = 60f
-    }
-}
-
-@Composable
-fun rememberLiquidChromeState(): LiquidChromeState {
-    val state = remember { LiquidChromeState() }
-    LaunchedEffect(state.collapsed) {
-        state.collapse.animateTo(
-            if (state.collapsed) 1f else 0f,
-            spring(dampingRatio = 0.82f, stiffness = 360f),
-        )
-    }
-    return state
-}
 
 /**
  * The floating chrome: tab capsule, search button and the mini player accessory, all
@@ -192,16 +146,21 @@ fun LiquidTabBar(
     onAccessoryClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val density = LocalDensity.current
     val colors = Liquid.colors
     val selectedIndex = tabs.indexOfFirst { it.route == selectedRoute }
+    val animateChrome = com.shiny.music.ui.liquid.artworkMotion()
     val searchSelected = searchRoute != null && selectedRoute == searchRoute
-    // Written by the bar's own measure pass, read by the capsule's, within the same pass.
-    val expandedTabsWidth = remember { IntArray(1) }
-
-    CompositionLocalProvider(LocalLiquidBackdrop provides backdrop) {
+    val fullWidth = remember { IntArray(1) }
+    val guarded by remember(chromeState) { androidx.compose.runtime.derivedStateOf { chromeControlsLocked(chromeState.progress) } }
+    val fold = remember(chromeState) { { chromeFold(chromeState.progress) } }
+    val onHome = selectedRoute == com.shiny.music.ui.screens.Screens.Home.route
+    CompositionLocalProvider(LocalLiquidBackdrop provides backdrop, HomeChrome provides onHome) {
         Layout(
-            modifier = modifier.fillMaxWidth(),
+            modifier = modifier.fillMaxWidth().then(
+                if (onHome) Modifier.drawBehind {
+                    drawRect(Brush.verticalGradient(listOf(Color.Transparent, colors.background.copy(alpha = .62f))))
+                } else Modifier
+            ),
             content = {
                 if (showTabs) {
                     TabCapsule(
@@ -212,32 +171,35 @@ fun LiquidTabBar(
                         indicatorDragDelta = indicatorDragDelta,
                         indicatorDragEnd = indicatorDragEnd,
                         indicatorDragCancel = indicatorDragCancel,
-                        collapse = { chromeState.progress },
-                        expandedWidth = { expandedTabsWidth[0] },
+                        collapse = fold,
+                        expandedWidth = { fullWidth[0] },
+                        guarded = guarded,
+                        expand = chromeState::expand,
                         onTabClick = { tab, reselect ->
                             chromeState.expand()
                             onTabClick(tab, reselect)
                         },
-                        onCollapsedClick = { chromeState.expand() },
                         modifier = Modifier.layoutId("tabs"),
                     )
                     if (searchRoute != null) {
                         SearchOrb(
                             selected = searchSelected,
-                            onClick = { onSearchClick(searchSelected) },
+                            onClick = { chromeState.expand(); onSearchClick(searchSelected) },
                             modifier = Modifier.layoutId("search"),
                         )
                     }
                 }
                 AnimatedVisibility(
                     visible = showAccessory,
-                    enter = fadeIn() + scaleIn(initialScale = 0.94f) + slideInVertically { it / 3 },
-                    exit = fadeOut() + scaleOut(targetScale = 0.94f) + slideOutVertically { it / 3 },
+                    enter = if (!animateChrome) androidx.compose.animation.EnterTransition.None else fadeIn() + scaleIn(initialScale = 0.94f) + slideInVertically { it / 3 },
+                    exit = if (!animateChrome) androidx.compose.animation.ExitTransition.None else fadeOut() + scaleOut(targetScale = 0.94f) + slideOutVertically { it / 3 },
                     modifier = Modifier.layoutId("accessory"),
                 ) {
                     MiniPlayerAccessory(
                         onClick = onAccessoryClick,
-                        compact = { if (showTabs) chromeState.progress else 0f },
+                        compact = fold,
+                        guarded = guarded,
+                        expand = chromeState::expand,
                     )
                 }
             },
@@ -246,30 +208,22 @@ fun LiquidTabBar(
             val tabH = TabBarHeight.roundToPx()
             val accH = AccessoryHeight.roundToPx()
             val gap = ChromeGap.roundToPx()
-            val orb = tabH
-            val c = if (showTabs) chromeState.progress else 0f
-
             val tabsM = measurables.firstOrNull { it.layoutId == "tabs" }
             val searchM = measurables.firstOrNull { it.layoutId == "search" }
             val accM = measurables.firstOrNull { it.layoutId == "accessory" }
-
-            val searchWidth = if (searchM != null) orb + gap else 0
-            val tabsFull = width - searchWidth
-            expandedTabsWidth[0] = tabsFull
-            val tabsWidth = lerp(tabsFull.toFloat(), orb.toFloat(), c).roundToInt()
-            val tabsP = tabsM?.measure(Constraints.fixed(tabsWidth.coerceAtLeast(orb), tabH))
-            val searchP = searchM?.measure(Constraints.fixed(orb, orb))
-
-            val accExpandedW = width
-            val accCollapsedW = (width - (orb + gap) - searchWidth).coerceAtLeast(orb)
-            val accW = if (showTabs) lerp(accExpandedW.toFloat(), accCollapsedW.toFloat(), c).roundToInt() else width
-            val accHeightNow = if (showTabs) lerp(accH.toFloat(), tabH.toFloat(), c).roundToInt() else accH
-            val accP = accM?.measure(Constraints.fixed(accW, accHeightNow))
-
+            val progress = if (tabsM != null && accM != null) chromeState.progress else 0f
+            val frame = ChromeFrame(
+                progress, width, tabH, accH, gap, if (onHome) 3.dp.roundToPx() else 0,
+                hasSearch = searchM != null, minContent = 128.dp.roundToPx(),
+            )
+            fullWidth[0] = frame.fullTabs
+            val tabsP = tabsM?.measure(Constraints.fixed(frame.tabs, tabH))
+            val searchP = searchM?.measure(Constraints.fixed(frame.orb, tabH))
+            val accP = accM?.measure(Constraints.fixed(frame.playerWidth, frame.height))
             val hasTabs = tabsP != null
             val hasAcc = accP != null
             val totalH = when {
-                hasTabs && hasAcc -> lerp((tabH + gap + accH).toFloat(), tabH.toFloat(), c).roundToInt()
+                hasTabs && hasAcc -> tabH + frame.rowTop
                 hasTabs -> tabH
                 hasAcc -> accH
                 else -> 0
@@ -278,20 +232,8 @@ fun LiquidTabBar(
             layout(width, totalH) {
                 val tabsY = totalH - tabH
                 tabsP?.placeRelative(0, tabsY)
-                searchP?.placeRelative(width - orb, tabsY)
-                if (accP != null) {
-                    if (hasTabs) {
-                        val expandedX = 0f
-                        val collapsedX = (orb + gap).toFloat()
-                        val x = lerp(expandedX, collapsedX, c).roundToInt()
-                        val expandedY = 0f
-                        val collapsedY = (totalH - accHeightNow).toFloat()
-                        val y = lerp(expandedY, collapsedY, c).roundToInt()
-                        accP.placeRelative(x, y)
-                    } else {
-                        accP.placeRelative(0, 0)
-                    }
-                }
+                searchP?.placeRelative(width - frame.orb, tabsY)
+                accP?.placeRelative(frame.start, 0)
             }
         }
     }
@@ -309,39 +251,41 @@ private fun TabCapsule(
     indicatorDragCancel: (() -> Unit)?,
     collapse: () -> Float,
     expandedWidth: () -> Int,
+    guarded: Boolean,
+    expand: () -> Unit,
     onTabClick: (LiquidTab, Boolean) -> Unit,
-    onCollapsedClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = Liquid.colors
     val indicator = remember { Animatable(selectedIndex.coerceAtLeast(0).toFloat()) }
-    LaunchedEffect(selectedIndex, indicatorProgress == null) {
+    val motion = com.shiny.music.ui.liquid.artworkMotion()
+    LaunchedEffect(selectedIndex, indicatorProgress == null, motion) {
         if (indicatorProgress == null && selectedIndex >= 0) {
-            indicator.animateTo(selectedIndex.toFloat(), spring(dampingRatio = 0.72f, stiffness = 420f))
+            if (motion) indicator.animateTo(selectedIndex.toFloat(), spring(dampingRatio = 0.9f, stiffness = 520f))
+            else indicator.snapTo(selectedIndex.toFloat())
         }
     }
     val outer = remember { MutableInteractionSource() }
     val press = rememberGlassPress(outer)
-    val lozenge = if (colors.isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.07f)
+    val lozenge = colors.selection ?: if (colors.isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.07f)
+    val optical = opticalGlassEnabled()
+    val elastic = motion && optical && opticalMotionEnabled()
     val indicatorWidthPx = remember { IntArray(1) }
     val indicatorInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
             .glassPressScale(press, 0.03f)
-            .liquidGlass(CircleShape, GlassKind.Regular, pressProgress = { press.value }),
+            .liquidGlass(CircleShape, GlassKind.Regular, quietRim = HomeChrome.current, pressProgress = { press.value }),
     ) {
-        // The tabs are always laid out at the bar's full width and slid so the selected
-        // one is centred as the capsule shrinks to a single button — the capsule's clip
-        // does the hiding, so the icons never squash. Everything that moves is read at
-        // placement or in a layer, so a collapse recomposes nothing.
+        // Keep each original tab width and centre the active icon under the shrinking clip.
         Layout(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().clipToBounds()
+                .then(if (guarded) Modifier.clearAndSetSemantics {} else Modifier),
             content = {
                 Box(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(lozenge)
+                    if (optical) Modifier.opticalPanel(CircleShape, lozenge)
+                    else Modifier.clip(CircleShape).background(lozenge)
                 )
                 Box(
                     Modifier.drawBehind {
@@ -362,15 +306,14 @@ private fun TabCapsule(
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .graphicsLayer {
-                                    val c = collapse()
-                                    alpha = if (selected || (selectedIndex < 0 && index == 0)) 1f else (1f - c * 2.2f).coerceIn(0f, 1f)
+                                    alpha = if (index == selectedIndex.coerceAtLeast(0)) 1f else (1f - collapse() * 1.7f).coerceIn(0f, 1f)
                                 }
                                 .pressScale(interaction, 0.9f)
                                 .combinedClickable(
                                     interactionSource = interaction,
                                     indication = null,
                                     onClick = {
-                                        if (collapse() > 0.5f) onCollapsedClick() else onTabClick(tab, selected)
+                                        if (guarded) expand() else onTabClick(tab, selected)
                                     },
                                 ),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -394,7 +337,7 @@ private fun TabCapsule(
                                     color = if (selected) colors.accent else colors.label,
                                     maxLines = 1,
                                     modifier = Modifier.graphicsLayer {
-                                        alpha = (1f - collapse() * 2.5f).coerceIn(0f, 1f)
+                                        alpha = (1f - collapse()).coerceIn(0f, 1f)
                                     },
                                 )
                             }
@@ -415,8 +358,7 @@ private fun TabCapsule(
                                 interactionSource = indicatorInteraction,
                                 indication = null,
                                 onClick = {
-                                    if (collapse() > 0.5f) onCollapsedClick()
-                                    else tabs.getOrNull(selectedIndex)?.let { onTabClick(it, true) }
+                                    if (guarded) expand() else tabs.getOrNull(selectedIndex)?.let { onTabClick(it, true) }
                                 },
                             )
                             .pointerInput(indicatorDragStart, indicatorDragDelta, indicatorDragEnd) {
@@ -444,10 +386,9 @@ private fun TabCapsule(
         ) { measurables, constraints ->
             val width = constraints.maxWidth
             val height = constraints.maxHeight
-            val full = maxOf(expandedWidth(), width)
             val inset = 4.dp.roundToPx()
             val count = tabs.size.coerceAtLeast(1)
-            val tabW = (full - inset * 2) / count
+            val tabW = ((expandedWidth() - inset * 2) / count).coerceAtLeast(0)
             indicatorWidthPx[0] = tabW
             val lozengeP = measurables[0].measure(Constraints.fixed(tabW, (height - inset * 2).coerceAtLeast(0)))
             val trailP = measurables[1].measure(Constraints.fixed(tabW, (height - inset * 2).coerceAtLeast(0)))
@@ -456,26 +397,37 @@ private fun TabCapsule(
             layout(width, height) {
                 val c = collapse()
                 val selected = selectedIndex.coerceAtLeast(0)
-                val selectedCenter = inset + tabW * selected + tabW / 2f
-                val shift = lerp(0f, width / 2f - selectedCenter, c).roundToInt()
+                val shift = ((width * .5f - inset - (selected + .5f) * tabW) * c).roundToInt()
                 val indicatorPosition = indicatorProgress?.invoke() ?: indicator.value
                 val trailAlpha = if (indicatorProgress == null) 0f else {
                     (abs(indicatorPosition - selected.toFloat()) * 1.6f).coerceIn(0f, 0.34f)
                 }
-                trailP.placeRelativeWithLayer(inset + (tabW * indicatorPosition).roundToInt() + shift, inset) {
-                    alpha = trailAlpha
+                trailP.placeRelativeWithLayer(inset + shift + (tabW * indicatorPosition).roundToInt(), inset) {
+                    alpha = trailAlpha * (1f - c)
                 }
-                lozengeP.placeRelativeWithLayer(inset + (tabW * indicatorPosition).roundToInt() + shift, inset) {
-                    alpha = if (selectedIndex < 0) 0f else (1f - c * 1.6f).coerceIn(0f, 1f)
+                lozengeP.placeRelativeWithLayer(inset + shift + (tabW * indicatorPosition).roundToInt(), inset) {
+                    val stretch = if (elastic) lensTravel(indicatorPosition) * (1f - c) else 0f
+                    scaleX = 1f + 0.105f * stretch
+                    scaleY = 1f - 0.045f * stretch
+                    alpha = if (selectedIndex < 0) 0f else 1f - c
                 }
                 rowP.placeRelative(inset + shift, 0)
                 handleP?.placeRelative(
-                    inset + (tabW * indicatorPosition).roundToInt() + shift,
+                    inset + shift + (tabW * indicatorPosition).roundToInt(),
                     inset,
                 )
             }
         }
+        if (guarded) ExpandChromeTarget(expand)
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ExpandChromeTarget(expand: () -> Unit) {
+    val label = stringResource(R.string.expand_mini_controls)
+    Box(Modifier.fillMaxSize().semantics { contentDescription = label }
+        .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = expand))
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -494,7 +446,7 @@ private fun SearchOrb(
         modifier = modifier
             .onGloballyPositioned { origin[0] = it.boundsInWindow() }
             .glassPressScale(press)
-            .liquidGlass(CircleShape, GlassKind.Regular, pressProgress = { press.value })
+            .liquidGlass(CircleShape, GlassKind.Regular, quietRim = HomeChrome.current, pressProgress = { press.value })
             .combinedClickable(interactionSource = interaction, indication = null, onClick = {
                 if (!selected) flight?.start("search", Unit, origin[0], SearchFlight.Target.Field)
                 onClick()
@@ -511,14 +463,16 @@ private fun SearchOrb(
 }
 
 /**
- * The now-playing accessory. Tap or swipe up to open the player; swipe sideways to change
- * track — the title follows the finger and the next one slides in behind it.
+ * Swipe up to open the player. Compact taps restore the controls. Horizontal track
+ * gestures and transport actions are only available in the fully expanded bar.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MiniPlayerAccessory(
     onClick: () -> Unit,
     compact: () -> Float,
+    guarded: Boolean,
+    expand: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
@@ -526,6 +480,11 @@ fun MiniPlayerAccessory(
     val density = LocalDensity.current
     val metadata by playerConnection.mediaMetadata.collectAsState()
     val isPlaying by playerConnection.isPlaying.collectAsState()
+    val saver by rememberPreference(DataSaverEnabledKey, false)
+    val motion = artworkMotion()
+    val sampleUrl = remember(metadata?.thumbnailUrl) { metadata?.thumbnailUrl?.resize(160, 160) }
+    val hue = rememberMiniReflection(sampleUrl, saver, motion)
+    val breath = rememberMiniBreath(isPlaying, motion)
     val canSkipNext by playerConnection.canSkipNext.collectAsState()
     val scope = rememberCoroutineScope()
     var drag by remember { mutableFloatStateOf(0f) }
@@ -533,16 +492,33 @@ fun MiniPlayerAccessory(
     val canSkipPrevious by playerConnection.canSkipPrevious.collectAsState()
     val nextAllowed by rememberUpdatedState(canSkipNext)
     val previousAllowed by rememberUpdatedState(canSkipPrevious)
-    val fraction = remember { mutableFloatStateOf(0f) }
+    val fraction = remember(metadata?.id) { mutableFloatStateOf(0f) }
+    val displayedFraction = rememberMiniProgress(fraction, metadata?.id, isPlaying, motion)
     val fallbackMs = (metadata?.duration ?: 0) * 1000L
     var neighbour by remember { mutableStateOf<String?>(null) }
     val player = playerConnection.player
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    androidx.compose.runtime.DisposableEffect(player, fallbackMs) {
+    // A swipe already has its own interactive handoff. For controls and automatic
+    // changes use one incoming offset for the image, title and artist.
+    val prior = remember(player) { MiniQueuePosition() }
+    val entry = remember(metadata?.id, motion, player) {
+        val direction = if (motion && settle?.isActive != true)
+            prior.direction(metadata?.id, player.currentMediaItemIndex) else 0f
+        Animatable(direction)
+    }
+    LaunchedEffect(entry) {
+        if (entry.value != 0f) entry.animateTo(0f, androidx.compose.animation.core.tween(280))
+    }
+    androidx.compose.runtime.SideEffect {
+        val next = player.nextMediaItemIndex
+        prior.record(metadata?.id, player.currentMediaItemIndex,
+            if (next in 0 until player.mediaItemCount) player.getMediaItemAt(next).mediaId else null)
+    }
+    androidx.compose.runtime.DisposableEffect(player, fallbackMs, fraction) {
         val observer = object : androidx.media3.common.Player.Listener {
             override fun onEvents(source: androidx.media3.common.Player, events: androidx.media3.common.Player.Events) {
                 val length = source.duration.takeIf { it > 0L } ?: fallbackMs
-                fraction.floatValue = if (length > 0) (source.currentPosition.toFloat() / length).coerceIn(0f, 1f) else 0f
+                fraction.floatValue = miniProgress(source.currentPosition, length)
             }
         }
         player.addListener(observer)
@@ -552,30 +528,36 @@ fun MiniPlayerAccessory(
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             do {
                 val length = player.duration.takeIf { it > 0L } ?: fallbackMs
-                fraction.floatValue = if (length > 0) (player.currentPosition.toFloat() / length).coerceIn(0f, 1f) else 0f
+                fraction.floatValue = miniProgress(player.currentPosition, length)
                 if (isPlaying) kotlinx.coroutines.delay(1000)
             } while (isPlaying)
         }
     }
     val interaction = remember { MutableInteractionSource() }
     val press = rememberGlassPress(interaction)
+    val controlsLocked by rememberUpdatedState(guarded)
+    LaunchedEffect(guarded) {
+        if (guarded) {
+            settle?.cancel()
+            drag = 0f
+            neighbour = null
+        }
+    }
     val thresholdPx = with(density) { 72.dp.toPx() }
     val openPlayer by rememberUpdatedState(onClick)
-    val currentCompact by rememberUpdatedState(compact)
-    val nextVisible by remember { androidx.compose.runtime.derivedStateOf { currentCompact() < 0.625f } }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     Box(
         modifier = modifier
             .glassPressScale(press, 0.025f)
-            .liquidGlass(CircleShape, GlassKind.Regular, pressProgress = { press.value })
-            .drawBehind {
-                val inset = size.height * 0.5f
-                val width = (size.width - 2f * inset).coerceAtLeast(0f)
-                val y = size.height - 1.5.dp.toPx()
-                drawLine(colors.label.copy(alpha = 0.12f), Offset(inset, y), Offset(inset + width, y), 1.5.dp.toPx())
-                drawLine(colors.label.copy(alpha = 0.72f), Offset(inset, y), Offset(inset + width * fraction.floatValue, y), 1.5.dp.toPx())
-            }
+            .shadow(
+                7.dp, CircleShape, clip = false,
+                ambientColor = Color.Black.copy(alpha = .34f),
+                spotColor = Color.Black.copy(alpha = if (colors.isDark) .52f else .30f),
+            )
+            .liquidGlass(CircleShape, GlassKind.Regular, shadow = false, quietRim = true, pressProgress = { press.value })
+            .miniSurface(colors, hue)
+            .miniTimeline(colors, hue) { displayedFraction.value }
             .pointerInput(Unit) {
                 val openDistance = 18.dp.toPx()
                 var travel = 0f
@@ -591,7 +573,8 @@ fun MiniPlayerAccessory(
                     }
                 }
             }
-            .pointerInput(player, thresholdPx, haptic) {
+            .pointerInput(player, thresholdPx, haptic, motion, guarded) {
+                if (guarded) return@pointerInput
                 var directionShown = 0
                 val tracker = VelocityTracker()
                 val flingSpeed = 850.dp.toPx()
@@ -604,19 +587,19 @@ fun MiniPlayerAccessory(
                     val flick = velocity >= flingSpeed && abs(drag) >= thresholdPx * 0.32f
                     val crossed = abs(drag) >= thresholdPx && velocity > -flingSpeed
                     settle = scope.launch {
-                        if (commit && allowed && (crossed || flick) && startIndex == player.currentMediaItemIndex) {
-                            androidx.compose.animation.core.animate(drag, direction * thresholdPx * 2.4f,
+                        if (!controlsLocked && commit && allowed && (crossed || flick) && startIndex == player.currentMediaItemIndex) {
+                            if (motion) androidx.compose.animation.core.animate(drag, direction * thresholdPx * 2.4f,
                                 animationSpec = androidx.compose.animation.core.tween(115)) { x, _ -> drag = x }
                             neighbour = null
                             val stillAllowed = if (direction < 0) nextAllowed else previousAllowed
-                            if (stillAllowed && startIndex == player.currentMediaItemIndex) {
+                            if (!controlsLocked && stillAllowed && startIndex == player.currentMediaItemIndex) {
                                 if (direction < 0) playerConnection.seekToNext() else playerConnection.seekToPrevious()
                                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                drag = -direction * thresholdPx * 1.5f
+                                drag = if (motion) -direction * thresholdPx * 1.5f else 0f
                             }
                         }
-                        androidx.compose.animation.core.animate(drag, 0f,
-                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 520f)) { x, _ -> drag = x }
+                        if (motion) androidx.compose.animation.core.animate(drag, 0f,
+                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 520f)) { x, _ -> drag = x } else drag = 0f
                         neighbour = null
                     }
                 }
@@ -648,18 +631,25 @@ fun MiniPlayerAccessory(
                         else travel * 0.25f / (1f + abs(travel) * 0.25f / limit)
                 }
             }
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .then(if (guarded) Modifier else Modifier.combinedClickable(
+                interactionSource = interaction, indication = null,
+                onClick = { if (!controlsLocked) onClick() },
+            )),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
+                .then(if (guarded) Modifier.clearAndSetSemantics {} else Modifier)
                 .padding(start = 8.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val miniCorner = 8.dp * com.shiny.music.ui.liquid.customize.CustomizeLook.coverScale
             Box(Modifier.size(40.dp).graphicsLayer {
-                translationX = drag * 0.13f
-                rotationZ = drag / thresholdPx * 2.5f
+                translationX = drag * .13f + entry.value * 7.dp.toPx()
+                rotationZ = if (motion) drag / thresholdPx * 2.5f else 0f
+                val scale = 1f + .018f * breath.value - .035f * abs(entry.value)
+                scaleX = scale
+                scaleY = scale
             }) {
                 Artwork(
                     model = metadata?.thumbnailUrl,
@@ -699,9 +689,11 @@ fun MiniPlayerAccessory(
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = 11.dp, end = 4.dp)
+                    .clipToBounds()
                     .graphicsLayer {
-                        translationX = drag
-                        alpha = (1f - abs(drag) / (thresholdPx * 2.4f)).coerceIn(0f, 1f)
+                        translationX = drag + entry.value * 16.dp.toPx()
+                        alpha = (1f - abs(drag) / (thresholdPx * 2.4f)).coerceIn(0f, 1f) *
+                            (1f - .80f * abs(entry.value))
                     },
             ) {
                 Text(
@@ -713,49 +705,55 @@ fun MiniPlayerAccessory(
                     softWrap = false,
                     overflow = TextOverflow.Clip,
                 )
-                Text(
+                androidx.compose.foundation.text.BasicText(
                     text = metadata?.artists?.joinToString { it.name }.orEmpty(),
                     style = LiquidTypography.footnote,
-                    color = colors.secondaryLabel,
+                    color = { colors.miniInk(hue.value) },
+                    modifier = Modifier.clipToBounds().layout { measurable, constraints ->
+                        val artist = measurable.measure(constraints)
+                        val h = (artist.height * (1f - compact())).roundToInt()
+                        layout(artist.width, h) { if (h > 0) artist.placeRelative(0, 0) }
+                    }.graphicsLayer { alpha = (1f - 1.6f * compact()).coerceIn(0f, 1f) },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.layout { measurable, constraints ->
-                        val artist = measurable.measure(constraints)
-                        val height = (artist.height * (1f - compact()).coerceIn(0f, 1f)).roundToInt()
-                        layout(artist.width, height) {
-                            if (height > 0) artist.placeRelative(0, 0)
-                        }
-                    }.graphicsLayer { alpha = (1f - compact() * 1.4f).coerceIn(0f, 1f) },
                 )
             }
-            ChromeGlyphButton(
-                playing = isPlaying,
-                icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                label = stringResource(if (isPlaying) R.string.pause else R.string.play),
-                onClick = { playerConnection.togglePlayPause() },
-                size = 30.dp,
-            )
+            // The compact capsule is an expand target, never a relocated transport button.
             Box(
-                Modifier.layout { measurable, constraints ->
-                    val next = measurable.measure(constraints)
-                    val width = (next.width * (1f - compact()).coerceIn(0f, 1f)).roundToInt()
-                    layout(width, next.height) {
-                        if (width > 0) next.placeRelative(0, 0)
-                    }
-                }.graphicsLayer {
-                    val c = compact()
-                    alpha = (1f - c * 1.6f).coerceIn(0f, 1f)
-                }
+                Modifier.clipToBounds().layout { measurable, constraints ->
+                    val controls = measurable.measure(constraints.copy(minWidth = 0))
+                    val width = lerp(controls.width, minOf(controls.width, 32.dp.roundToPx()), compact())
+                    layout(width, controls.height) { controls.placeRelative(width - controls.width, 0) }
+                },
+                contentAlignment = Alignment.CenterEnd,
             ) {
-                ChromeGlyphButton(
-                    icon = Icons.Rounded.FastForward,
-                    label = stringResource(R.string.next),
-                    onClick = { playerConnection.seekToNext() },
-                    size = 28.dp,
-                    enabled = canSkipNext && nextVisible,
+                Row(Modifier.graphicsLayer { alpha = (1f - compact() * 2.4f).coerceIn(0f, 1f) }) {
+                    ChromeGlyphButton(
+                        playing = isPlaying,
+                        icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        label = stringResource(if (isPlaying) R.string.pause else R.string.play),
+                        onClick = { if (!controlsLocked) playerConnection.togglePlayPause() },
+                        size = 30.dp,
+                        enabled = !guarded,
+                    )
+                    ChromeGlyphButton(
+                        icon = Icons.Rounded.FastForward,
+                        label = stringResource(R.string.next),
+                        onClick = { if (!controlsLocked) playerConnection.seekToNext() },
+                        size = 28.dp,
+                        enabled = canSkipNext && !guarded,
+                    )
+                }
+                Icon(
+                    Icons.Rounded.KeyboardArrowUp, contentDescription = null,
+                    tint = colors.label,
+                    modifier = Modifier.padding(end = 6.dp).size(22.dp).graphicsLayer {
+                        alpha = ((compact() - .5f) * 2f).coerceIn(0f, 1f)
+                    },
                 )
             }
         }
+        if (guarded) ExpandChromeTarget(expand)
     }
 }
 
@@ -781,8 +779,18 @@ private fun ChromeGlyphButton(
         if (playing == null) {
             Icon(icon, label, tint = if (enabled) tint else tint.copy(alpha = 0.3f), modifier = Modifier.size(size))
         } else {
-            val morph = androidx.compose.animation.core.animateFloatAsState(if (playing) 0f else 1f, label = "miniPlayback")
-            Box(Modifier.semantics { contentDescription = label }) {
+            val morph = androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (playing) 0f else 1f,
+                animationSpec = if (artworkMotion()) androidx.compose.animation.core.tween(215)
+                    else androidx.compose.animation.core.snap(),
+                label = "miniPlayback",
+            )
+            Box(Modifier.semantics { contentDescription = label }.graphicsLayer {
+                val p = morph.value
+                val scale = 1f - .055f * (4f * p * (1f - p))
+                scaleX = scale
+                scaleY = scale
+            }) {
                 com.shiny.music.ui.liquid.player.TransportMark(size, tint) { morph.value }
             }
         }

@@ -1,5 +1,6 @@
 package com.shiny.music.playback.lossless
 
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -14,6 +15,8 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resumeWithException
 
 internal data class PreparedFlac(
@@ -26,6 +29,9 @@ internal data class PreparedFlac(
     val allowDownload: Boolean = true,
     val info: FlacInfo? = null,
     val proxySpec: SourceProxySpec? = null,
+    val evidence: IdentityEvidence? = null,
+    val index: ByteArray? = null,
+    val indexAt: Long = 0L,
 ) {
     val codec: String get() = info?.codec ?: "FLAC"
     val extension: String get() = if (codec == "ALAC") "m4a" else "flac"
@@ -34,6 +40,15 @@ internal data class PreparedFlac(
 }
 
 internal class InvalidFlac : IOException()
+
+internal class MatchOpening(val onOpen: () -> Unit) : AbstractCoroutineContextElement(MatchOpening) {
+    companion object Key : CoroutineContext.Key<MatchOpening>
+}
+
+private suspend fun noteOpening() {
+    currentCoroutineContext()[MatchOpening]?.onOpen?.invoke()
+}
+
 internal class NoStream : IOException("No stream for this track")
 internal class QualityAboveCeiling(val info: FlacInfo) : IOException("Exceeds selected quality ceiling")
 
@@ -99,6 +114,22 @@ internal object FlacHttp {
         }
     }
 
+    private val connectedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    fun preconnect(host: String) {
+        val now = System.nanoTime() / 1_000_000L
+        val last = connectedAt[host]
+        if (last != null && now - last < 240_000L) return
+        connectedAt[host] = now
+        val call = http.newCall(Request.Builder().url("https://$host/favicon.ico").head().header("User-Agent", "ShinyMusic/1.0 (Android music player)").build())
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                connectedAt.remove(host)
+            }
+            override fun onResponse(call: Call, response: Response) = response.close()
+        })
+    }
+
     private fun request(url: HttpUrl) = Request.Builder().url(url)
         .header("User-Agent", "ShinyMusic/1.0 (Android music player)")
 
@@ -158,6 +189,7 @@ internal object FlacHttp {
         maxRate: Int = Int.MAX_VALUE,
         proxy: SourceProxySpec? = null,
     ): PreparedFlac {
+        noteOpening()
         val limit = 96 * 1024L
         val extendedLimit = 256 * 1024L
         var current = url
@@ -217,7 +249,8 @@ internal object FlacHttp {
                 val bytes = checkNotNull(response.body).source().readByteArray(count)
                 val tag = response.header("ETag")?.takeIf { it.startsWith('"') && it.endsWith('"') }
                 val info = FlacInfo.parseAny(bytes, duration, acceptAlac)
-                if (info == null && acceptAlac && total > count && FlacInfo.needsMoreMp4Prefix(bytes)) {
+                if (info == null && acceptAlac && total > count &&
+                    (FlacInfo.needsMoreMp4Prefix(bytes) || FlacInfo.lateMp4Index(bytes, total) != null)) {
                     return@fetch Triple(null, null, Triple(bytes, total, tag))
                 }
                 if (info == null) throw InvalidFlac()
@@ -240,21 +273,24 @@ internal object FlacHttp {
             }
             nextStep.second?.let { return it }
             nextStep.third?.let { (head, total, tag) ->
-                val end = minOf(extendedLimit, total) - 1
+                val late = FlacInfo.lateMp4Index(head, total)
+                val start = late ?: head.size.toLong()
+                val end = minOf(if (late == null) extendedLimit else late + extendedLimit, total) - 1
                 val tailReq = request(current)
                     .apply { scopedHeaders.forEach { (k, v) -> header(k, v) } }
                     .apply { tag?.let { header("If-Match", it) } }
-                    .header("Range", "bytes=${head.size}-$end")
+                    .header("Range", "bytes=$start-$end")
                     .header("Accept-Encoding", "identity")
                     .build()
-                val extended = fetch(tailReq, proxy) { resp ->
+                val more = fetch(tailReq, proxy) { resp ->
                     if (resp.code != 206) throw IOException("Range unavailable")
                     val range = resp.header("Content-Range") ?: throw InvalidFlac()
-                    val expectedCount = (end - head.size + 1).toInt()
-                    if (range != "bytes ${head.size}-$end/$total") throw InvalidFlac()
-                    head + checkNotNull(resp.body).source().readByteArray(expectedCount.toLong())
+                    if (range != "bytes $start-$end/$total") throw InvalidFlac()
+                    checkNotNull(resp.body).source().readByteArray(end - start + 1)
                 }
-                val info = FlacInfo.alacFromMp4Prefix(extended, duration) ?: throw InvalidFlac()
+                val extended = if (late == null) head + more else head
+                val info = (if (late == null) FlacInfo.alacFromMp4Prefix(extended, duration)
+                    else FlacInfo.alacFromLateIndex(head, more, duration)) ?: throw InvalidFlac()
                 if (info.bits > maxBits || info.rate > maxRate) throw QualityAboveCeiling(info)
                 return PreparedFlac(
                     url = current.toString(),
@@ -266,6 +302,8 @@ internal object FlacHttp {
                     allowDownload = allowDownload,
                     info = info,
                     proxySpec = proxy,
+                    index = more.takeIf { late != null },
+                    indexAt = late ?: 0L,
                 )
             }
             current = nextStep.first ?: throw InvalidFlac()
@@ -300,7 +338,7 @@ internal object FlacHttp {
                 val total = range.substringAfter('/').toLongOrNull() ?: throw InvalidFlac()
                 val count = minOf(limit, total)
                 if (count < 32 || range != "bytes 0-${count - 1}/$total") throw InvalidFlac()
-                if (duration > 0 && total * 8L / duration < minBitrateBps) throw IOException("Bitrate below 320 kbps")
+                if (duration > 0 && total * 8L / duration < minBitrateBps) throw IOException("Bitrate below configured minimum")
                 val bytes = checkNotNull(response.body).source().readByteArray(count)
                 val tag = response.header("ETag")?.takeIf { it.startsWith('"') && it.endsWith('"') }
                 val info = FlacInfo.aacFromMp4Prefix(bytes, duration)
@@ -364,6 +402,7 @@ internal object FlacHttp {
         proxy: SourceProxySpec? = null,
         allowedHost: (String) -> Boolean,
     ): PreparedFlac {
+        noteOpening()
         val limit = 96 * 1024L
         var current = url
         repeat(4) {

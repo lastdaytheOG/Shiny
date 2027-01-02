@@ -171,6 +171,15 @@ fun NavGraphBuilder.navigationBuilder(
         com.shiny.music.ui.liquid.screens.LiquidTopSongsScreen(navController, range = entry.arguments?.getInt("range") ?: 0)
     }
 
+    screen("offline_music") {
+        val offline = com.shiny.music.ui.liquid.LocalOffline.current
+        androidx.compose.runtime.LaunchedEffect(offline == null) {
+            if (offline == null) navController.navigateUp()
+        }
+        if (offline != null) com.shiny.music.ui.liquid.screens.SongCollection(
+            navController, "Available offline", offline.songs)
+    }
+
     screen("mood_and_genres") {
         com.shiny.music.ui.liquid.screens.LiquidMoodAndGenresScreen(navController)
     }
@@ -215,8 +224,9 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     screen(
-        route = "search/{query}",
+        route = "search/{query}?scope={scope}",
         arguments = listOf(
+            navArgument("scope") { type = NavType.StringType; defaultValue = "All" },
             navArgument("query") {
                 type = NavType.StringType
             },

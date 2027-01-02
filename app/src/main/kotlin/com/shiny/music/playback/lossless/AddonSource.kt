@@ -60,12 +60,12 @@ internal data class SourceProbeResult(
 internal fun normalizeAddonManifestUrl(raw: String, allowInsecureLocal: Boolean = false): HttpUrl? {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return null
-    val parsed = trimmed.toHttpUrlOrNull() ?: return null
+    val parsed = extensionLocation(trimmed) ?: return null
     if (parsed.username.isNotBlank() || parsed.password.isNotBlank() || parsed.fragment != null) return null
     val schemeAllowed = parsed.isHttps || (allowInsecureLocal && parsed.scheme == "http" && parsed.isPrivateLocalHost())
     if (!schemeAllowed) return null
     val last = parsed.pathSegments.lastOrNull().orEmpty()
-    return if (last.equals("manifest.json", ignoreCase = true)) {
+    return if (last.endsWith(".json", ignoreCase = true)) {
         parsed
     } else {
         parsed.newBuilder()
@@ -78,7 +78,7 @@ internal fun normalizeAddonManifestUrl(raw: String, allowInsecureLocal: Boolean 
 internal fun addonBaseUrl(manifestUrl: HttpUrl): HttpUrl {
     val builder = manifestUrl.newBuilder().query(null)
     val lastIndex = manifestUrl.pathSegments.lastIndex
-    if (lastIndex >= 0 && manifestUrl.pathSegments[lastIndex].equals("manifest.json", ignoreCase = true)) {
+    if (lastIndex >= 0 && manifestUrl.pathSegments[lastIndex].endsWith(".json", ignoreCase = true)) {
         builder.removePathSegment(lastIndex)
     }
     return builder.build()
@@ -213,7 +213,7 @@ internal suspend fun fetchAddonManifest(
             if (allowInsecureLocal) "Enter a valid HTTPS URL, or HTTP for a local LAN/localhost address."
             else "Enter a valid HTTPS manifest.json URL without credentials.",
         )
-    val headers = if (bearerToken.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer ${bearerToken.trim()}")
+    val headers = if (bearerToken.isBlank() || url.githubFile()) emptyMap() else mapOf("Authorization" to "Bearer ${bearerToken.trim()}")
     val json = FlacHttp.json(url, headers = headers, origin = url, allowInsecureLocal = allowInsecureLocal, proxy = proxy) {
         url.accepts(it, allowInsecureLocal)
     }
@@ -225,10 +225,13 @@ internal data class AddonCandidate(
     val id: String,
     val directUrl: String? = null,
     val advertisedScore: Long = 0L,
+    val rank: Int = 0,
+    val evidence: IdentityEvidence? = null,
 )
 
 private fun JsonElement?.extractArtists(): String = when (this) {
     is JsonPrimitive -> contentOrNull.orEmpty()
+    is JsonObject -> string("name")
     is JsonArray -> mapNotNull { entry ->
         when (entry) {
             is JsonPrimitive -> entry.contentOrNull
@@ -242,38 +245,50 @@ private fun JsonElement?.extractArtists(): String = when (this) {
 private fun JsonObject.extractAlbum(): String = when (val raw = get("album")) {
     is JsonPrimitive -> raw.contentOrNull.orEmpty()
     is JsonObject -> raw.string("title").ifBlank { raw.string("name") }
-    else -> string("Album")
+    else -> string("Album").ifBlank { string("albumName") }.ifBlank { string("album_name") }
 }
 
-private fun JsonObject.extractDurationSeconds(): Int? {
+internal fun JsonObject.extractDurationSeconds(): Int? {
     val ms = string("durationMs").toDoubleOrNull()
         ?: string("duration_ms").toDoubleOrNull()
+        ?: string("lengthMs").toDoubleOrNull()
+        ?: string("length_ms").toDoubleOrNull()
     if (ms != null && ms > 0) return (ms / 1000.0).toInt()
+    val clock = string("duration").ifBlank { string("durationText") }.split(':')
+    if (clock.size in 2..3 && clock.all { it.toIntOrNull() in 0..999 } && clock.drop(1).all { it.toInt() < 60 })
+        return clock.fold(0) { n, part -> n * 60 + part.toInt() }.takeIf { it > 0 }
     val raw = string("duration").toDoubleOrNull()
+        ?: string("durationSeconds").toDoubleOrNull()
+        ?: string("duration_seconds").toDoubleOrNull()
         ?: string("length").toDoubleOrNull()
         ?: return null
     if (raw <= 0) return null
     return (if (raw > 10_000.0) raw / 1000.0 else raw).toInt()
 }
 
-private fun JsonObject.addonRecording(seconds: Int): Recording {
+internal fun JsonObject.addonRecording(seconds: Int): Recording {
     val rawTrack = string("track")
     val title = string("title")
         .ifBlank { string("name") }
         .ifBlank { string("Name") }
         .ifBlank { rawTrack.substringBefore(" — ", rawTrack) }
     val artists = listOf(
-        string("artist"),
+        this["artist"].extractArtists(),
+        string("artistName"),
+        string("artist_name"),
+        this["primary_artists"].extractArtists(),
+        this["primaryArtists"].extractArtists(),
         this["artists"].extractArtists(),
         this["Artists"].extractArtists(),
         rawTrack.substringAfter(" — ", ""),
     ).filter { it.isNotBlank() }.joinToString(";")
-    val code = string("isrc").ifBlank { (this["ProviderIds"] as? JsonObject)?.string("ISRC").orEmpty() }
-    return Recording.of(title, artists, seconds, extractAlbum(), code)
+    val code = string("isrc").ifBlank { string("ISRC") }.ifBlank { (this["ProviderIds"] as? JsonObject)?.string("ISRC").orEmpty() }
+    return Recording.of(title, singingCredits() ?: artists, seconds, extractAlbum(), code, explicitFlag())
 }
 
 private fun JsonObject.losslessFormatHint(): String =
     string("format")
+        .ifBlank { string("mimeType") }
         .ifBlank { string("codec") }
         .ifBlank { string("mime") }
         .ifBlank { string("container") }
@@ -293,20 +308,28 @@ private fun JsonObject.advertisedQualityScore(format: String): Long {
     return bits.toLong() * 1_000_000L + rate.toLong() + preferFlac
 }
 
-internal fun extractAddonRows(payload: JsonElement): JsonArray = when (payload) {
-    is JsonArray -> payload
-    is JsonObject -> payload["tracks"]?.let { it as? JsonArray }
-        ?: payload["results"]?.let { it as? JsonArray }
-        ?: payload["items"]?.let { it as? JsonArray }
-        ?: throw IOException("Missing tracks")
-    else -> throw IOException("Missing tracks")
+internal fun extractAddonRows(payload: JsonElement): JsonArray {
+    fun extract(element: JsonElement, depth: Int): JsonArray? {
+        if (element is JsonArray) return element
+        if (depth == 0 || element !is JsonObject) return null
+        for (key in listOf("tracks", "results", "items", "songs", "data", "response", "result", "collection")) {
+            val child = element[key] ?: continue
+            extract(child, depth - 1)?.let { return it }
+        }
+        return null
+    }
+    return extract(payload, 4) ?: throw IOException("Missing tracks")
 }
+
+internal fun JsonObject.providerTrackId() = string("id").ifBlank { string("trackId") }
+    .ifBlank { string("track_id") }.ifBlank { string("songId") }.ifBlank { string("song_id") }.trim()
 
 internal class AddonSource(
     private val config: ProviderSettings,
     directory: File? = null,
     private val outputSupportsLossless: () -> Boolean = { true },
     private val acceptAlac: () -> Boolean = { true },
+    private val desk: MatchDesk? = null,
 ) : FlacProvider {
     override val name = config.name
     override val skipReason: String?
@@ -322,11 +345,6 @@ internal class AddonSource(
     private val verified = VerifiedRecordings(directory)
     private val headers = if (config.secret.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer ${config.secret}")
 
-    private data class Recent(val candidates: List<AddonCandidate>, val expires: Long)
-    private val recent = object : LinkedHashMap<Recording, Recent>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Recording, Recent>) = size > 32
-    }
-
     private fun HttpUrl.Builder.applyAddonSettings(): HttpUrl.Builder {
         copyQueryFrom(manifestUrl)
         val allowedKeys = config.addonSettingsSchema.map { it.key }.toSet()
@@ -339,11 +357,18 @@ internal class AddonSource(
         return this
     }
 
+    private fun supports(capability: String) = config.addonCapabilities.any { it.equals(capability, true) }
+
     internal fun searchUrl(query: String): HttpUrl =
         root.newBuilder()
             .addPathSegment("search")
             .applyAddonSettings()
-            .setQueryParameter("q", query)
+            .apply {
+                if (supports("isrc") && query.startsWith("isrc:") &&
+                    query.substringAfter(':').matches(Regex("[A-Z]{2}[A-Z0-9]{3}[0-9]{7}"))) {
+                    setQueryParameter("isrc", query.substringAfter(':'))
+                } else setQueryParameter("q", query)
+            }
             .build()
 
     internal fun streamUrl(candidate: AddonCandidate): HttpUrl {
@@ -369,26 +394,22 @@ internal class AddonSource(
         return rows.asSequence().take(100).mapNotNull { entry ->
             val row = entry as? JsonObject ?: return@mapNotNull null
             val format = row.losslessFormatHint()
-            if (!format.isPossibleLosslessFormat(allowAlac)) return@mapNotNull null
+            if (format.aacLabel() || !format.isPossibleLosslessFormat(allowAlac)) return@mapNotNull null
             val seconds = row.extractDurationSeconds()
-            val id = row.string("id").ifBlank { row.string("trackId") }.trim()
+            val id = row.providerTrackId().trim()
             val direct = row.string("streamUrl")
                 .ifBlank { row.string("stream_url") }
                 .ifBlank { row.string("url") }
                 .trim()
                 .takeIf(String::isNotEmpty)
             if (id.isBlank() && direct == null) return@mapNotNull null
-            val score = if (seconds != null) {
-                target.score(row.addonRecording(seconds)) ?: return@mapNotNull null
-            } else {
-                if (!target.matchesTitleArtist(row.addonRecording(0))) return@mapNotNull null
-                50
-            }
-            AddonCandidate(id = id, directUrl = direct, advertisedScore = row.advertisedQualityScore(format)) to score
+            val recording = row.addonRecording(seconds ?: 0)
+            val score = target.catalogueRank(recording) ?: return@mapNotNull null
+            AddonCandidate(id = id, directUrl = direct, advertisedScore = row.advertisedQualityScore(format), rank = score, evidence = IdentityEvidence(recording, score)) to score
         }.sortedWith(compareBy<Pair<AddonCandidate, Int>> { it.second }.thenByDescending { it.first.advertisedScore })
             .map { it.first }
             .distinctBy { it.id.ifBlank { it.directUrl.orEmpty() } }
-            .take(3)
+            .take(10)
             .toList()
     }
 
@@ -401,13 +422,14 @@ internal class AddonSource(
         if (!usable || !allowed()) return null
         val target = Recording.of(song)
         val allowAlac = acceptAlac()
-        val cached = verified.read(target)
-        val backup = synchronized(recent) { recent.remove(target) }?.takeIf { it.expires > System.nanoTime() }
+        val choice = desk?.choice(song.id)?.takeIf { it.source == config.id }
+        val skip = desk?.excluded(song.id, config.id).orEmpty()
+        val cached = verified.read(target)?.takeIf { choice == null && it !in skip }
         val effectiveCeiling = config.qualityCeilingOverride()?.let { override ->
             QualityCeiling(minOf(ceiling.maxBits, override.maxBits), minOf(ceiling.maxRate, override.maxRate))
         } ?: ceiling
         var savedFailure: Exception? = null
-        val saved = backup?.candidates?.firstOrNull() ?: cached?.let { AddonCandidate(it) }
+        val saved = cached?.let { AddonCandidate(it) }
         if (saved != null) {
             try {
                 val audio = withTimeoutOrNull(SAVED_OPEN_MS) { open(saved, song.duration, effectiveCeiling, allowAlac) }
@@ -420,30 +442,26 @@ internal class AddonSource(
             }
             if (!allowed()) return null
         }
-        val candidates = findCandidates(searchPhrases(song), target, allowAlac, allowed)
-        if (candidates.isEmpty()) {
-            (savedFailure as? QualityAboveCeiling)?.let { throw it }
-            return null
-        }
-        synchronized(recent) {
-            recent[target] = Recent(candidates.drop(1) + candidates.first(), System.nanoTime() + 120_000_000_000L)
-        }
-        if (!allowed()) return null
-        val (candidate, audio) = firstWorking(candidates, HEDGE_MS) {
-            try {
+        val phrases = if (choice != null) listOf(choice.query) else
+            listOfNotNull(target.isrc?.takeIf { supports("isrc") }?.let { "isrc:$it" }) + (desk?.phrases(song, config.id) ?: expandedPhrases(song))
+        val result = verifyBatches(phrases.chunked(2), allowed, { pair ->
+            findCandidatesIn(pair, target, allowAlac, allowed).filter {
+                it.id !in skip && (choice == null || it.id == choice.id)
+            }.also { hits -> if (uncertain(hits.mapNotNull { it.evidence })) throw AmbiguousRecording() }
+        }, { it.id.ifBlank { it.directUrl.orEmpty() } }) { group ->
+            val (candidate, audio) = firstWorking(group, HEDGE_MS) {
                 open(it, song.duration, effectiveCeiling, allowAlac)
-            } catch (e: InvalidFlac) {
-                synchronized(recent) { recent.remove(target) }
-                throw e
             }
+            if (choice == null) remember(target, candidate)
+            else candidate.evidence?.let { desk?.recordSpelling(song, config.id, it.recording) }
+            audio.copy(evidence = candidate.evidence)
         }
-        remember(target, candidate)
-        return audio
+        if (result == null) (savedFailure as? QualityAboveCeiling)?.let { throw it }
+        return result
     }
 
     private fun remember(target: Recording, candidate: AddonCandidate) {
         if (candidate.id.isNotBlank()) verified.write(target, candidate.id)
-        synchronized(recent) { recent.remove(target) }
     }
 
     private suspend fun open(candidate: AddonCandidate, duration: Int, ceiling: QualityCeiling, allowAlac: Boolean) =
@@ -461,19 +479,6 @@ internal class AddonSource(
             proxy = config.proxySpec(),
         )
 
-    private suspend fun findCandidates(
-        phrases: List<String>,
-        target: Recording,
-        allowAlac: Boolean,
-        allowed: () -> Boolean,
-    ): List<AddonCandidate> {
-        for (pair in phrases.chunked(2)) {
-            val found = findCandidatesIn(pair, target, allowAlac, allowed)
-            if (found.isNotEmpty()) return found
-        }
-        return emptyList()
-    }
-
     private suspend fun findCandidatesIn(
         queries: List<String>,
         target: Recording,
@@ -489,24 +494,34 @@ internal class AddonSource(
             launch {
                 if (index == 1) withTimeoutOrNull(PHRASE_HEDGE_MS) { primaryDone.await() }
                 val result: Result<List<AddonCandidate>> = try {
-                    Result.success(if (allowed()) search(query, target, allowAlac) else emptyList())
+                    val hits = if (allowed()) withTimeoutOrNull(4_000L) { search(query, target, allowAlac) }
+                        ?: throw java.net.SocketTimeoutException("Search timed out") else emptyList()
+                    Result.success(hits)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     Result.failure(e)
                 }
                 results.send(result)
-                if (index == 0 && result.getOrNull().isNullOrEmpty()) primaryDone.complete(Unit)
+                if (index == 0) primaryDone.complete(Unit)
             }
         }
         var error: Throwable? = null
         try {
+            val pooled = mutableListOf<AddonCandidate>()
             repeat(jobs.size) {
-                val result = results.receive()
+                val result = if (pooled.isEmpty()) results.receive()
+                    else if (pooled.any { it.rank < 10 }) {
+                        withTimeoutOrNull(160L) { results.receive() } ?: return@coroutineScope pooled
+                    } else results.receive()
                 result.exceptionOrNull()?.let { error = it }
                 val matches = result.getOrNull()
-                if (!matches.isNullOrEmpty()) return@coroutineScope matches
+                if (!matches.isNullOrEmpty()) {
+                    pooled.addAll(matches)
+                }
             }
+            if (pooled.isNotEmpty()) return@coroutineScope pooled.sortedWith(
+                compareBy<AddonCandidate> { it.rank }.thenByDescending { it.advertisedScore })
             error?.let { throw it }
             emptyList()
         } finally {
@@ -514,16 +529,40 @@ internal class AddonSource(
         }
     }
 
+    override suspend fun selectedAac(target: Recording, pick: MatchChoice): PreparedFlac? {
+        if (!usable || pick.source != config.id || !pick.aac) return null
+        val row = extractAddonRows(payload(pick.query)).take(100).filterIsInstance<JsonObject>()
+            .singleOrNull { it.providerTrackId() == pick.id && it.losslessFormatHint().aacLabel() } ?: return null
+        val rec = row.addonRecording(row.extractDurationSeconds() ?: 0)
+        if (target.catalogueRank(rec) == null) return null
+        val link = row.string("streamUrl").ifBlank { row.string("stream_url") }.ifBlank { row.string("url") }
+        val url = streamUrl(AddonCandidate(pick.id, link.ifBlank { null }))
+        return verifiedAddonAac(url, target, rec, name, config.proxySpec())
+    }
+
+    override val hasCatalogue = true
+    override suspend fun browse(query: String, target: Recording): List<CatalogueRow> =
+        extractAddonRows(payload(query)).take(100).mapNotNull { entry ->
+            val row = entry as? JsonObject ?: return@mapNotNull null
+            val rec = row.addonRecording(row.extractDurationSeconds() ?: 0)
+            val format = row.losslessFormatHint()
+            CatalogueRow(row.providerTrackId(), rec, format, target.catalogueRank(rec),
+                format.isPossibleLosslessFormat(acceptAlac()) || format.aacLabel())
+        }
+
     private suspend fun search(query: String, target: Recording, allowAlac: Boolean): List<AddonCandidate> {
+        return matchingCandidates(payload(query), target, allowAlac)
+    }
+
+    private suspend fun payload(query: String): JsonElement {
         val url = searchUrl(query)
-        val payload = FlacHttp.json(
+        return FlacHttp.json(
             url = url,
             headers = headers,
             origin = root,
             allowInsecureLocal = config.allowInsecureLocal,
             proxy = config.proxySpec(),
         ) { root.accepts(it, config.allowInsecureLocal) }
-        return matchingCandidates(payload, target, allowAlac)
     }
 
     private companion object {

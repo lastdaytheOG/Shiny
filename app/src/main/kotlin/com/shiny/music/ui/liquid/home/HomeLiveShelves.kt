@@ -139,13 +139,13 @@ private fun EmptyLibraryCard(icon: androidx.compose.ui.graphics.vector.ImageVect
     Column(
         Modifier
             .padding(start = HomeInset)
-            .width(HomeCardSize)
+            .width(LibraryCoverSize)
             .pressScale(interaction, 0.96f)
             .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         Box(
             Modifier
-                .size(HomeCardSize)
+                .size(LibraryCoverSize)
                 .clip(RoundedCornerShape(HomeCardRadius))
                 .background(colors.label.copy(alpha = if (colors.isDark) 0.07f else 0.05f)),
             contentAlignment = Alignment.Center,
@@ -160,17 +160,33 @@ private fun EmptyLibraryCard(icon: androidx.compose.ui.graphics.vector.ImageVect
 @Composable
 internal fun ForgottenShelf(songs: List<Song>, activeId: String?, actions: LiquidActions) {
     val title = stringResource(R.string.home_dont_forget)
+    val database = com.shiny.music.LocalDatabase.current
+    val last by androidx.compose.runtime.produceState<Map<String, Long>>(emptyMap(), songs) {
+        value = database.lastPlayedFor(songs.map { it.id }).associate { it.songId to it.lastPlayed }
+    }
     HomeSectionTitle(title)
-    HomeTrackGrid(items = songs, key = { it.id }) { song, index, modifier ->
-        HomeTrackRow(
-            songId = song.id,
-            title = song.title,
+    HomeRow(items = songs, key = { it.id }) { song ->
+        val whenPlayed = last[song.id]?.takeIf { it > 0 && it < System.currentTimeMillis() }
+        val caption = whenPlayed?.let {
+            android.text.format.DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(),
+                android.text.format.DateUtils.DAY_IN_MILLIS).toString()
+        }
+        HomeCard(
+            songId = song.id, title = song.title, width = RecentlyPlayedCoverSize, radius = 16.dp,
             subtitle = song.artistLine(),
-            artwork = song.thumbnailUrl?.resize(240, 240),
-            isActive = song.id == activeId,
-            onClick = { if (song.id == activeId) actions.togglePlayPause() else actions.playSongMix(title, songs, index) },
+            artwork = song.thumbnailUrl?.resize(420, 420),
+            titleColor = if (song.id == activeId) Liquid.colors.accent else Liquid.colors.label,
+            badge = if (caption == null) null else ({
+                Text(caption, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                        .background(Color.Black.copy(alpha = .65f), CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 4.dp))
+            }),
+            onClick = {
+                if (song.id == activeId) actions.togglePlayPause()
+                else actions.playSongMix(title, songs, songs.indexOf(song))
+            },
             onLongClick = { actions.menu(song) },
-            modifier = modifier,
         )
     }
 }
@@ -250,8 +266,9 @@ private val VideoSubtitle = TextStyle(fontWeight = FontWeight.Medium, fontSize =
 internal fun YourPlaylistsShelf(accountName: String, accountImage: String?, online: List<PlaylistItem>, local: List<Playlist>, actions: LiquidActions) {
     val colors = Liquid.colors
     HomeSectionTitle(
-        title = accountName,
-        label = stringResource(R.string.home_your_playlists),
+        title = stringResource(R.string.home_your_playlists),
+        label = accountName,
+        onClick = { actions.navController.navigate("library/playlists") },
         thumbnail = {
             if (accountImage != null) {
                 com.shiny.music.ui.liquid.Artwork(model = accountImage, shape = CircleShape, hairline = false, modifier = Modifier.size(30.dp))
@@ -260,24 +277,30 @@ internal fun YourPlaylistsShelf(accountName: String, accountImage: String?, onli
             }
         },
     )
-    val items: List<Any> = remember(online, local) { local + online }
+    val items: List<Any> = remember(online, local) {
+        val linked = local.mapNotNull { it.playlist.browseId?.removePrefix("VL") }.toSet()
+        local + online.filterNot { it.id.removePrefix("VL") in linked }.distinctBy { it.id }
+    }
     HomeRow(items = items, key = { if (it is Playlist) "l_${it.id}" else "o_${(it as PlaylistItem).id}" }) { p ->
         when (p) {
             is Playlist -> HomeCard(
-                width = PlaylistCoverSize,
+                width = PlaylistCoverSize, radius = 18.dp,
                 title = p.title,
                 subtitle = pluralCount(p.songCount),
                 artwork = p.thumbnails.firstOrNull(),
                 onClick = { actions.navController.navigate("local_playlist/${p.id}") },
                 onLongClick = { actions.menu(p) },
-                badge = if (p.thumbnails.isEmpty()) {
+                badge = if (p.thumbnails.distinct().size >= 4) {
+                    { com.shiny.music.ui.liquid.screens.CollageCover(p.thumbnails.distinct().take(4),
+                        Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp))) }
+                } else if (p.thumbnails.isEmpty()) {
                     { EmptyPlaylistCover(p.title) }
                 } else {
                     null
                 },
             )
             is PlaylistItem -> HomeCard(
-                width = PlaylistCoverSize,
+                width = PlaylistCoverSize, radius = 18.dp,
                 title = p.title,
                 subtitle = p.songCountText ?: p.author?.name,
                 artwork = p.thumbnail?.resize(544, 544),

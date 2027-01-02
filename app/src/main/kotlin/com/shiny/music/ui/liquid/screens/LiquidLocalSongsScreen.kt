@@ -244,7 +244,7 @@ fun LiquidLocalSongsScreen(
                     icon = Icons.Rounded.MoreHoriz,
                     enabled = selection.isNotEmpty(),
                     onClick = {
-                        menuState.show {
+                        menuState.showFloating {
                             SelectionSongMenu(
                                 songSelection = selection.mapNotNull { id -> songs.find { it.id == id } },
                                 onDismiss = menuState::dismiss,
@@ -424,7 +424,7 @@ private fun SelectionCircle(selected: Boolean, modifier: Modifier = Modifier) {
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (selected) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
+        if (selected) Icon(Icons.Rounded.Check, null, tint = if (colors.themed) colors.onAccent else Color.White, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -510,8 +510,8 @@ private fun ScanSheet(
                         .background(colors.accent),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (scanState.isScanning) ActivityIndicator(color = Color.White, size = 30.dp)
-                    else Icon(Icons.Rounded.PhoneAndroid, null, tint = Color.White, modifier = Modifier.size(34.dp))
+                    if (scanState.isScanning) ActivityIndicator(color = if (colors.themed) colors.onAccent else Color.White, size = 30.dp)
+                    else Icon(Icons.Rounded.PhoneAndroid, null, tint = if (colors.themed) colors.onAccent else Color.White, modifier = Modifier.size(34.dp))
                 }
                 Spacer(Modifier.height(12.dp))
                 val summary = scanState.lastSummary

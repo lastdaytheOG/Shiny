@@ -18,6 +18,41 @@ data class Highlight(val title: String, val text: String, val route: String? = n
  */
 val ShinyReleases: List<Release> = sortReleaseHistory(listOf(
     Release(
+        version = "1.4.6",
+        date = null,
+        summary = "Switch between listening sessions, preview songs and find the recording you want.",
+        featured = listOf(
+            Highlight("Queue sessions", "Save separate queues and resume each one where you left off."),
+            Highlight("Song preview", "Choose Preview from a song menu to listen without replacing your queue."),
+        ),
+        improved = listOf(
+            "Search enabled music sources and choose a preferred recording.",
+            "Add compatible modules and packs using public GitHub links.",
+            "Shiny checks singer credits and explicit labels to reduce wrong matches.",
+            "Songs often start right away in their better version when a music source has one.",
+        ),
+        fixed = listOf(
+            "Songs switch to the better version soon after Shiny finds it, instead of staying on the first one.",
+            "Apple Lossless files that were refused before now play from your music sources.",
+            "Fixed a rare crash when add-on modules searched at the same time.",
+        ),
+    ),
+    Release(
+        version = "1.4.5",
+        date = null,
+        summary = "Make Home your own and find music faster across Library and Search.",
+        featured = listOf(
+            Highlight("Arrange your Home", "Drag New from your artists, Rediscover and Your playlists into place for each Home style.", "settings/customize"),
+            Highlight("Your listening history", "Manage search history and listening history in Privacy.", "settings/privacy"),
+        ),
+        improved = listOf(
+            "Browse playlists, albums, artists and songs from the Library tabs.",
+            "The mini player collapses while scrolling. Tap the compact bar to show the controls.",
+            "Find audio, customisation and privacy controls directly in Settings.",
+        ),
+        fixed = listOf("Library searches stay in your library when you submit a query."),
+    ),
+    Release(
         version = "1.4.2",
         date = null,
         summary = "Updates now download straight from the website, so an old version can't come back.",

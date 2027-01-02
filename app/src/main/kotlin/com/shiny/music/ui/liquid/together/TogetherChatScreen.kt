@@ -282,7 +282,7 @@ fun TogetherChatScreen(navController: NavController) {
                                 .background(colors.accent)
                                 .clickable { send() },
                             contentAlignment = Alignment.Center,
-                        ) { Icon(Icons.Rounded.ArrowUpward, stringResource(R.string.send), tint = Color.White, modifier = Modifier.size(22.dp)) }
+                        ) { Icon(Icons.Rounded.ArrowUpward, stringResource(R.string.send), tint = if (colors.themed) colors.onAccent else Color.White, modifier = Modifier.size(22.dp)) }
                     }
                 }
             }

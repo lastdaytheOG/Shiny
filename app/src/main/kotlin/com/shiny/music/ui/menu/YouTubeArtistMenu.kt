@@ -35,6 +35,8 @@ import com.shiny.music.db.entities.SpeedDialItem
 import com.shiny.music.db.entities.ArtistEntity
 import com.shiny.music.playback.queues.YouTubeQueue
 import com.shiny.music.ui.component.Material3MenuGroup
+import com.shiny.music.ui.liquid.sessions.playInNewSession
+import com.shiny.music.ui.liquid.sessions.playInNewSessionItem
 import com.shiny.music.ui.component.Material3MenuItemData
 import com.shiny.music.ui.component.NewAction
 import com.shiny.music.ui.component.NewActionGrid
@@ -157,7 +159,13 @@ fun YouTubeArtistMenu(
 
         item {
             Material3MenuGroup(
-                items = listOf(
+                items = listOfNotNull(
+                    artist.radioEndpoint?.let { radio ->
+                        playInNewSessionItem {
+                            playerConnection.playInNewSession(YouTubeQueue(radio), artist.title)
+                            onDismiss()
+                        }
+                    },
                     Material3MenuItemData(
                         title = {
                             Text(text = if (libraryArtist?.artist?.bookmarkedAt != null) stringResource(R.string.subscribed) else stringResource(R.string.subscribe))

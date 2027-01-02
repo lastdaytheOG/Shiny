@@ -87,6 +87,10 @@ import com.shiny.music.playback.queues.YouTubeQueue
 import com.shiny.music.ui.component.ListDialog
 import com.shiny.music.ui.component.LocalBottomSheetPageState
 import com.shiny.music.ui.component.Material3MenuGroup
+import com.shiny.music.ui.liquid.preview.StopPreviewWithMenu
+import com.shiny.music.ui.liquid.preview.previewMenuItem
+import com.shiny.music.ui.liquid.sessions.startSession
+import com.shiny.music.ui.liquid.sessions.startSessionItem
 import com.shiny.music.ui.component.Material3MenuItemData
 import com.shiny.music.ui.component.NewAction
 import com.shiny.music.ui.component.NewActionGrid
@@ -124,6 +128,8 @@ fun SongMenu(
     var refetchIconDegree by remember { mutableFloatStateOf(0f) }
 
     val cacheViewModel = hiltViewModel<CachePlaylistViewModel>()
+
+    StopPreviewWithMenu(song.id)
 
     val rotationAnimation by animateFloatAsState(
         targetValue = refetchIconDegree,
@@ -345,6 +351,7 @@ fun SongMenu(
     }
 
     MenuHeader(
+        atmosphere = song.song.thumbnailUrl,
         title = song.song.title,
         subtitle = song.artists.joinToString(", ") { it.name },
         explicit = song.song.explicit,
@@ -377,12 +384,13 @@ fun SongMenu(
     val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
 
 
+    val floating = com.shiny.music.ui.component.LocalFloatingSongMenu.current
     LazyColumn(
         contentPadding = PaddingValues(
             start = 0.dp,
             top = 0.dp,
             end = 0.dp,
-            bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding(),
+            bottom = if (floating) 6.dp else 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding(),
         ),
     ) {
         // download and play next are what people open this for, so they get the two cards
@@ -430,7 +438,34 @@ fun SongMenu(
             )
         }
 
-        item { Spacer(modifier = Modifier.height(10.dp)) }
+        if (!floating) item { Spacer(modifier = Modifier.height(10.dp)) }
+
+        item {
+            Material3MenuGroup(
+                items = listOf(
+                    previewMenuItem(song.toMediaMetadata()) {
+                        onDismiss()
+                        playerConnection.playQueue(
+                            com.shiny.music.playback.queues.ListQueue(title = song.song.title, items = listOf(song.toMediaItem())),
+                        )
+                    },
+                    Material3MenuItemData(
+                        title = { Text(text = stringResource(R.string.add_to_queue)) },
+                        icon = { Icon(painterResource(R.drawable.queue_music), contentDescription = null) },
+                        onClick = {
+                            onDismiss()
+                            playerConnection.addToQueue(song.toMediaItem())
+                        },
+                    ),
+                    startSessionItem {
+                        onDismiss()
+                        playerConnection.startSession(song.toMediaItem())
+                    },
+                ),
+            )
+        }
+
+        if (!floating) item { Spacer(modifier = Modifier.height(12.dp)) }
 
         item {
             Material3MenuGroup(
@@ -451,6 +486,7 @@ fun SongMenu(
                     song.song.albumId?.let { albumId ->
                         Material3MenuItemData(
                             title = { Text(text = stringResource(R.string.view_album)) },
+                            description = { Text(song.album?.title ?: song.song.albumName.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             icon = { Icon(painterResource(R.drawable.album), contentDescription = null) },
                             onClick = {
                                 onDismiss()
@@ -460,6 +496,7 @@ fun SongMenu(
                     },
                     Material3MenuItemData(
                         title = { Text(text = stringResource(R.string.view_artist)) },
+                        description = { Text(song.artists.joinToString { it.name }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         icon = { Icon(painterResource(R.drawable.artist), contentDescription = null) },
                         onClick = {
                             if (song.artists.size == 1) {
@@ -474,7 +511,7 @@ fun SongMenu(
             )
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        if (!floating) item { Spacer(modifier = Modifier.height(12.dp)) }
 
         item {
             Material3MenuGroup(
@@ -501,7 +538,7 @@ fun SongMenu(
             )
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        if (!floating) item { Spacer(modifier = Modifier.height(12.dp)) }
 
         item {
             Material3MenuGroup(
@@ -514,19 +551,11 @@ fun SongMenu(
                             playerConnection.playQueue(YouTubeQueue.radio(song.toMediaMetadata()))
                         },
                     ),
-                    Material3MenuItemData(
-                        title = { Text(text = stringResource(R.string.add_to_queue)) },
-                        icon = { Icon(painterResource(R.drawable.queue_music), contentDescription = null) },
-                        onClick = {
-                            onDismiss()
-                            playerConnection.addToQueue(song.toMediaItem())
-                        },
-                    ),
                 ),
             )
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        if (!floating) item { Spacer(modifier = Modifier.height(12.dp)) }
 
         item {
             Material3MenuGroup(
@@ -692,7 +721,7 @@ fun SongMenu(
             )
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        if (!floating) item { Spacer(modifier = Modifier.height(12.dp)) }
 
         item {
             val exportable = com.shiny.music.export.AudioExporter.isEligible(song.id)
@@ -728,7 +757,7 @@ fun SongMenu(
             )
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        if (!floating) item { Spacer(modifier = Modifier.height(12.dp)) }
 
         item {
             Material3MenuGroup(
@@ -755,7 +784,7 @@ fun SongMenu(
             )
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        if (!floating) item { Spacer(modifier = Modifier.height(12.dp)) }
 
         item {
             Material3MenuGroup(

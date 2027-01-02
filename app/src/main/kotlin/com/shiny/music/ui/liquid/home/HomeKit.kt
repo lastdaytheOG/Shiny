@@ -103,12 +103,14 @@ import com.shiny.music.ui.liquid.statusBarHeight
 import com.shiny.music.ui.theme.pressScale
 import com.shiny.music.ui.utils.resize
 
-internal val HomeInset = 36.dp
+internal val HomeHeroInset = 36.dp
+internal val HomeInset = 22.dp
 internal val HomeGap = 15.dp
 internal val HomeCardSize = 137.dp
 internal val HomeCardRadius = 16.dp
-internal val LibraryCoverSize = 108.dp
-internal val PlaylistCoverSize = 168.dp
+internal val LibraryCoverSize = 120.dp
+internal val RecentlyPlayedCoverSize = 144.dp
+internal val PlaylistCoverSize = 160.dp
 internal val HomeRowHeight = 54.dp
 private val HomeTracking = (-0.06).em
 
@@ -126,6 +128,7 @@ internal fun HomePage(
     heroHeightPx: Float,
     navController: NavController,
     heroOverlay: Boolean = false,
+    glow: () -> Float = { 1f },
     avatar: @Composable () -> Unit,
     behind: @Composable BoxScope.() -> Unit,
     content: LazyListScope.() -> Unit,
@@ -171,7 +174,7 @@ internal fun HomePage(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(top = topInset + 14.dp, bottom = 16.dp, start = HomeInset, end = 30.dp)
+                .padding(top = topInset + 14.dp, bottom = 16.dp, start = if (heroOverlay) HomeHeroInset else HomeInset, end = if (heroOverlay) 30.dp else HomeInset)
                 .graphicsLayer {
                     val h = away.value
                     translationY = -(topInset + 64.dp).toPx() * 0.45f * h
@@ -187,7 +190,22 @@ internal fun HomePage(
                 tint = iconTint,
                 modifier = Modifier
                     .offset(x = (-8).dp)
-                    .size(34.dp),
+                    .size(34.dp)
+                    .graphicsLayer {
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                        val peak = kotlin.math.sin(glow() * Math.PI).toFloat()
+                        scaleX = 1f + peak * .075f
+                        scaleY = scaleX
+                    }
+                    .drawWithCache {
+                        val sheen = Brush.linearGradient(listOf(Color.Transparent, Color.White, Color.Transparent))
+                        onDrawWithContent {
+                            drawContent()
+                            val t = glow()
+                            if (t < 1f) drawRect(sheen, alpha = .65f * kotlin.math.sin(t * Math.PI).toFloat(),
+                                blendMode = androidx.compose.ui.graphics.BlendMode.SrcAtop)
+                        }
+                    },
             )
             avatar()
         }
@@ -203,6 +221,7 @@ internal fun HomeSectionTitle(
     title: String,
     label: String? = null,
     thumbnail: (@Composable () -> Unit)? = null,
+    topHeading: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val colors = Liquid.colors
@@ -234,7 +253,11 @@ internal fun HomeSectionTitle(
             }
             Text(
                 title,
-                style = if (label == null) HomeLabelStyle else HomeLabelStyle.copy(fontSize = 22.sp, lineHeight = 25.sp),
+                style = when {
+                    topHeading -> HomeTitleStyle.copy(fontSize = 27.sp, lineHeight = 32.sp, letterSpacing = (-.04).em)
+                    label == null -> HomeLabelStyle
+                    else -> HomeLabelStyle.copy(fontSize = 22.sp, lineHeight = 25.sp)
+                },
                 color = colors.label,
                 maxLines = if (label == null) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
@@ -279,10 +302,10 @@ internal fun <T> HomeRow(
 internal fun <T> HomeTrackGrid(
     items: List<T>,
     key: (T) -> Any,
+    state: androidx.compose.foundation.lazy.grid.LazyGridState = rememberLazyGridState(),
     cell: @Composable (item: T, index: Int, modifier: Modifier) -> Unit,
 ) {
     val rows = items.size.coerceIn(1, 3)
-    val state = rememberLazyGridState()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val column = maxWidth - HomeInset - 50.dp
         LazyHorizontalGrid(
@@ -313,8 +336,10 @@ internal fun HomeTrackRow(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     rank: Int? = null,
+    palette: com.shiny.music.ui.liquid.ArtworkPalette? = null,
 ) {
     val colors = Liquid.colors
+    val ink = palette?.title ?: colors.label
     val interaction = remember { MutableInteractionSource() }
     val cover = RoundedCornerShape(10.dp)
     Row(
@@ -337,12 +362,12 @@ internal fun HomeTrackRow(
             Text(
                 text = homeTitle(title),
                 style = HomeCardTitleStyle.copy(fontSize = 15.sp),
-                color = if (isActive) Liquid.colors.accent else colors.label.copy(alpha = 0.92f),
+                color = if (isActive) palette?.action ?: colors.accent else ink.copy(alpha = 0.92f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrEmpty()) {
-                Text(homeByline(subtitle), style = HomeCardSubtitleStyle, color = colors.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(homeByline(subtitle), style = HomeCardSubtitleStyle, color = palette?.metadata ?: colors.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Box(
@@ -355,10 +380,10 @@ internal fun HomeTrackRow(
             Box(
                 Modifier
                     .size(24.dp)
-                    .background(colors.label.copy(alpha = 0.14f), CircleShape),
+                    .background(palette?.fill ?: ink.copy(alpha = 0.14f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.MoreHoriz, stringResource(R.string.more_options), tint = colors.label.copy(alpha = 0.85f), modifier = Modifier.size(17.dp))
+                Icon(Icons.Rounded.MoreHoriz, stringResource(R.string.more_options), tint = ink.copy(alpha = 0.85f), modifier = Modifier.size(17.dp))
             }
         }
     }

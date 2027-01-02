@@ -78,6 +78,11 @@ import com.shiny.music.playback.lossless.HighResAudioRenderer
 import com.shiny.music.playback.lossless.HighResAudioSink
 import com.shiny.music.playback.lossless.JioSaavnEnabledKey
 import com.shiny.music.playback.lossless.JioSaavnResolver
+import com.shiny.music.playback.lossless.MatchDesk
+import com.shiny.music.playback.lossless.UpgradePolicy
+import com.shiny.music.playback.lossless.JioSaavnSource
+import com.shiny.music.playback.lossless.MatchChoice
+import com.shiny.music.playback.lossless.CataloguePage
 import com.shiny.music.playback.lossless.SwitchTries
 import com.shiny.music.playback.lossless.canSwitchAgain
 import com.shiny.music.playback.lossless.canRetry
@@ -210,6 +215,7 @@ import com.shiny.music.playback.queues.EmptyQueue
 import com.shiny.music.playback.queues.PlaybackOrigin
 import com.shiny.music.playback.queues.ListQueue
 import com.shiny.music.playback.queues.Queue
+import com.shiny.music.playback.queues.QueueBookmark
 import com.shiny.music.playback.queues.YouTubeQueue
 import com.shiny.music.playback.queues.filterExplicit
 import com.shiny.music.playback.queues.filterVideoSongs
@@ -298,6 +304,9 @@ class MusicService :
     Player.Listener {
     @Inject
     lateinit var database: MusicDatabase
+
+    @Inject
+    lateinit var offlineAvailability: com.shiny.music.ui.liquid.OfflineAvailabilityRepository
 
     @Inject
     lateinit var lyricsHelper: com.shiny.music.lyrics.LyricsHelper
@@ -574,7 +583,7 @@ class MusicService :
         songUrlCache.keys.filter { it.startsWith(prefix) }.forEach(::forgetStreamUrl)
     }
 
-    private fun resumePlayback() {
+    internal fun resumePlayback() {
         if (waitingForNetworkConnection.value && connectivityObserver.isCurrentlyConnected()) {
             isNetworkConnected.value = true
             triggerRetry(resume = true)
@@ -696,9 +705,56 @@ class MusicService :
             }
         }
     }
+    internal val saavnDiscoveryEnabled get() = jioSaavn.enabled
+    internal val matchDesk by lazy { MatchDesk(applicationContext) }
+    private val saavnCatalogue by lazy { JioSaavnSource(matchDesk) }
+
+    internal fun canBrowseSources() = jioSaavn.canStream() || (lossless.enabled && lossless.canStream() &&
+        matchDesk.providers.any { it.hasCatalogue && it.usable })
+
+    internal suspend fun browseMatches(id: String?, query: String): List<CataloguePage> {
+        val target = if (id == null) com.shiny.music.playback.lossless.Recording.of(query, "", 0)
+        else {
+            val track = player.currentMediaItem?.metadata?.takeIf { it.id == id } ?: return emptyList()
+            com.shiny.music.playback.lossless.Recording.of(lossless.complete(track))
+        }
+        val addons = lossless.enabled && lossless.canStream()
+        val jio = if (jioSaavn.canStream()) saavnCatalogue else null
+        return matchDesk.browse(target, query, jio, addons)
+    }
+
+    internal fun changeUpgradePolicy(id: String, policy: UpgradePolicy) {
+        matchDesk.policy = policy
+        val track = player.currentMediaItem?.metadata?.takeIf { it.id == id } ?: return
+        val complete = lossless.complete(track)
+        jioSaavn.clear()
+        aacTries.reset()
+        lossless.recheck(complete)
+        if (policy != UpgradePolicy.LosslessOnly) jioSaavn.warm(complete)
+        preloadUpcomingItems()
+    }
+
+    internal fun changeMatch(id: String, pick: MatchChoice?, reject: Boolean = false) {
+        val track = player.currentMediaItem?.metadata?.takeIf { it.id == id } ?: return
+        if (pick == null) matchDesk.reset(id, com.shiny.music.playback.lossless.Recording.of(track).artist) else matchDesk.choose(id, pick, reject)
+        val complete = lossless.complete(track)
+        jioSaavn.reset(id)
+        aacTries.reset()
+        lossless.recheck(complete)
+        if (jioSaavn.canStream(id)) jioSaavn.warm(complete)
+    }
+
     private val jioSaavn: JioSaavnResolver by lazy {
         JioSaavnResolver(
             scope = resolveScope,
+            find = saavnCatalogue::lookup,
+            currentPick = matchDesk::choice,
+            addonAllowed = { id ->
+                matchDesk.choice(id)?.takeIf { it.aac }?.let { pick ->
+                    lossless.enabled && lossless.canStream() &&
+                        matchDesk.providers.any { it.key == pick.source && it.usable }
+                }
+            },
             canStreamNow = {
                 !cachedDataSaver && isNetworkConnected.value && ::connectivityManager.isInitialized
             },
@@ -720,9 +776,17 @@ class MusicService :
         } else {
             upgrades.put(id, LosslessPlayback(info, online))
             scope.launch {
-                if (info.codec != "AAC") withContext(Dispatchers.IO) { recoverSong(id, isOfflinePlayback = true) }
+                withContext(Dispatchers.IO) { recoverSong(id, isOfflinePlayback = true) }
+                if (online) levelWhenKnown(id)
             }
         }
+    }
+
+    private suspend fun levelWhenKnown(id: String) {
+        val known = withContext(Dispatchers.IO) { database.format(id).first() }
+        if (known != null) return
+        kotlinx.coroutines.withTimeoutOrNull(8_000) { database.format(id).first { it != null } } ?: return
+        if (player.currentMediaItem?.mediaId == id) setupLoudnessEnhancer()
     }
 
     override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -812,7 +876,7 @@ class MusicService :
                 ) null else state
             } ?: if (isAacUpgrade) null else FlacStatus.Metadata
         }
-        if (!local && upgrade == null && original?.downloaded != true && jioSaavn.canStream() &&
+        if (!local && upgrade == null && original?.downloaded != true && jioSaavn.canStream(id) &&
             lossless.prepared(id) == null
         ) {
             item.metadata?.let { tag ->
@@ -872,7 +936,18 @@ class MusicService :
 
     private fun maybeUseJioSaavn(quality: PlaybackQuality) {
         val id = quality.id
-        if (player.currentMediaItem?.mediaId != id || quality.lossless || upgrades.get(id) != null ||
+        if (matchDesk.policy == UpgradePolicy.LosslessOnly) return
+        if (matchDesk.policy == UpgradePolicy.PreferLossless &&
+            quality.status in listOf(FlacStatus.Searching, FlacStatus.Retrying, FlacStatus.Switching)) return
+        val duration = player.duration
+        val prepared = jioSaavn.ready(id) ?: return
+        if (duration <= 0) return
+        val incoming = prepared.length * 8000L / duration
+        val playing = upgrades.get(id)
+        if (playing?.info?.bytes == prepared.length) return
+        if (playing == null && matchDesk.choice(id) == null &&
+            ((quality.bitrate ?: 0) >= incoming || (quality.bitrate ?: 0) <= 0 && incoming < 256_000)) return
+        if (player.currentMediaItem?.mediaId != id || quality.lossless ||
             openedAudio.get(id)?.downloaded == true || jioSaavn.ready(id) == null || lossless.prepared(id) != null || aacTries.spent(id)
         ) return
         switchToPreparedFlac(id, automatic = true, aacOnly = true)
@@ -904,7 +979,7 @@ class MusicService :
             old.playbackParameters == settings && old.duration - old.currentPosition > 8_000 &&
             (sleepTimer.triggerTime < 0 || sleepTimer.triggerTime - System.currentTimeMillis() > 10_000) &&
             if (aacOnly) {
-                jioSaavn.canStream() && jioSaavn.ready(id) != null &&
+                matchDesk.policy != UpgradePolicy.LosslessOnly && jioSaavn.canStream(id) && jioSaavn.ready(id) != null &&
                     lossless.prepared(id) == null && playbackQuality.value?.lossless != true
             } else {
                 lossless.online && isNetworkConnected.value && !cachedDataSaver
@@ -954,7 +1029,7 @@ class MusicService :
                     return@launch
                 }
                 val info = selected.get() ?: return@launch
-                val streamStillAllowed = if (aacOnly) jioSaavn.canStream() else lossless.canStream()
+                val streamStillAllowed = if (aacOnly) jioSaavn.canStream(id) else lossless.canStream()
                 if (!valid() || !streamStillAllowed || old.mediaItemCount != items.size ||
                     items.indices.any { items[it] != old.getMediaItemAt(it) } ||
                     !order.contentEquals(currentPlayOrder())
@@ -1222,6 +1297,8 @@ class MusicService :
             if (::player.isInitialized && player.isPlaying) {
                 if (!cachedPreloadEnabled || !lossless.canStream()) clearFlacPreload()
                 else if (upcomingFlacIds.isEmpty()) preloadUpcomingItems()
+                if (!cachedPreloadEnabled || !jioSaavn.canStream()) clearSaavnPreload()
+                else if (upcomingSaavnIds.isEmpty()) preloadUpcomingItems()
             }
             cachedRememberShuffleAndRepeat = read(RememberShuffleAndRepeatKey, true)
             cachedResumeOnBluetoothConnect = read(ResumeOnBluetoothConnectKey, false)
@@ -1269,11 +1346,13 @@ class MusicService :
                 val sources = runCatching { ProviderStore.read(this@MusicService) }.getOrDefault(emptyList())
                 val modulesDir = java.io.File(noBackupFilesDir, "js-modules")
                 val providers = sources.filter { it.enabled && it.valid() }.map {
-                    it.provider(cacheDir, modulesDir) { (audioRoutes[player] ?: AudioRoute()).isLosslessOutput(this@MusicService) }
+                    it.provider(cacheDir, modulesDir, desk = matchDesk) { (audioRoutes[player] ?: AudioRoute()).isLosslessOutput(this@MusicService) }
                 }
+                matchDesk.providers = providers
                 lossless.replaceSearch(
                     FlacSearch(
                         providers = providers,
+                        desk = matchDesk,
                         missRoot = java.io.File(cacheDir, "flac-misses"),
                         selectionMode = cachedSelectionMode,
                     ),
@@ -1370,6 +1449,7 @@ class MusicService :
             toggleLike = ::toggleLike
             toggleStartRadio = ::toggleStartRadio
             toggleLibrary = ::toggleLibrary
+            onExternalCommand = { preview.commanded(it) }
         }
         mediaSession =
             MediaLibrarySession
@@ -1529,7 +1609,7 @@ class MusicService :
             if (muted) 0f else volume
         }.collectLatest(scope) {
 
-            if (!isCrossfading.value) player.volume = it
+            if (!isCrossfading.value && !musicHushed) player.volume = it
         }
 
         currentSong.map { song ->
@@ -1744,13 +1824,16 @@ class MusicService :
                         }
                 }
 
+                playerInitialized.first { it }
+                val sessionRestored = sessions.restore(restored.queue, restored.playerState)
+
                 var restoredQueue: Queue? = null
-                restored.queue?.let { queue ->
+                restored.queue?.takeUnless { sessionRestored }?.let { queue ->
                     runCatching {
                         val persistedQueue = queue.toQueue()
                         playerInitialized.first { it }
 
-                        if (isActive && player.mediaItemCount == 0) {
+                        if (isActive && player.mediaItemCount == 0 && queueLoadsInFlight == 0) {
 
                             playQueue(queue = persistedQueue, playWhenReady = false, prepare = false)
                             restoredQueue = persistedQueue
@@ -1775,6 +1858,9 @@ class MusicService :
             }
         }
 
+        if (!cachedPersistentQueue) sessions.detach()
+        _playerFlow.collect(scope) { sessions.watch(it) }
+
         scope.launch {
             var savedPosition = -1L
             while (isActive) {
@@ -1789,7 +1875,39 @@ class MusicService :
         }
     }
 
-    private fun createExoPlayer(staging: Boolean = false, selected: (String, FlacInfo?, Boolean) -> Unit = ::selectAudio): ExoPlayer {
+    internal val preview by lazy { com.shiny.music.preview.ServicePreview(this) }
+
+    internal var musicHushed = false
+
+    internal fun openPreviewPlayer(buffers: DefaultLoadControl): ExoPlayer =
+        createExoPlayer(staging = true, buffers = buffers) { _, _, _ -> }.also { opened ->
+            playerSilenceProcessors.remove(opened)?.instantModeEnabled = false
+            opened.skipSilenceEnabled = false
+            opened.setOffloadEnabled(false)
+            opened.playbackParameters = fxPlaybackParameters() ?: PlaybackParameters.DEFAULT
+        }
+
+    internal fun closePreviewPlayer(opened: ExoPlayer) {
+        playerSilenceProcessors.remove(opened)
+        playerEqProcessors.remove(opened)?.let { equalizerService.removeAudioProcessor(it) }
+        audioRoutes.remove(opened)
+        runCatching { opened.release() }
+    }
+
+    internal val musicWanted: Boolean
+        get() = (player.playWhenReady && player.playbackState != Player.STATE_ENDED) || preview.control.keepsMusicWaiting
+
+    internal val audioDucked get() = lastAudioFocusState == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+
+    internal fun releaseFocusIfSilent() {
+        if (!isPlayingOrAboutTo() && !wasPlayingBeforeAudioFocusLoss) abandonAudioFocus()
+    }
+
+    private fun createExoPlayer(
+        staging: Boolean = false,
+        buffers: DefaultLoadControl? = null,
+        selected: (String, FlacInfo?, Boolean) -> Unit = ::selectAudio,
+    ): ExoPlayer {
         val eqProcessor = CustomEqualizerAudioProcessor()
         equalizerService.addAudioProcessor(eqProcessor)
 
@@ -1804,7 +1922,7 @@ class MusicService :
             .setMediaSourceFactory(createMediaSourceFactory(selected))
             .setRenderersFactory(createRenderersFactory(eqProcessor, silenceProcessor, route))
             .setLoadControl(
-                DefaultLoadControl.Builder()
+                buffers ?: DefaultLoadControl.Builder()
                     .setBufferDurationsMs(50_000, 75_000, 450, 1_250)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
@@ -1892,16 +2010,17 @@ class MusicService :
                     }
                 }
 
-                player.volume = if (isMuted.value) 0f else playerVolume.value
                 lastAudioFocusState = focusChange
+                player.volume = blendTargetVolume()
             }
 
             AudioManager.AUDIOFOCUS_LOSS -> {
                 focusGainJob?.cancel()
                 hasAudioFocus = false
                 waitingForDelayedAudioFocus = false
-                wasPlayingBeforeAudioFocusLoss = isPlayingOrAboutTo()
-                if (wasPlayingBeforeAudioFocusLoss) {
+                val held = preview.giveWay()
+                wasPlayingBeforeAudioFocusLoss = isPlayingOrAboutTo() || held
+                if (isPlayingOrAboutTo()) {
                     player.pause()
                 }
                 abandonAudioFocus()
@@ -1912,10 +2031,11 @@ class MusicService :
                 focusGainJob?.cancel()
                 hasAudioFocus = false
                 waitingForDelayedAudioFocus = false
+                val held = preview.giveWay()
                 if (isPlayingOrAboutTo()) {
                     pauseUntilFocusReturns()
-                } else if (player.playWhenReady) {
-                    wasPlayingBeforeAudioFocusLoss = false
+                } else if (held || player.playWhenReady) {
+                    wasPlayingBeforeAudioFocusLoss = held
                 }
                 lastAudioFocusState = focusChange
             }
@@ -1924,20 +2044,20 @@ class MusicService :
                 hasAudioFocus = false
                 wasPlayingBeforeAudioFocusLoss = player.isPlaying
                 if (player.isPlaying) {
-                    player.volume = if (isMuted.value) 0f else (playerVolume.value * 0.2f)
+                    player.volume = if (isMuted.value || musicHushed) 0f else (playerVolume.value * 0.2f)
                 }
                 lastAudioFocusState = focusChange
             }
 
             AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK -> {
                 hasAudioFocus = true
-                player.volume = if (isMuted.value) 0f else playerVolume.value
                 lastAudioFocusState = focusChange
+                player.volume = blendTargetVolume()
             }
         }
     }
 
-    private fun isPhoneCallActive(): Boolean = try {
+    internal fun isPhoneCallActive(): Boolean = try {
         CallAudioPolicy.isPhoneCall(audioManager.mode).also {
             audioModeFailureLogged = false
         }
@@ -1967,7 +2087,7 @@ class MusicService :
         callHoldJob?.cancel()
     }
 
-    private fun holdPlaybackForCall() {
+    internal fun holdPlaybackForCall() {
         pauseUntilFocusReturns()
         if (callHoldJob?.isActive == true) return
         callHoldJob = scope.launch {
@@ -2285,7 +2405,10 @@ class MusicService :
             return
         }
 
+        preview.giveWay()
         together.onQueueReplacing(player)
+        sessions.queueStarting(fills = queue.preloadItem != null)
+        queueBeforeLoad = if (queue.preloadItem != null) null else queueBeforeLoad ?: queueDetails()
         restoredQueueAwaitingPrepare = false
         queuePageLoadJob?.cancel()
         queuePageLoadJob = null
@@ -2313,11 +2436,13 @@ class MusicService :
         originalQueueSize = 0
         if (queue.preloadItem != null) {
 
+            lookUpBetter(queue.preloadItem)
             player.setMediaItem(queue.preloadItem!!.toMediaItem(), startPositionMs.coerceAtLeast(0L))
             player.prepare()
             player.playWhenReady = playWhenReady
         }
         queueLoadsInFlight++
+        var replaced = queue.preloadItem != null
         scope.launch(SilentHandler) {
             try {
                 val initialStatus =
@@ -2355,11 +2480,14 @@ class MusicService :
                     }
                 } else {
                     val safeIndex = initialStatus.mediaItemIndex.coerceIn(0, (initialStatus.items.size - 1).coerceAtLeast(0))
+                    queueBeforeLoad = null
+                    if (prepare) lookUpBetter(initialStatus.items.getOrNull(safeIndex)?.metadata)
                     player.setMediaItems(
                         initialStatus.items,
                         safeIndex,
                         initialStatus.position,
                     )
+                    replaced = true
                     if (prepare) {
                         player.prepare()
                     } else {
@@ -2377,12 +2505,189 @@ class MusicService :
                 queueLoadsInFlight--
 
                 if (isActive && generation == playQueueGeneration) {
+                    if (replaced) markSource(queue) else putBackQueueDetails()
                     together.onQueueReplaced()
+                    sessions.control.onQueueReplaced(replaced)
+                    loadQueuePageIfRunningLow()
+                    continueWhenRunningOut()
+                } else if (isActive && queueLoadsInFlight == 0) {
                     loadQueuePageIfRunningLow()
                     continueWhenRunningOut()
                 }
             }
         }
+    }
+
+    private class QueueDetails(
+        val queue: Queue,
+        val title: String?,
+        val sourceSize: Int,
+        val preShuffled: Boolean,
+        val origin: PlaybackOrigin?,
+        val autoplay: Set<String>,
+        val autoplaySeeds: Set<String>,
+        val upNextOrigins: Map<String, UpNextOrigin>,
+        val autoplayRadio: Boolean,
+        val shuffle: Boolean,
+        val bookmark: QueueBookmark?,
+    )
+
+    private var queueBeforeLoad: QueueDetails? = null
+
+    private val sourceMarks = java.util.WeakHashMap<Queue, QueueBookmark>()
+
+    private fun markSource(queue: Queue) {
+        val place = queue.bookmark
+        if (place != null) sourceMarks[queue] = place else sourceMarks.remove(queue)
+    }
+
+    private fun queueDetails() = QueueDetails(
+        currentQueue, queueTitle, originalQueueSize, queueIsPreShuffled, queueOrigin, autoplayAdded.toSet(), autoplaySeeds.toSet(),
+        HashMap(upNextOrigins), autoplayRadio, player.shuffleModeEnabled, sourceMarks[currentQueue],
+    )
+
+    private fun putBackQueueDetails() {
+        val before = queueBeforeLoad ?: return
+        queueBeforeLoad = null
+        currentQueue = before.queue
+        queueTitle = before.title
+        originalQueueSize = before.sourceSize
+        queueIsPreShuffled = before.preShuffled
+        queueOrigin = before.origin
+        queueHeadPending = false
+        autoplayRadio = before.autoplayRadio
+        autoplayAdded.clear()
+        autoplayAdded += before.autoplay
+        autoplaySeeds.clear()
+        autoplaySeeds += before.autoplaySeeds
+        upNextOrigins.clear()
+        upNextOrigins += before.upNextOrigins
+        showingSession = true
+        try {
+            player.shuffleModeEnabled = before.shuffle
+        } finally {
+            showingSession = false
+        }
+        updateQueuePageStatus()
+    }
+
+    internal fun cancelQueueLoad() {
+        if (queueBeforeLoad == null) return
+        playQueueGeneration++
+        putBackQueueDetails()
+    }
+
+    internal fun takeOverQueue() {
+        detachFromSourceQueue()
+        queueTitle = null
+        originalQueueSize = player.mediaItemCount
+        queueOrigin = null
+        queueHeadPending = false
+        autoplayRadio = false
+        autoplayAdded.clear()
+        autoplaySeeds.clear()
+        upNextOrigins.clear()
+        autoplayFoundNothingFor = null
+    }
+
+    internal val sessions by lazy { com.shiny.music.sessions.ServiceSessions(this) }
+
+    private var showingSession = false
+
+    internal val queueSource: Queue get() = queueBeforeLoad?.queue ?: currentQueue
+
+    internal val queueBookmark: QueueBookmark? get() = queueBeforeLoad.let { if (it != null) it.bookmark else sourceMarks[currentQueue] }
+
+    internal val queueName: String? get() = queueBeforeLoad.let { if (it != null) it.title else queueTitle }
+
+    internal val queueIsShuffled: Boolean get() = queueBeforeLoad?.shuffle ?: player.shuffleModeEnabled
+
+    internal val queueKeepsItsOrder: Boolean get() = queueBeforeLoad?.preShuffled ?: queueIsPreShuffled
+
+    internal val sourceQueueSize: Int get() = queueBeforeLoad?.sourceSize ?: originalQueueSize
+
+    internal val autoplaySongs: Set<String> get() = queueBeforeLoad?.autoplay ?: autoplayAdded.toSet()
+
+    internal val queuePageLoading: Boolean get() = queuePageLoadJob?.isActive == true
+
+    internal val queueLoading: Boolean get() = queueLoadsInFlight > 0
+
+    internal fun playOrderNow(): IntArray = currentPlayOrder()
+
+    internal fun allowsSong(song: com.shiny.music.models.MediaMetadata): Boolean =
+        !(cachedHideExplicit && song.explicit) && !(cachedHideVideoSongsEffective && song.isVideoSong)
+
+    internal fun showSession(session: com.shiny.music.sessions.PreparedSession, source: Queue?, play: Boolean, load: Boolean) {
+        val saved = session.queue
+        require(session.items.isNotEmpty() && session.items.size == saved.songs.size) { "Nothing to restore" }
+        preview.giveWay()
+        listenTracker.end(EndReason.Stopped)
+        if (isCrossfading.value) blendInterrupted = true
+        retryJob?.cancel()
+        waitingForNetworkConnection.value = false
+        queuePageLoadJob?.cancel()
+        queuePageLoadJob = null
+        queueBeforeLoad = null
+        currentQueue = source ?: ListQueue(title = saved.title, items = emptyList(), preShuffled = saved.preShuffled)
+        markSource(currentQueue)
+        autoplaySeeds.clear()
+        autoplayAdded.clear()
+        autoplayAdded += saved.autoplay
+        forgetAutoplayFailures()
+        queueSessionId.value++
+        queueUndo.value = null
+        queueOrigin = currentQueue.origin
+        queueHeadPending = false
+        autoplayRadio = false
+        upNextOrigins.clear()
+        playQueueGeneration++
+        autoplayFoundNothingFor = null
+        queueTitle = saved.title
+        originalQueueSize = saved.sourceSize
+        queueIsPreShuffled = saved.preShuffled
+        showingSession = true
+        try {
+            player.repeatMode = saved.repeatMode
+            player.shuffleModeEnabled = saved.shuffle
+            player.setMediaItems(session.items, saved.index, saved.positionMs)
+            if (saved.shuffle) {
+                saved.order?.takeIf { it.size == session.items.size }?.let(::setPlayOrder)
+                    ?: applyShuffleOrder(saved.index, session.items.size, cachedShufflePlaylistFirst)
+            }
+        } finally {
+            showingSession = false
+        }
+        restoredQueueAwaitingPrepare = !load
+        if (load) player.prepare()
+        player.playWhenReady = play
+        updateQueuePageStatus()
+        if (load) {
+            loadQueuePageIfRunningLow()
+            continueWhenRunningOut()
+        }
+        if (cachedPersistentQueue) saveQueueToDisk()
+    }
+
+    internal fun clearSession() {
+        preview.giveWay()
+        listenTracker.end(EndReason.Stopped)
+        if (isCrossfading.value) blendInterrupted = true
+        retryJob?.cancel()
+        waitingForNetworkConnection.value = false
+        queuePageLoadJob?.cancel()
+        queuePageLoadJob = null
+        playQueueGeneration++
+        queueBeforeLoad = null
+        currentQueue = EmptyQueue
+        queueTitle = null
+        originalQueueSize = 0
+        autoplayAdded.clear()
+        queueUndo.value = null
+        player.playWhenReady = false
+        player.stop()
+        player.clearMediaItems()
+        updateQueuePageStatus()
+        if (cachedPersistentQueue) saveQueueToDisk()
     }
 
     private var restoredQueueAwaitingPrepare = false
@@ -2458,6 +2763,7 @@ class MusicService :
                     appendToQueue(items, if (source) ShufflePlacement.Mixed else ShufflePlacement.End)
                     appended = items.isNotEmpty()
                 }
+                markSource(queue)
                 updateQueuePageStatus(queue)
             } catch (error: Throwable) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -2626,7 +2932,7 @@ class MusicService :
         fillingUpNext = true
         scope.launch(SilentHandler) {
             try {
-                val songs = withContext(Dispatchers.IO) { database.homeOfflineSongs(500) }
+                val songs = offlineAvailability.available()?.songs?.take(500).orEmpty()
                 if (!isCurrentAutoplayRequest(cachedAutoLoadMore, requestVersion, autoplayRequestVersion) || together.isFollowing) return@launch
                 if (generation != playQueueGeneration || player.currentMetadata?.id != current.id) return@launch
                 val queued = queuedMediaIds()
@@ -2955,10 +3261,12 @@ class MusicService :
         if (items.isEmpty()) return
         items.forEach { autoplayAdded -= it.mediaId }
         if (player.mediaItemCount == 0) {
+            sessions.queueStarting(fills = true)
             detachFromSourceQueue()
             player.setMediaItems(items)
             player.prepare()
             player.play()
+            sessions.control.onQueueReplaced(loaded = true)
             return
         }
         removeQueuedDuplicatesOf(items)
@@ -2990,8 +3298,6 @@ class MusicService :
             }
         }
     }
-
-    fun leaveSourceQueue() = detachFromSourceQueue()
 
     fun playSharedRecording() {
         val current = player
@@ -3083,12 +3389,14 @@ class MusicService :
     private fun detachFromSourceQueue() {
         queuePageLoadJob?.cancel()
         queuePageLoadJob = null
+        queueBeforeLoad = null
         currentQueue = EmptyQueue
         playQueueGeneration++
         queueSessionId.value++
         queueIsPreShuffled = false
         queueUndo.value = null
         updateQueuePageStatus()
+        sessions.control.onQueueReplaced(loaded = false)
     }
 
     fun moveUpcoming(mediaIndex: Int, toUpcomingSlot: Int) {
@@ -3422,12 +3730,8 @@ class MusicService :
         handoff?.cancel()
         currentLosslessId = mediaItem?.mediaId
         lossless.retain(mediaItem?.mediaId, upcomingFlacIds)
-        jioSaavn.retain(mediaItem?.mediaId)
-        if (jioSaavn.canStream() && mediaItem != null && !mediaItem.mediaId.isLocalMediaId() &&
-            !isDownloaded(mediaItem.mediaId) && upgrades.get(mediaItem.mediaId) == null
-        ) {
-            mediaItem.metadata?.let { jioSaavn.warm(lossless.complete(it)) }
-        }
+        jioSaavn.retain(mediaItem?.mediaId, upcomingSaavnIds)
+        lookUpBetter(mediaItem?.metadata)
 
         Timber.tag("fix403").d("media.transition item=${mediaItem?.mediaId} reason=$reason")
         socialPresencePublisher.notifyChanged()
@@ -3629,7 +3933,7 @@ class MusicService :
 
     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
         updateNotification()
-        if (shuffleModeEnabled) {
+        if (shuffleModeEnabled && !showingSession) {
 
             queueIsPreShuffled = false
             if (player.mediaItemCount == 0) return
@@ -3660,7 +3964,7 @@ class MusicService :
 
         cachedRepeatMode = repeatMode
         updateNotification()
-        if (repeatMode == REPEAT_MODE_OFF) {
+        if (repeatMode == REPEAT_MODE_OFF && !showingSession) {
             loadQueuePageIfRunningLow()
             continueWhenRunningOut()
         }
@@ -3869,6 +4173,33 @@ class MusicService :
         if (!connectivityObserver.isCurrentlyConnected() || networkCauseIn(error) is java.net.UnknownHostException) {
             if (!connectivityObserver.isCurrentlyConnected()) {
                 isNetworkConnected.value = false
+            }
+            if (!isNetworkConnected.value && cachedAutoSkipNextOnError && !together.isFollowing && player.playWhenReady &&
+                player.repeatMode != Player.REPEAT_MODE_ONE && player.hasNextMediaItem()
+            ) {
+                val failed = player
+                val start = failed.currentMediaItemIndex
+                val generation = playQueueGeneration
+                retryJob?.cancel()
+                retryJob = scope.launch {
+                    kotlinx.coroutines.yield()
+                    val available = offlineAvailability.available()
+                    if (player !== failed || generation != playQueueGeneration || player.currentMediaItemIndex != start ||
+                        player.currentMediaItem?.mediaId != mediaId || player.playerError == null || !player.playWhenReady) return@launch
+                    val timeline = player.currentTimeline
+                    if (available != null && !together.isFollowing) {
+                        val next = com.shiny.music.ui.liquid.nextPlayableIndex(start, timeline.windowCount,
+                            next = { timeline.getNextWindowIndex(it, REPEAT_MODE_OFF, player.shuffleModeEnabled) },
+                            playable = { player.getMediaItemAt(it).mediaId in available.ids })
+                        if (next != null) {
+                            player.seekTo(next, C.TIME_UNSET)
+                            player.prepare()
+                            return@launch
+                        }
+                    }
+                    if (connectivityObserver.isCurrentlyConnected()) player.prepare() else waitOnNetworkError()
+                }
+                return
             }
             Timber.tag(TAG).d("No usable network, waiting for connection")
             PlaybackHealth.record(PlaybackHealth.Event.Recovering(error.errorCodeName, "waitForNetwork", retryCount))
@@ -4347,7 +4678,8 @@ class MusicService :
                 return@Factory dataSpec
             }
 
-            var shouldBypassCache = bypassCacheForQualityChange.contains(mediaId)
+            val offline = !connectivityObserver.isCurrentlyConnected()
+            var shouldBypassCache = !offline && bypassCacheForQualityChange.contains(mediaId)
             var verifyCachedFormat = false
 
             val dbFormat = runBlocking(Dispatchers.IO) { database.format(mediaId).firstOrNull() }
@@ -4373,6 +4705,17 @@ class MusicService :
                     return@Factory dataSpec
                 }
 
+                // Fully cached streams can be played even after the signed URL expires.
+                if (offline) {
+                    val length = com.shiny.music.ui.liquid.completeLength(
+                        androidx.media3.datasource.cache.ContentMetadata.getContentLength(playerCache.getContentMetadata(mediaId)),
+                        dbFormat?.contentLength)
+                    if (length != null && playerCache.isCached(mediaId, 0, length)) {
+                        scope.launch(Dispatchers.IO) { recoverSong(mediaId, isOfflinePlayback = true) }
+                        return@Factory dataSpec
+                    }
+                    throw java.net.UnknownHostException("Track is unavailable offline")
+                }
                 val cachedUrl = usableCachedUrl("${mediaId}_${lockedQuality.name}", dbFormat?.contentLength)
 
                 if (downloadCache.isCached(
@@ -4516,6 +4859,8 @@ class MusicService :
             ::isDownloaded,
             selected,
             saavnFallback = jioSaavn::ready,
+            saavnPending = jioSaavn::pending,
+            saavnOpening = saavnCatalogue::opening,
             saavnCanStream = jioSaavn::canStream,
             sharedRecording = { together.state.value.active },
         )
@@ -4873,6 +5218,8 @@ class MusicService :
         }
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         usbBitPerfect.clear()
+        preview.release()
+        sessions.release()
         if (cachedPersistentQueue) {
 
             saveQueueJob?.cancel()
@@ -5164,6 +5511,29 @@ class MusicService :
     internal fun snippetSources(): androidx.media3.exoplayer.source.MediaSource.Factory =
         androidx.media3.exoplayer.source.DefaultMediaSourceFactory(createDataSourceFactory())
 
+    internal suspend fun isStoredHere(id: String): Boolean = withContext(Dispatchers.IO) {
+        if (id.isLocalMediaId()) {
+            return@withContext runCatching { contentResolver.openFileDescriptor(id.toUri(), "r")?.use { it.statSize != 0L } == true }.getOrDefault(false)
+        }
+        if (isDownloaded(id)) return@withContext true
+        val known = androidx.media3.datasource.cache.ContentMetadata.getContentLength(playerCache.getContentMetadata(id))
+        val length = if (known > 0) known else database.format(id).first()?.contentLength ?: 0L
+        length > 0 && playerCache.isCached(id, 0, length)
+    }
+
+    internal suspend fun previewHighlight(song: com.shiny.music.models.MediaMetadata): Long? = withContext(Dispatchers.IO) {
+        val duration = song.duration * 1000L
+        if (duration <= 0L) return@withContext null
+        getSharedPreferences("audio_highlights", MODE_PRIVATE).getLong("${song.id}:${duration / 1000}", -1).takeIf { it in 1 until duration }
+            ?: database.lyrics(song.id).first()?.lyrics?.let { raw ->
+                runCatching {
+                    com.shiny.music.ui.liquid.player.highlightTime(
+                        com.shiny.music.lyrics.LyricsUtils.parseLyrics(raw).take(600).map { it.time to it.text }, duration,
+                    )
+                }.getOrNull()
+            }
+    }
+
     internal suspend fun snippetStart(song: com.shiny.music.db.entities.Song): Long? = withContext(Dispatchers.IO) {
         val id = song.id
         val length = song.format?.contentLength ?: 0L
@@ -5216,8 +5586,11 @@ class MusicService :
         }
     }
 
-    private fun blendTargetVolume(): Float = when {
-        isMuted.value -> 0f
+    internal fun musicVolume(): Float = if (isMuted.value) 0f else blendVolume()
+
+    private fun blendTargetVolume(): Float = if (musicHushed) 0f else musicVolume()
+
+    private fun blendVolume(): Float = when {
         lastAudioFocusState == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> playerVolume.value * 0.2f
         else -> playerVolume.value
     }
@@ -5856,12 +6229,19 @@ class MusicService :
     private var likelyJob: Job? = null
 
     private val prewarmTarget = object : PlaybackPrewarm.Target {
-        override fun touched(mediaId: String?) {
+        override fun touched(mediaId: String?, track: com.shiny.music.models.MediaMetadata?) {
             resolveScope.launch {
                 if (mediaId == null || mediaId.isLocalMediaId()) {
-
+                    if (mediaId == null && jioSaavn.canStream()) {
+                        com.shiny.music.playback.lossless.FlacHttp.preconnect(com.shiny.music.playback.lossless.SAAVN_SEARCH_HOST)
+                        com.shiny.music.playback.lossless.FlacHttp.preconnect(com.shiny.music.playback.lossless.SAAVN_AUDIO_HOST)
+                    }
                     preconnect()
                     return@launch
+                }
+                if (jioSaavn.canStream(mediaId) && !together.state.value.active) launch {
+                    val song = track ?: database.song(mediaId).first()?.toMediaMetadata()
+                    if (song != null && !isDownloaded(mediaId) && mayUseSaavn(mediaId)) jioSaavn.touch(lossless.complete(song))
                 }
                 val quality = audioQuality
                 if (songUrlCache["${mediaId}_${quality.name}"]?.let { it.second > System.currentTimeMillis() } == true) return@launch
@@ -5878,6 +6258,10 @@ class MusicService :
             likelyJob = resolveScope.launch {
 
                 delay(LIKELY_PRECACHE_DELAY_MS)
+                if (jioSaavn.canStream()) {
+                    com.shiny.music.playback.lossless.FlacHttp.preconnect(com.shiny.music.playback.lossless.SAAVN_SEARCH_HOST)
+                    com.shiny.music.playback.lossless.FlacHttp.preconnect(com.shiny.music.playback.lossless.SAAVN_AUDIO_HOST)
+                }
                 Timber.tag(TAG).d("Likely songs: $mediaIds")
                 for (mediaId in mediaIds.distinct().take(LIKELY_PRECACHE_COUNT)) {
                     if (mediaId.isLocalMediaId() || isDownloaded(mediaId)) continue
@@ -5901,10 +6285,25 @@ class MusicService :
                         length = data.format.contentLength
                     }
                     precacheStart(mediaId, url, length)
+                    if (jioSaavn.canStream(mediaId) && mayUseSaavn(mediaId)) {
+                        database.song(mediaId).first()?.let { jioSaavn.warm(lossless.complete(it.toMediaMetadata()), queued = true) }
+                    }
                 }
             }
         }
     }
+
+    private fun lookUpBetter(track: com.shiny.music.models.MediaMetadata?) {
+        if (track == null || track.id.isLocalMediaId()) return
+        val wantsSaavn = jioSaavn.canStream(track.id) && mayUseSaavn(track.id)
+        val wantsLossless = lossless.canStream() && !together.state.value.active && !losslessDownloads.knows(track.id)
+        if (!wantsSaavn && !wantsLossless || isDownloaded(track.id)) return
+        val complete = lossless.complete(track)
+        if (wantsSaavn) jioSaavn.warm(complete)
+        if (wantsLossless && lossless.inLibrary(complete).isEmpty()) lossless.warm(complete)
+    }
+
+    private fun mayUseSaavn(id: String) = upgrades.get(id).let { it == null || it.info.codec == "AAC" }
 
     private fun isDownloaded(mediaId: String): Boolean {
         if (downloadFolderStore.contains(mediaId)) return true
@@ -5923,6 +6322,29 @@ class MusicService :
 
     @Volatile private var upcomingFlacIds = emptySet<String>()
     private var flacQueueJob: Job? = null
+    private var upcomingSaavnIds = emptySet<String>()
+    private var saavnQueueJob: Job? = null
+
+    private fun clearSaavnPreload() {
+        saavnQueueJob?.cancel()
+        upcomingSaavnIds = emptySet()
+        jioSaavn.retain(player.currentMediaItem?.mediaId)
+    }
+
+    private fun warmUpcomingSaavn(tracks: List<com.shiny.music.models.MediaMetadata>) {
+        val wanted = tracks.filter { jioSaavn.canStream(it.id) && !it.id.isLocalMediaId() && mayUseSaavn(it.id) }
+        saavnQueueJob?.cancel()
+        upcomingSaavnIds = wanted.mapTo(HashSet()) { it.id }
+        jioSaavn.retain(player.currentMediaItem?.mediaId, upcomingSaavnIds)
+        if (wanted.isEmpty()) return
+        saavnQueueJob = resolveScope.launch {
+            delay(650)
+            for (next in wanted) {
+                if (!isActive) break
+                if (!isDownloaded(next.id)) jioSaavn.warm(lossless.complete(next), queued = true)
+            }
+        }
+    }
 
     private fun clearFlacPreload() {
         flacQueueJob?.cancel()
@@ -5931,10 +6353,11 @@ class MusicService :
     }
 
     private fun preloadUpcomingItems() {
-        if (player.repeatMode == REPEAT_MODE_ONE) {
+        if (!isNetworkConnected.value || player.repeatMode == REPEAT_MODE_ONE) {
             preloadJob?.cancel()
             preloadTargets = emptyList()
             if (upcomingFlacIds.isNotEmpty()) clearFlacPreload()
+            if (upcomingSaavnIds.isNotEmpty()) clearSaavnPreload()
             return
         }
         val preloadEnabled = cachedPreloadEnabled
@@ -5955,7 +6378,13 @@ class MusicService :
         var index = currentIndex
         val flacQueue = mutableListOf<com.shiny.music.models.MediaMetadata>()
         val flacLimit = if (lossless.canStream() && preloadNetworkAllowed()) preloadLimit.coerceIn(2, 3) else 0
-        val count = maxOf(preloadLimit, flacLimit)
+        val saavnLimit = when {
+            !jioSaavn.canStream() || matchDesk.policy == UpgradePolicy.LosslessOnly || together.state.value.active -> 0
+            connectivityManager.isActiveNetworkMetered -> 1
+            else -> 2
+        }
+        val saavnQueue = mutableListOf<com.shiny.music.models.MediaMetadata>()
+        val count = maxOf(preloadLimit, flacLimit, saavnLimit)
         var visited = 0
         while (visited++ < count) {
             index = timeline.getNextWindowIndex(index, repeat, player.shuffleModeEnabled)
@@ -5963,8 +6392,10 @@ class MusicService :
             val item = player.getMediaItemAt(index)
             if (firstNextMeta == null) firstNextMeta = item.metadata
             if (visited <= flacLimit) item.metadata?.let { flacQueue.add(lossless.complete(it)) }
+            if (visited <= saavnLimit) item.metadata?.let(saavnQueue::add)
             if (visited <= preloadLimit) upcomingMediaIds.add(item.mediaId)
         }
+        warmUpcomingSaavn(saavnQueue)
         val ids = flacQueue.map { it.id }.toSet()
         if (ids != upcomingFlacIds || ids.any { lossless.statuses.value[it] == FlacStatus.Expired }) {
             flacQueueJob?.cancel()

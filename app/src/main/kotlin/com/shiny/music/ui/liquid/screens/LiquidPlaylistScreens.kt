@@ -5,6 +5,7 @@ import com.shiny.music.ui.liquid.NavPeek
 import com.shiny.music.ui.liquid.listRowMotion
 import com.shiny.music.ui.liquid.rememberListRowMotion
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -111,10 +112,27 @@ fun LiquidOnlinePlaylistScreen(
     val dbPlaylist by viewModel.dbPlaylist.collectAsState(initial = null)
     val listState = rememberLazyListState()
 
+    val peek = remember(viewModel.playlistId) { NavPeek.get(viewModel.playlistId) }
+    val offline = com.shiny.music.ui.liquid.LocalOffline.current
+    if (offline != null) {
+        val linked = dbPlaylist
+        val local by remember(linked?.id) {
+            linked?.let { database.playlistSongs(it.id) } ?: kotlinx.coroutines.flow.flowOf(emptyList())
+        }.collectAsState(initial = emptyList())
+        val playable = remember(local, songs, offline) {
+            if (local.isNotEmpty()) local.map { it.song }.filter { it.id in offline.ids }
+            else {
+                val index = offline.songs.associateBy { it.id }
+                songs.mapNotNull { index[it.id] }
+            }
+        }
+        SongCollection(navController, linked?.playlist?.name ?: playlist?.title ?: stringResource(R.string.liquid_playlist),
+            playable, offlineTotal = local.size.takeIf { it > 0 } ?: songs.size)
+        return
+    }
     val current = playlist
     if (current == null) {
         if (playlistError == null) {
-            val peek = remember(viewModel.playlistId) { NavPeek.get(viewModel.playlistId) }
             if (peek != null) LiquidCollectionPlaceholder(peek, onBack = { navController.navigateUp() })
             else LiquidLoadingPage(onBack = { navController.navigateUp() })
         } else {
@@ -160,12 +178,14 @@ fun LiquidOnlinePlaylistScreen(
     val footerText = pluralStringResource(R.plurals.liquid_songs_count, songs.size, songs.size)
 
     LiquidCollectionPage(
+        playlistNav = navController,
         title = current.title,
         subtitle = current.author?.name,
         onSubtitleClick = current.author?.id?.let { id -> { navController.navigate("artist/$id") } },
         meta = listOfNotNull(stringResource(R.string.liquid_playlist), current.songCountText).joinToString(" · "),
-        artwork = current.thumbnail?.resize(1080, 1080),
-        toneSource = current.thumbnail?.resize(544, 544),
+        artwork = (current.thumbnail ?: peek?.artwork)?.resize(1080, 1080),
+        previewArtwork = peek?.artwork?.resize(1080, 1080),
+        toneSource = (current.thumbnail ?: peek?.artwork)?.resize(544, 544),
         playEnabled = songs.isNotEmpty(),
         listState = listState,
         onBack = { navController.navigateUp() },
@@ -218,7 +238,7 @@ fun LiquidOnlinePlaylistScreen(
             GlassIconButton(
                 icon = Icons.Rounded.MoreHoriz,
                 onClick = {
-                    menuState.show {
+                    menuState.showFloating {
                         YouTubePlaylistMenu(
                             playlist = current,
                             songs = songs,
@@ -251,7 +271,7 @@ fun LiquidOnlinePlaylistScreen(
                 titleColor = ink.primary,
                 subtitleColor = ink.secondary,
                 separatorColor = ink.separator,
-                accent = ink.primary,
+                accent = ink.action,
                 showSeparator = index != songs.lastIndex,
             )
         }
@@ -309,6 +329,7 @@ fun LiquidSharedPlaylistScreen(
     val footerText = pluralStringResource(R.plurals.liquid_songs_count, songs.size, songs.size)
 
     LiquidCollectionPage(
+        playlistNav = navController,
         title = current.name,
         subtitle = null,
         meta = stringResource(R.string.liquid_playlist) + " · " + footerText,
@@ -357,7 +378,7 @@ fun LiquidSharedPlaylistScreen(
                 titleColor = ink.primary,
                 subtitleColor = ink.secondary,
                 separatorColor = ink.separator,
-                accent = ink.primary,
+                accent = ink.action,
                 showSeparator = index != songs.lastIndex,
             )
         }
@@ -422,6 +443,12 @@ fun LiquidLocalPlaylistScreen(
         return
     }
 
+    val offline = com.shiny.music.ui.liquid.LocalOffline.current
+    if (offline != null) {
+        val playable = remember(playlistSongs, offline) { playlistSongs.map { it.song }.filter { it.id in offline.ids } }
+        SongCollection(navController, current.playlist.name, playable, offlineTotal = playlistSongs.size)
+        return
+    }
     LaunchedEffect(current.id) { viewModel.loadSuggestions() }
 
     val rows = remember { mutableStateListOf<PlaylistSong>() }
@@ -432,11 +459,14 @@ fun LiquidLocalPlaylistScreen(
 
     val listState = rememberLazyListState()
     val headerCount = 1
+    val motionEnabled = com.shiny.music.ui.liquid.listMotionAllowed()
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     var dragRange by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val reorderState = rememberReorderableLazyListState(listState) { from, to ->
         val f = from.index - headerCount
         val t = to.index - headerCount
-        if (f in rows.indices && t in rows.indices) {
+        if (f in rows.indices && t in rows.indices && f != t) {
+            if (motionEnabled) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick)
             rows.add(t, rows.removeAt(f))
             dragRange = (dragRange?.first ?: f) to t
         }
@@ -459,6 +489,7 @@ fun LiquidLocalPlaylistScreen(
     val footerText = pluralStringResource(R.plurals.liquid_songs_minutes, rows.size, rows.size, totalMinutes)
 
     LiquidCollectionPage(
+        playlistNav = navController,
         title = current.playlist.name,
         subtitle = null,
         meta = pluralStringResource(R.plurals.liquid_songs_count, rows.size, rows.size),
@@ -489,7 +520,7 @@ fun LiquidLocalPlaylistScreen(
             GlassIconButton(
                 icon = Icons.Rounded.MoreHoriz,
                 onClick = {
-                    menuState.show {
+                    menuState.showFloating {
                         PlaylistMenu(
                             playlist = current,
                             coroutineScope = scope,
@@ -510,7 +541,7 @@ fun LiquidLocalPlaylistScreen(
         ) { index, row ->
             val openMenu = {
                 rowMotion.arm()
-                menuState.show {
+                menuState.showFloating {
                     SongMenu(
                         originalSong = row.song,
                         playlistSong = row,
@@ -547,7 +578,7 @@ fun LiquidLocalPlaylistScreen(
                     titleColor = ink.primary,
                     subtitleColor = ink.secondary,
                     separatorColor = ink.separator,
-                    accent = ink.primary,
+                    accent = ink.action,
                     showSeparator = index != rows.lastIndex,
                 )
             }
@@ -556,15 +587,29 @@ fun LiquidLocalPlaylistScreen(
             // placement, which a playlist that is only being scrolled and played from pays
             // for on every frame — the stutter on long imported playlists.
             if (editing && canReorder) {
-                ReorderableItem(reorderState, key = "lp_${row.map.id}") { _ ->
-                    songRow {
-                        Box(
-                            Modifier
-                                .size(48.dp)
-                                .draggableHandle(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.DragHandle, null, tint = ink.secondary, modifier = Modifier.size(22.dp))
+                ReorderableItem(reorderState, key = "lp_${row.map.id}") { dragging ->
+                    val lift = if (motionEnabled) androidx.compose.animation.core.animateFloatAsState(
+                        if (dragging) 1f else 0f,
+                        androidx.compose.animation.core.spring(dampingRatio = .91f, stiffness = 480f),
+                        label = "Playlist drag lift",
+                    ) else null
+                    Box(if (lift == null) Modifier else Modifier.graphicsLayer {
+                        val amount = lift.value.coerceIn(0f, 1f)
+                        scaleX = 1f + amount * .012f
+                        scaleY = 1f + amount * .025f
+                        shadowElevation = 9.dp.toPx() * amount
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                    }.background(if (dragging) ink.edge else androidx.compose.ui.graphics.Color.Transparent,
+                        androidx.compose.foundation.shape.RoundedCornerShape(14.dp))) {
+                        songRow {
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .draggableHandle(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.DragHandle, null, tint = ink.secondary, modifier = Modifier.size(22.dp))
+                            }
                         }
                     }
                 }
@@ -602,7 +647,7 @@ fun LiquidLocalPlaylistScreen(
                     titleColor = ink.primary,
                     subtitleColor = ink.secondary,
                     separatorColor = ink.separator,
-                    accent = ink.primary,
+                    accent = ink.action,
                 )
             }
         }
@@ -614,14 +659,17 @@ fun LiquidAutoPlaylistScreen(
     navController: NavController,
     viewModel: AutoPlaylistViewModel = hiltViewModel(),
 ) {
-    val songs by viewModel.likedSongs.collectAsState()
+    val original by viewModel.likedSongs.collectAsState()
+    val offline = com.shiny.music.ui.liquid.LocalOffline.current
+    val songs = remember(original, offline) { if (offline == null) original else original.filter { it.id in offline.ids } }
     val title = when (viewModel.playlist) {
         "liked" -> stringResource(R.string.liquid_liked_songs)
         "downloaded" -> stringResource(R.string.liquid_downloaded)
         "uploaded" -> stringResource(R.string.liquid_library)
         else -> stringResource(R.string.liquid_playlist)
     }
-    LaunchedEffect(viewModel.playlist) {
+    LaunchedEffect(viewModel.playlist, offline) {
+        if (offline != null) return@LaunchedEffect
         if (viewModel.playlist == "liked") viewModel.syncLikedSongs()
     }
     if (com.shiny.music.ui.liquid.customize.CustomizeLook.songListStyle != com.shiny.music.ui.liquid.customize.SongListStyle.List) {
@@ -735,11 +783,12 @@ fun LiquidCachePlaylistScreen(
 
 /** A generated collection: covers of its own songs, then the songs. */
 @Composable
-private fun SongCollection(
+internal fun SongCollection(
     navController: NavController,
     title: String,
     songs: List<Song>,
     headerExtra: (@Composable () -> Unit)? = null,
+    offlineTotal: Int? = null,
 ) {
     val actions = rememberLiquidActions(navController) ?: return
     val playerConnection = actions.playerConnection
@@ -751,9 +800,10 @@ private fun SongCollection(
     val footerText = pluralStringResource(R.plurals.liquid_songs_minutes, songs.size, songs.size, totalMinutes)
 
     LiquidCollectionPage(
+        playlistNav = navController,
         title = title,
         subtitle = null,
-        meta = pluralStringResource(R.plurals.liquid_songs_count, songs.size, songs.size),
+        meta = if (offlineTotal != null) "${songs.size} of $offlineTotal available offline" else pluralStringResource(R.plurals.liquid_songs_count, songs.size, songs.size),
         artwork = if (thumbs.size < 4) thumbs.firstOrNull() else null,
         collage = thumbs,
         toneSource = thumbs.firstOrNull(),
@@ -772,11 +822,13 @@ private fun SongCollection(
         if (songs.isEmpty()) {
             item(key = "empty") {
                 Row(Modifier.fillMaxWidth().padding(32.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
-                    ActivityIndicator(color = ink.secondary)
+                    if (com.shiny.music.ui.liquid.LocalOffline.current?.ready == true) {
+                        androidx.compose.material3.Text("No songs available offline", color = ink.secondary)
+                    } else ActivityIndicator(color = ink.secondary)
                 }
             }
         }
-        itemsIndexed(songs, key = { _, s -> "sc_${s.id}" }) { index, song ->
+        itemsIndexed(songs, key = { i, s -> "sc_${i}_${s.id}" }) { index, song ->
             SongRow(
                 modifier = if (rowMotion.armed) listRowMotion() else Modifier,
                 songId = song.id,
@@ -802,7 +854,7 @@ private fun SongCollection(
                 titleColor = ink.primary,
                 subtitleColor = ink.secondary,
                 separatorColor = ink.separator,
-                accent = ink.primary,
+                accent = ink.action,
                 showSeparator = index != songs.lastIndex,
             )
         }

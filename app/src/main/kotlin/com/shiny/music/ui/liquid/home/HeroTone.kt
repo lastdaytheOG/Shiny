@@ -1,6 +1,8 @@
 package com.shiny.music.ui.liquid.home
 
 import androidx.compose.ui.graphics.Color
+import com.shiny.music.ui.liquid.artworkHue
+import com.shiny.music.ui.liquid.LiquidColors
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 
@@ -13,7 +15,12 @@ private const val BandMute = 0.2f
 private const val FieldLuminance = 0.11f
 private const val FieldMute = 0.3f
 
-internal data class HeroTone(val band: Color, val field: Color, val paleField: Color)
+internal data class HeroTone(
+    val band: Color,
+    val field: Color,
+    val paleField: Color,
+    val cover: com.shiny.music.ui.liquid.ArtworkTones? = null,
+)
 
 internal val NeutralHeroTone = HeroTone(NeutralBand, NeutralField, PaleNeutral)
 
@@ -44,4 +51,27 @@ internal fun heroTone(deep: Color, vivid: Color): HeroTone {
         field = lerp(heldTo(lerp(source, vivid, 0.4f), FieldLuminance), NeutralField, FieldMute),
         paleField = lerp(vivid, Color.White, 0.68f),
     )
+}
+
+// Let custom palettes retain their hue and keep scenic backgrounds visible.
+internal fun homeLight(tone: HeroTone, colors: LiquidColors): Color {
+    val field = colors.artworkHue(if (colors.isDark) tone.field else tone.paleField)
+    val strength = when {
+        colors.airy -> .15f
+        colors.themed && colors.cell == Color.Black -> .17f
+        colors.scene != null -> .24f
+        colors.themed -> .36f
+        colors.isDark -> .50f
+        else -> .42f
+    }
+    if (colors.selection != null) {
+        val reflected = when {
+            colors.airy -> lerp(field, colors.tertiaryBackground, .78f)
+            colors.background == Color.Black -> lerp(field, Color.Black, .38f)
+            colors.scene != null -> lerp(field, colors.background, .12f)
+            else -> lerp(field, colors.secondaryBackground, .20f)
+        }
+        return reflected.copy(alpha = if (colors.background == Color.Black) .16f else strength)
+    }
+    return lerp(field, colors.background, if (colors.themed) .28f else .06f).copy(alpha = strength)
 }

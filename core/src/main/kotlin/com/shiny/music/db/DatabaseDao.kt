@@ -76,6 +76,12 @@ import java.util.Locale
 
 @Dao
 interface DatabaseDao {
+    @Query("SELECT id FROM song WHERE isLocal = 1 ORDER BY id")
+    fun offlineLocalIds(): Flow<List<String>>
+
+    @Query("SELECT DISTINCT playlistId FROM playlist_song_map WHERE songId IN (:ids)")
+    suspend fun offlinePlaylistIds(ids: List<String>): List<String>
+
     @Transaction
     @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY rowId")
     fun songsByRowIdAsc(): Flow<List<Song>>
@@ -622,6 +628,12 @@ interface DatabaseDao {
     @Query("SELECT id FROM song WHERE inLibrary IS NOT NULL")
     fun librarySongIds(): Flow<List<String>>
 
+    @Query("SELECT id FROM song WHERE isDownloaded = 1")
+    fun downloadedSongIdsForSearch(): Flow<List<String>>
+
+    @Query("SELECT id FROM song WHERE (isLocal = 1 OR (:merged AND isDownloaded = 1)) AND NOT (:hideExplicit AND explicit) AND NOT (:hideVideos AND isVideo)")
+    fun deviceIdsForLibrary(merged: Boolean, hideExplicit: Boolean, hideVideos: Boolean): Flow<List<String>>
+
     @Transaction
     @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
     @Query(
@@ -1114,6 +1126,9 @@ interface DatabaseDao {
         """
     )
     fun songLastPlayed(): List<SongLastPlayed>
+
+    @Query("SELECT songId, MAX(timestamp) AS lastPlayed FROM event WHERE songId IN (:ids) GROUP BY songId")
+    suspend fun lastPlayedFor(ids: List<String>): List<SongLastPlayed>
 
     @Transaction
     @Query("SELECT * FROM song WHERE isDownloaded = 1 ORDER BY dateDownload")

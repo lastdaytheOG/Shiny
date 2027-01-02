@@ -11,6 +11,14 @@ class SettingsCatalogTest {
     private val catalog = settingsCatalog()
 
     @Test
+    fun visibleSearchFindsHistoryAndReorderingAcrossWords() {
+        val visible = com.shiny.music.ui.liquid.settings.visibleCatalog(catalog)
+        assertTrue(visible.search("pause search history").first().route == "settings/privacy")
+        assertTrue(visible.search("reorder home").first().route == "settings/customize")
+        assertTrue(visible.search("device folders").any { it.route == "settings/library/sources" })
+    }
+
+    @Test
     fun `hidden lyrics options are not searchable`() {
         if (SettingsVisibility.LYRICS) return
         assertTrue(catalog.search("lyrics").none { it.route == "settings/lyrics" || it.route == "settings/content/romanization" })

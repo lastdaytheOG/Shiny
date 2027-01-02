@@ -25,26 +25,32 @@ class PlaybackQualityTest {
         assertEquals("≈128 kbps", opus.copy(estimated = true).bitrateLabel)
     }
 
-    @Test fun waitsForStableClockAfterChangingSpeed() {
+    @Test fun offsetCountsOnlyOnceBothPlayersAdvanceSteadily() {
         val sync = SyncWindow()
-        assertTrue(sync.sample(-140f, true) > 1f)
-        assertTrue(sync.sample(55f, true) < 1f)
-        repeat(3) { sync.sample(9f, true) }
-        assertFalse(sync.ready)
-        sync.sample(32f, true)
-        repeat(3) { sync.sample(1f, true) }
-        assertFalse(sync.ready)
-        sync.sample(3f, true)
-        assertTrue(sync.ready)
-        sync.sample(0f, false)
-        assertFalse(sync.ready)
+        assertNull(sync.steady(-140f, true))
+        assertNull(sync.steady(55f, true))
+        repeat(2) { assertNull(sync.steady(90f, true)) }
+        assertNull(sync.steady(96f, true))
+        assertEquals(91.5f, sync.steady(90f, true)!!, 0.01f)
+        assertNull(sync.steady(0f, false))
+        repeat(3) { assertNull(sync.steady(4f, true)) }
+        assertEquals(4f, sync.steady(4f, true)!!, 0.01f)
+        sync.clear()
+        assertNull(sync.steady(4f, true))
+    }
+
+    @Test fun switchAcceptsALooserMatchRatherThanStayingOnTheOldAudio() {
+        assertEquals(16f, syncTolerance(0), 0f)
+        assertEquals(32f, syncTolerance(1_500), 0f)
+        assertEquals(60f, syncTolerance(9_000), 0f)
     }
 
     @Test fun lateFlacSeeksInsideTheBufferWithHeadroom() {
         assertEquals(14_350L, catchUpTarget(14_000, 8_000, 18_000, 1f))
         assertEquals(14_700L, catchUpTarget(14_000, 8_000, 18_000, 2f))
         assertNull(catchUpTarget(14_000, 8_000, 15_000, 1f))
-        assertNull(catchUpTarget(14_000, 14_010, 20_000, 1f))
+        assertNull(catchUpTarget(14_000, 14_360, 20_000, 1f))
+        assertEquals(14_200L, catchUpTarget(14_000, 14_010, 20_000, 1f, 200f))
     }
 
     @Test fun onlyPlayerSideFailuresReuseTheMatch() {

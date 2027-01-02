@@ -49,6 +49,9 @@ data class SourceHealthSnapshot(
 )
 
 internal interface FlacProvider {
+    val hasCatalogue: Boolean get() = false
+    suspend fun selectedAac(target: Recording, pick: MatchChoice): PreparedFlac? = null
+    suspend fun browse(query: String, target: Recording): List<CatalogueRow> = emptyList()
     val name: String
     val lookupTimeoutMs: Long get() = 8_000
     val tier: Int get() = 3
@@ -79,6 +82,7 @@ internal class FlacSearch(
     private val qualityGraceMs: Long = 900,
     private val priorityGraceMs: Long = 800,
     private val pinnedGraceMs: Long = 2_500,
+    private val desk: MatchDesk? = null,
     @Volatile var selectionMode: LosslessSelectionMode = LosslessSelectionMode.StrictPriority,
 ) {
     private class Health(val source: FlacProvider) {
@@ -217,12 +221,15 @@ internal class FlacSearch(
         }
         publishHealth()
         val healthy = ranked(force)
-        val available = healthy.filter { it.usable }
+        val selection = desk?.choice(song.id)
+        if (selection?.aac == true) return@coroutineScope SearchResult(FlacStatus.NoMatch)
+        val preferred = selection?.source
+        val available = healthy.filter { it.usable && (preferred == null || preferred == it.key) }
         val usableCount = health.count { it.source.usable }
         if (health.isEmpty()) return@coroutineScope SearchResult(FlacStatus.NoSources, skippedSources = skippedLabels)
         if (healthy.isEmpty()) return@coroutineScope SearchResult(FlacStatus.Busy, skippedSources = skippedLabels)
         if (available.isEmpty()) return@coroutineScope SearchResult(FlacStatus.NoSources, skippedSources = skippedLabels)
-        val sources = available.filterNot { !force && cached(it, target) }
+        val sources = available.filterNot { !force && preferred == null && cached(it, target) }
         if (sources.isEmpty() && available.size == usableCount) {
             return@coroutineScope SearchResult(FlacStatus.NoMatch, skippedSources = skippedLabels)
         }
@@ -268,6 +275,10 @@ internal class FlacSearch(
                         skipHealthPenalty = true
                         errorNote = "Above quality ceiling (${e.info.bits}/${e.info.rate / 1000.0} kHz)"
                         SearchResult(FlacStatus.AboveCeiling)
+                    } catch (_: AmbiguousRecording) {
+                        skipHealthPenalty = true
+                        errorNote = "Conflicting recordings. Choose a version manually."
+                        SearchResult(FlacStatus.NoMatch)
                     } catch (_: InvalidFlac) {
                         skipHealthPenalty = true
                         SearchResult(FlacStatus.Invalid)
@@ -324,9 +335,13 @@ internal class FlacSearch(
                     }
                 }
                 if (winners.isNotEmpty()) {
-                    val best = winners.maxByOrNull { (_, res) ->
-                        res.audio?.info?.qualityRank ?: 0L
-                    }!!.second
+                    if (uncertain(winners.mapNotNull { it.second.audio?.evidence })) {
+                        return@coroutineScope SearchResult(FlacStatus.NoMatch, skippedSources = skippedLabels + "Conflicting recordings")
+                    }
+                    val best = winners.minWithOrNull(
+                        compareBy<Pair<FlacProvider, SearchResult>> { it.second.audio?.evidence?.rank ?: 13 }
+                            .thenByDescending { it.second.audio?.info?.qualityRank ?: 0L }
+                    )!!.second
                     return@coroutineScope best.copy(skippedSources = skippedLabels)
                 }
             } else {
@@ -344,6 +359,9 @@ internal class FlacSearch(
                             prior.tier != winner.tier || prior.priority != winner.priority)
                     }
                     if (waiting.isEmpty() || event == null) {
+                        if (uncertain(completed.values.mapNotNull { it.audio?.evidence })) {
+                            return@coroutineScope SearchResult(FlacStatus.NoMatch, skippedSources = skippedLabels + "Conflicting recordings")
+                        }
                         return@coroutineScope completed.getValue(winner).copy(skippedSources = skippedLabels)
                     }
                     val grace = if (waiting.any { it.tier == 0 }) maxOf(pinnedGraceMs, priorityGraceMs) else priorityGraceMs

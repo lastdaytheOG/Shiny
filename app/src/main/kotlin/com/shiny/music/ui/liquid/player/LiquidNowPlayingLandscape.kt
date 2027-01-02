@@ -96,6 +96,7 @@ internal fun NowPlayingLandscape(
     lyricsPane: @Composable (PaddingValues) -> Unit,
     queuePane: @Composable (PaddingValues) -> Unit,
 ) {
+    val animatePanes = com.shiny.music.ui.liquid.artworkMotion()
     val insets = WindowInsets.safeDrawing.asPaddingValues()
     val dir = LocalLayoutDirection.current
     val restScale by animateFloatAsState(
@@ -166,7 +167,7 @@ internal fun NowPlayingLandscape(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(title, style = PlayerType.stageTitle, color = NowPlayingInk.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(artist, style = LiquidTypography.body, color = NowPlayingInk.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(artist, style = LiquidTypography.body, color = stageMetadataInk(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     StageGlassButton(
                         icon = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -190,7 +191,12 @@ internal fun NowPlayingLandscape(
 
                 AnimatedContent(
                     targetState = mode,
-                    transitionSpec = { fadeIn(spring(stiffness = 400f)).togetherWith(fadeOut(spring(stiffness = 600f))) },
+                    transitionSpec = {
+                        if (animatePanes) {
+                            fadeIn(androidx.compose.animation.core.tween(165, delayMillis = 95))
+                                .togetherWith(fadeOut(androidx.compose.animation.core.tween(95)))
+                        } else androidx.compose.animation.EnterTransition.None.togetherWith(androidx.compose.animation.ExitTransition.None)
+                    },
                     modifier = Modifier.weight(1f),
                     label = "landscapePane",
                 ) { pane ->
@@ -206,8 +212,8 @@ internal fun NowPlayingLandscape(
                 val showQueue = { onMode(if (mode == NowPlayingMode.Queue) NowPlayingMode.Stage else NowPlayingMode.Queue) }
                 AnimatedVisibility(
                     visible = !reading,
-                    enter = fadeIn(PlayerMotion.queue()) + expandVertically(PlayerMotion.queue()),
-                    exit = fadeOut(PlayerMotion.small()) + shrinkVertically(PlayerMotion.queue()),
+                    enter = if (animatePanes) fadeIn(PlayerMotion.queue()) + expandVertically(PlayerMotion.queue()) else androidx.compose.animation.EnterTransition.None,
+                    exit = if (animatePanes) fadeOut(PlayerMotion.small()) + shrinkVertically(PlayerMotion.queue()) else androidx.compose.animation.ExitTransition.None,
                 ) {
                     LiquidScrubber(
                         positionProvider = positionProvider,

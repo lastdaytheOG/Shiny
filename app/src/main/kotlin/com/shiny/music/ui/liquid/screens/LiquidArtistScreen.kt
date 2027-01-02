@@ -60,7 +60,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -71,7 +70,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
-import coil3.compose.AsyncImage
 import com.music.innertube.YouTube
 import com.music.innertube.models.AlbumItem
 import com.music.innertube.models.ArtistItem
@@ -119,9 +117,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val OnColor = Color.White
-private val OnColorSecondary = Color.White.copy(alpha = 0.68f)
-private val OnColorSeparator = Color.White.copy(alpha = 0.16f)
+
 
 /**
  * The artist page in the iOS 27 idiom: the artist's picture runs edge to edge and melts
@@ -160,18 +156,22 @@ fun LiquidArtistScreen(
     val dataSaver by rememberPreference(DataSaverEnabledKey, false)
     val videoPref by rememberPreference(ShowArtistBackgroundVideoKey, true)
     var videoUrl by remember(name) { mutableStateOf<String?>(null) }
-    LaunchedEffect(name, videoPref, dataSaver) {
-        if (name.isNotBlank() && videoPref && !dataSaver) {
+    val animateArt = com.shiny.music.ui.liquid.artworkMotion()
+    LaunchedEffect(name, videoPref, dataSaver, animateArt) {
+        if (name.isNotBlank() && videoPref && !dataSaver && animateArt) {
             videoUrl = withContext(Dispatchers.IO) {
                 runCatching { AppleMusicArtistBackgroundProvider.getByArtistName(name) }.getOrNull()
             }
         }
     }
 
-    val tones = rememberArtworkTones(
+    val raw = rememberArtworkTones(
         thumbnail?.resize(544, 544),
         ArtworkTones(Color(0xFF0E0F13), Color(0xFF282C36), Color(0xFF3A3F4E), isMonochrome = true),
     )
+    val palette = com.shiny.music.ui.liquid.rememberArtworkPalette(raw)
+    val tones = palette.tones
+    val ink = collectionInk(palette)
     val pageColor = tones.deep
 
     // Light status bar icons on the coloured page, restored on the way out.
@@ -242,9 +242,10 @@ fun LiquidArtistScreen(
             ) {
                 item(key = "hero") {
                     ArtistHero(
+                        ink = ink,
                         name = name,
                         imageUrl = thumbnail?.resize(1200, 1200),
-                        videoUrl = videoUrl,
+                        videoUrl = if (animateArt && videoPref && !dataSaver) videoUrl else null,
                         pageColor = pageColor,
                         followed = followed,
                         listeners = page?.monthlyListenerCount ?: page?.subscriberCountText,
@@ -264,7 +265,7 @@ fun LiquidArtistScreen(
                 if (page == null && libraryArtist?.artist?.isLocal != true) {
                     item(key = "loading") {
                         Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-                            ActivityIndicator(color = OnColorSecondary)
+                            ActivityIndicator(color = ink.secondary)
                         }
                     }
                 }
@@ -272,6 +273,7 @@ fun LiquidArtistScreen(
                 featured?.let { album ->
                     item(key = "featured") {
                         FeaturedRelease(
+                            ink = ink,
                             album = album,
                             vivid = tones.vivid,
                             isMonochrome = tones.isMonochrome,
@@ -286,8 +288,8 @@ fun LiquidArtistScreen(
                     item(key = "top_songs_header") {
                         SectionHeader(
                             title = stringResource(R.string.liquid_top_songs),
-                            color = OnColor,
-                            secondaryColor = OnColorSecondary,
+                            color = ink.primary,
+                            secondaryColor = ink.secondary,
                             onClick = section.moreEndpoint?.let { e ->
                                 { navController.navigate("artist/${viewModel.artistId}/items?browseId=${e.browseId}?params=${e.params}") }
                             },
@@ -313,10 +315,10 @@ fun LiquidArtistScreen(
                                 showSeparator = !last,
                                 startPadding = 0.dp,
                                 artworkSize = 48.dp,
-                                titleColor = OnColor,
-                                subtitleColor = OnColorSecondary,
-                                separatorColor = OnColorSeparator,
-                                accent = OnColor,
+                                titleColor = ink.primary,
+                                subtitleColor = ink.secondary,
+                                separatorColor = ink.separator,
+                                accent = ink.action,
                                 modifier = modifier,
                             )
                         }
@@ -327,8 +329,8 @@ fun LiquidArtistScreen(
                     item(key = "section_header_${index}_${section.title}") {
                         SectionHeader(
                             title = section.title,
-                            color = OnColor,
-                            secondaryColor = OnColorSecondary,
+                            color = ink.primary,
+                            secondaryColor = ink.secondary,
                             onClick = section.moreEndpoint?.let { e ->
                                 { navController.navigate("artist/${viewModel.artistId}/items?browseId=${e.browseId}?params=${e.params}") }
                             },
@@ -345,8 +347,8 @@ fun LiquidArtistScreen(
                                 width = if (item is ArtistItem) 140.dp else 164.dp,
                                 onClick = { actions.open(item) },
                                 onLongClick = { actions.menu(item) },
-                                titleColor = OnColor,
-                                subtitleColor = OnColorSecondary,
+                                titleColor = ink.primary,
+                                subtitleColor = ink.secondary,
                             )
                         }
                     }
@@ -356,8 +358,8 @@ fun LiquidArtistScreen(
                     item(key = "library_header") {
                         SectionHeader(
                             title = stringResource(R.string.liquid_library),
-                            color = OnColor,
-                            secondaryColor = OnColorSecondary,
+                            color = ink.primary,
+                            secondaryColor = ink.secondary,
                             onClick = { navController.navigate("artist/${viewModel.artistId}/songs") },
                         )
                     }
@@ -374,10 +376,10 @@ fun LiquidArtistScreen(
                             onClick = { actions.playSongs(name, librarySongs, startIndex = librarySongs.indexOf(song)) },
                             onLongClick = { actions.menu(song) },
                             onMore = { actions.menu(song) },
-                            titleColor = OnColor,
-                            subtitleColor = OnColorSecondary,
-                            separatorColor = OnColorSeparator,
-                            accent = OnColor,
+                            titleColor = ink.primary,
+                            subtitleColor = ink.secondary,
+                            separatorColor = ink.separator,
+                            accent = ink.action,
                         )
                     }
                 }
@@ -386,8 +388,8 @@ fun LiquidArtistScreen(
                     item(key = "library_albums_header") {
                         SectionHeader(
                             title = stringResource(R.string.albums),
-                            color = OnColor,
-                            secondaryColor = OnColorSecondary,
+                            color = ink.primary,
+                            secondaryColor = ink.secondary,
                             onClick = { navController.navigate("artist/${viewModel.artistId}/albums") },
                         )
                     }
@@ -399,8 +401,8 @@ fun LiquidArtistScreen(
                                 artwork = album.thumbnailUrl,
                                 onClick = { navController.navigate("album/${album.id}") },
                                 onLongClick = { actions.menu(album) },
-                                titleColor = OnColor,
-                                subtitleColor = OnColorSecondary,
+                                titleColor = ink.primary,
+                                subtitleColor = ink.secondary,
                             )
                         }
                     }
@@ -412,8 +414,8 @@ fun LiquidArtistScreen(
                         Column(Modifier.padding(horizontal = PageMargin)) {
                             SectionHeader(
                                 title = stringResource(R.string.liquid_about),
-                                color = OnColor,
-                                secondaryColor = OnColorSecondary,
+                                color = ink.primary,
+                                secondaryColor = ink.secondary,
                                 modifier = Modifier.padding(horizontal = 0.dp),
                             )
                             val interaction = remember { MutableInteractionSource() }
@@ -421,7 +423,7 @@ fun LiquidArtistScreen(
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color.White.copy(alpha = 0.1f))
+                                    .background(ink.fill)
                                     .combinedClickable(interactionSource = interaction, indication = null) {
                                         descriptionExpanded = !descriptionExpanded
                                     }
@@ -430,13 +432,13 @@ fun LiquidArtistScreen(
                                 Text(
                                     text = about,
                                     style = LiquidTypography.subheadline,
-                                    color = OnColor.copy(alpha = 0.9f),
+                                    color = ink.primary.copy(alpha = 0.9f),
                                     maxLines = if (descriptionExpanded) Int.MAX_VALUE else 4,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 page.subscriberCountText?.let {
                                     Spacer(Modifier.height(10.dp))
-                                    Text("$it · ${stringResource(R.string.subscribers)}", style = LiquidTypography.footnote, color = OnColorSecondary)
+                                    Text("$it · ${stringResource(R.string.subscribers)}", style = LiquidTypography.footnote, color = ink.secondary)
                                 }
                             }
                         }
@@ -453,7 +455,7 @@ fun LiquidArtistScreen(
             edgeBackground = pageColor,
             title = name,
             onBack = { navController.navigateUp() },
-            contentColor = OnColor,
+            contentColor = ink.primary,
             titleAlpha = {
                 if (listState.firstVisibleItemIndex > 0) 1f
                 else ((listState.firstVisibleItemScrollOffset - heroPx * 0.72f) / (heroPx * 0.18f)).coerceIn(0f, 1f)
@@ -468,7 +470,7 @@ fun LiquidArtistScreen(
                             Toast.makeText(context, R.string.link_copied, Toast.LENGTH_SHORT).show()
                         }
                     },
-                    tint = OnColor,
+                    tint = ink.primary,
                     iconSize = 19.dp,
                     kind = GlassKind.Clear,
                 )
@@ -476,10 +478,10 @@ fun LiquidArtistScreen(
                     icon = Icons.Rounded.MoreHoriz,
                     onClick = {
                         page?.artist?.let { artist ->
-                            menuState.show { YouTubeArtistMenu(artist = artist, onDismiss = menuState::dismiss) }
+                            menuState.showFloating { YouTubeArtistMenu(artist = artist, onDismiss = menuState::dismiss) }
                         }
                     },
-                    tint = OnColor,
+                    tint = ink.primary,
                     kind = GlassKind.Clear,
                 )
             },
@@ -489,6 +491,7 @@ fun LiquidArtistScreen(
 
 @Composable
 private fun ArtistHero(
+    ink: CollectionInk,
     name: String,
     imageUrl: String?,
     videoUrl: String?,
@@ -513,10 +516,13 @@ private fun ArtistHero(
                     .layerBackdrop(heroBackdrop)
                     .clipToBounds(),
             ) {
-                AsyncImage(
+                Artwork(
                     model = imageUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
+                    shape = androidx.compose.ui.graphics.RectangleShape,
+                    hairline = false,
+                    scaleCorners = false,
+                    dissolve = true,
+                    placeholderContent = {},
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { translationY = scrollOffset() * 0.4f },
@@ -539,7 +545,8 @@ private fun ArtistHero(
                                 0f to Color.Black.copy(alpha = 0.18f),
                                 0.22f to Color.Transparent,
                                 0.52f to pageColor.copy(alpha = 0.0f),
-                                0.8f to pageColor.copy(alpha = 0.78f),
+                                0.72f to ink.edge.copy(alpha = .66f),
+                                0.84f to pageColor.copy(alpha = .87f),
                                 1f to pageColor,
                             )
                         )
@@ -557,7 +564,7 @@ private fun ArtistHero(
                 Text(
                     text = name,
                     style = LiquidTypography.largeTitle.copy(fontSize = androidx.compose.ui.unit.TextUnit(38f, androidx.compose.ui.unit.TextUnitType.Sp), lineHeight = androidx.compose.ui.unit.TextUnit(44f, androidx.compose.ui.unit.TextUnitType.Sp)),
-                    color = OnColor,
+                    color = ink.primary,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -566,7 +573,7 @@ private fun ArtistHero(
                     Text(
                         text = listeners,
                         style = LiquidTypography.footnote.copy(fontWeight = FontWeight.Medium),
-                        color = OnColorSecondary,
+                        color = ink.secondary,
                         maxLines = 1,
                         modifier = Modifier.padding(top = 2.dp),
                     )
@@ -583,16 +590,16 @@ private fun ArtistHero(
                             size = 48.dp,
                             iconSize = 22.dp,
                             kind = GlassKind.Clear,
-                            tint = OnColor,
+                            tint = ink.primary,
                         )
-                        HeroPlayButton(enabled = playEnabled, onClick = onPlay)
+                        HeroPlayButton(ink, enabled = playEnabled, onClick = onPlay)
                         GlassIconButton(
                             icon = if (followed) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                             onClick = onFollow,
                             size = 48.dp,
                             iconSize = 22.dp,
                             kind = GlassKind.Clear,
-                            tint = OnColor,
+                            tint = ink.primary,
                         )
                     }
                 }
@@ -603,7 +610,7 @@ private fun ArtistHero(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HeroPlayButton(enabled: Boolean, onClick: () -> Unit) {
+private fun HeroPlayButton(ink: CollectionInk, enabled: Boolean, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val press = rememberGlassPress(interaction)
     Row(
@@ -611,14 +618,14 @@ private fun HeroPlayButton(enabled: Boolean, onClick: () -> Unit) {
             .height(44.dp)
             .glassPressScale(press, 0.05f)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.92f))
+            .background(ink.action)
             .combinedClickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
             .padding(start = 24.dp, end = 28.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFF141416), modifier = Modifier.size(22.dp))
+        Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(6.dp))
-        Text(stringResource(R.string.liquid_play), color = Color(0xFF141416), fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
+        Text(stringResource(R.string.liquid_play), color = Color.Black, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
     }
 }
 
@@ -626,6 +633,7 @@ private fun HeroPlayButton(enabled: Boolean, onClick: () -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FeaturedRelease(
+    ink: CollectionInk,
     album: AlbumItem,
     vivid: Color,
     isMonochrome: Boolean,
@@ -634,11 +642,11 @@ private fun FeaturedRelease(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val cardShape = RoundedCornerShape(18.dp)
-    val rim = remember {
+    val rim = remember(ink.separator) {
         Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.24f),
-            0.5f to Color.White.copy(alpha = 0.06f),
-            1f to Color.White.copy(alpha = 0.10f),
+            0f to ink.separator.copy(alpha = 0.24f),
+            0.5f to ink.separator.copy(alpha = 0.06f),
+            1f to ink.separator.copy(alpha = 0.10f),
         )
     }
     val tintAlpha = if (isMonochrome) 0.16f else 0.28f
@@ -653,7 +661,7 @@ private fun FeaturedRelease(
                 Brush.linearGradient(
                     listOf(
                         vivid.copy(alpha = tintAlpha),
-                        Color.White.copy(alpha = 0.08f),
+                        ink.separator.copy(alpha = 0.08f),
                     )
                 )
             )
@@ -675,18 +683,18 @@ private fun FeaturedRelease(
             Text(
                 text = stringResource(R.string.liquid_latest_release).uppercase(),
                 style = LiquidTypography.caption2.copy(fontWeight = FontWeight.Bold, letterSpacing = androidx.compose.ui.unit.TextUnit(0.6f, androidx.compose.ui.unit.TextUnitType.Sp)),
-                color = OnColorSecondary,
+                color = ink.secondary,
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = album.title,
                 style = LiquidTypography.headline,
-                color = OnColor,
+                color = ink.primary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             album.year?.let {
-                Text(it.toString(), style = LiquidTypography.footnote, color = OnColorSecondary)
+                Text(it.toString(), style = LiquidTypography.footnote, color = ink.secondary)
             }
         }
     }

@@ -15,19 +15,19 @@ enum class HomePart(
     OnDevice("On This Device", library = true),
     RecentlyAdded("Recently Added", library = true),
     RecentlyPlayed("Recently Played"),
+    NewFromArtists("New From Your Artists"),
     MostPlayed("Most Played"),
     Picks("Recommendations"),
     BecauseYouLike("Because you like", parent = Picks),
     MoreLike("More like", parent = Picks),
     BecauseYouListen("Because you listen to", parent = Picks),
-    NewFromArtists("New from your artists", parent = Picks),
     TrySomethingNew("Try something new", parent = Picks),
     Community("From the community"),
     JumpBackIn("Jump Back In"),
     History("Listening history"),
     Artists("Artist List"),
     Playlists("Your playlists"),
-    DontForget("Don't forget these songs"),
+    DontForget("Rediscover"),
     YouTube("YouTube Music shelves"),
     Hits("All-time hits");
 
@@ -41,7 +41,7 @@ enum class HomePart(
         (parentFor(style)?.shownWith(changed, style) ?: true) && ownShownWith(changed, style)
 
     fun isPinnedTop(style: HomeStyle): Boolean =
-        this == Top && (style == HomeStyle.Hero || style == HomeStyle.Poster)
+        this == Top && style == HomeStyle.Hero
 
     fun label(style: HomeStyle): String = when {
         this == Top -> style.title
@@ -83,7 +83,7 @@ object HomeLayoutPrefs {
             .distinct()
         val combined = parsed + HomePart.entries.filterNot { it in parsed }
         val rawTopParts = combined.filter { it.parentFor(style) == null }
-        val topParts = if (style == HomeStyle.Hero || style == HomeStyle.Poster) {
+        val topParts = if (HomePart.Top.isPinnedTop(style)) {
             rawTopParts.filter { it == HomePart.Top } + rawTopParts.filterNot { it == HomePart.Top }
         } else {
             rawTopParts

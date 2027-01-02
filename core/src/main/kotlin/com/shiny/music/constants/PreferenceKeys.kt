@@ -112,6 +112,8 @@ enum class PlaybackEngine {
 
 val PlaybackEngineKey = stringPreferencesKey("playbackEngine")
 val PersistentQueueKey = booleanPreferencesKey("persistentQueue")
+val ListeningSessionLimitKey = intPreferencesKey("listeningSessionLimit")
+val PreviewSecondsKey = intPreferencesKey("previewSeconds")
 val PersistentShuffleAcrossQueuesKey = booleanPreferencesKey("persistentShuffleAcrossQueues")
 val RememberShuffleAndRepeatKey = booleanPreferencesKey("rememberShuffleAndRepeat")
 val ShuffleModeKey = booleanPreferencesKey("shuffleMode")

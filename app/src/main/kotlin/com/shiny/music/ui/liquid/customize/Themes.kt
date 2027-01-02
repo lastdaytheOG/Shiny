@@ -45,6 +45,7 @@ enum class ThemeGround(val title: String, val ground: Color, val lift: Color) {
 }
 
 data class ThemeLook(
+    val theme: AppTheme,
     val ground: Color,
     val lift: Color,
     val raise: Float = 0.10f,
@@ -123,16 +124,18 @@ fun hueOf(color: Color): Float {
 fun AppTheme.look(custom: CustomTheme = CustomTheme()): ThemeLook? = when (this) {
     AppTheme.Shiny -> null
     AppTheme.Amoled -> ThemeLook(
+        theme = this,
         ground = Color.Black,
-        lift = Color.White,
-        raise = 0.055f,
-        rim = Color.White.copy(alpha = 0.22f),
+        lift = Color(0xFFE4E6F1),
+        raise = 0.082f,
+        rim = Color(0x33D9DCE9),
         material = SurfaceMaterial.Solid,
         atmosphere = Atmosphere.Off,
         amoled = true,
         cell = Color.Black,
     )
     AppTheme.LiquidGlass -> ThemeLook(
+        theme = this,
         ground = Color(0xFF0A1020),
         lift = Color(0xFFCFE0FF),
         raise = 0.11f,
@@ -145,11 +148,12 @@ fun AppTheme.look(custom: CustomTheme = CustomTheme()): ThemeLook? = when (this)
         corners = 1.35f,
     )
     AppTheme.Minimal -> ThemeLook(
-        ground = Color(0xFF161616),
-        lift = Color.White,
-        raise = 0.06f,
+        theme = this,
+        ground = Color(0xFF161513),
+        lift = Color(0xFFFFF0DA),
+        raise = 0.085f,
         rim = Color.Transparent,
-        accent = Color.White,
+        accent = Color(0xFFFFF6E9),
         material = SurfaceMaterial.Solid,
         atmosphere = Atmosphere.Off,
         cell = Color.Transparent,
@@ -157,16 +161,17 @@ fun AppTheme.look(custom: CustomTheme = CustomTheme()): ThemeLook? = when (this)
         airy = true,
     )
     AppTheme.Futuristic -> ThemeLook(
-        ground = Color(0xFF070618),
-        lift = Color(0xFF7F8CFF),
+        theme = this,
+        ground = Color(0xFF060B19),
+        lift = Color(0xFF849FFF),
         raise = 0.13f,
-        rim = Color(0xFF5CE1FF).copy(alpha = 0.42f),
-        accent = Color(0xFF5CE1FF),
+        rim = Color(0xFF69E4F6).copy(alpha = 0.30f),
+        accent = Color(0xFF69E4F6),
         material = SurfaceMaterial.Clear,
         atmosphere = Atmosphere.Immersive,
         glow = ArtworkGlow.Medium,
-        scene = ThemeScene(ThemeBackdrop.Horizon, Color(0xFF5CE1FF), Color(0xFFB04DFF), Color(0xFFFF4FA0)),
-        cell = Color(0xFF10102E).copy(alpha = 0.72f),
+        scene = ThemeScene(ThemeBackdrop.Horizon, Color(0xFF69E4F6), Color(0xFF8065F5), Color(0xFF4384EB)),
+        cell = Color(0xFF101D38).copy(alpha = 0.72f),
         corners = 0.55f,
     )
     AppTheme.Custom -> {
@@ -174,11 +179,13 @@ fun AppTheme.look(custom: CustomTheme = CustomTheme()): ThemeLook? = when (this)
             val page = custom.page
             val plain = maxOf(page.red, page.green, page.blue) - minOf(page.red, page.green, page.blue) < 0.04f
             val hue = hueOf(if (plain) custom.tint else page)
-            ThemeScene(custom.backdrop, accentOfHue(hue), accentOfHue((hue + 38f) % 360f), accentOfHue((hue + 325f) % 360f))
+            ThemeScene(custom.backdrop, accentOfHue(hue), accentOfHue((hue + 24f) % 360f), accentOfHue((hue + 338f) % 360f))
         }
         ThemeLook(
+            theme = this,
             ground = custom.page,
-            lift = custom.lift,
+            lift = lerp(custom.lift, custom.tint, 0.12f),
+            rim = lerp(custom.lift, custom.tint, 0.22f).copy(alpha = 0.19f),
             accent = custom.tint,
             material = custom.material,
             atmosphere = custom.atmosphere,
@@ -190,9 +197,14 @@ fun AppTheme.look(custom: CustomTheme = CustomTheme()): ThemeLook? = when (this)
 }
 
 fun ThemeLook.colors(userAccent: Color): LiquidColors {
-    fun step(times: Float) = lerp(ground, lift, (raise * times).coerceAtMost(1f))
+    fun step(times: Float): Color {
+        val amount = (raise * times).coerceAtMost(1f)
+        // Linear channel steps keep raised black surfaces distinct near zero.
+        if (amoled) return Color(lift.red * amount, lift.green * amount, lift.blue * amount)
+        return lerp(ground, lift, amount)
+    }
     val tint = accent ?: userAccent
-    return liquidDarkColors(tint).copy(
+    val palette = liquidDarkColors(tint).copy(
         themed = true,
         secondaryLabel = Color(0xFFEBEBF5).copy(alpha = if (scene != null) 0.8f else 0.72f),
         background = ground,
@@ -216,6 +228,8 @@ fun ThemeLook.colors(userAccent: Color): LiquidColors {
         airy = airy,
         corners = corners,
     )
+    if (theme == AppTheme.LiquidGlass) return palette
+    return palette.harmonized(lift)
 }
 
 val LocalUserColors = staticCompositionLocalOf { liquidDarkColors() }

@@ -22,7 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.platform.LocalContext
+import com.shiny.music.ui.liquid.customize.CustomizeLook
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -47,12 +48,9 @@ private data class Category(
 
 @Composable
 fun SettingsHomeScreen(navController: NavController) {
-    val context = LocalContext.current
     val colors = Liquid.colors
     var query by rememberSaveable { mutableStateOf("") }
     val updateAvailable = rememberAvailableUpdate() != null
-    val catalog = remember { visibleCatalog(settingsCatalog()) }
-    val matches = remember(query) { catalog.search(query) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         if (SettingsSearchRequest.pending) {
@@ -61,16 +59,26 @@ fun SettingsHomeScreen(navController: NavController) {
         }
     }
 
-    val lookAndFeel = listOf(
+    val lockScreenOn by rememberPreference(com.shiny.music.ui.liquid.lockscreen.LockScreenPrefs.Enabled, false)
+    val personal = listOf(
+        Category("Customisation", "settings/customize", painterResource(R.drawable.tune), value = CustomizeLook.theme.title),
+        Category("Library & Home", "settings/library", painterResource(R.drawable.library_music_outlined), value = CustomizeLook.homeStyle.title),
         Category("Appearance", "settings/appearance", painterResource(R.drawable.palette)),
+        Category("Lock Screen", "settings/lockscreen", rememberVectorPainter(Icons.Rounded.Lock), value = if (lockScreenOn) "On" else "Off"),
+    )
+    val listening = listOf(
+        Category("Audio", "settings/audio", rememberVectorPainter(Icons.Rounded.GraphicEq)),
         Category("Playback", "settings/player", painterResource(R.drawable.music_note)),
+        Category("Now Playing", "settings/now_playing", painterResource(R.drawable.queue_music)),
         Category("App Behaviour", "settings/behaviour", painterResource(R.drawable.tune)),
     )
     val peopleAndRooms = listOf(
+        Category(stringResource(R.string.integrations), "settings/integrations", painterResource(R.drawable.link)),
         Category(stringResource(R.string.social_title), "settings/social", rememberVectorPainter(Icons.Rounded.People)),
         Category(stringResource(R.string.listen_together), "settings/together", painterResource(R.drawable.group)),
     )
     val storageAndData = listOf(
+        Category("Privacy", "settings/privacy", rememberVectorPainter(Icons.Rounded.Lock)),
         Category("Downloads & Storage", "settings/storage", painterResource(R.drawable.download)),
         Category("Import", "settings/import", painterResource(R.drawable.playlist_add)),
         Category("Backup", "settings/backup_restore", painterResource(R.drawable.restore)),
@@ -83,6 +91,19 @@ fun SettingsHomeScreen(navController: NavController) {
         value = "v${BuildConfig.VERSION_NAME}",
         badge = updateAvailable,
     )
+
+    val groups = listOf(
+        "Personalise" to personal,
+        "Listening" to listening,
+        "Privacy & data" to storageAndData,
+        "Connections" to peopleAndRooms,
+    )
+    val categories = groups.flatMap { it.second } + aboutCategory
+    val catalog = remember(categories.map { it.title }) {
+        val pages = categories.map { SettingsEntry(it.title, "Settings", it.route) }
+        (visibleCatalog(settingsCatalog()) + pages).distinctBy { it.route to it.title }
+    }
+    val matches = remember(query, catalog) { catalog.search(query) }
 
     SettingsPage(title = stringResource(R.string.settings), navController = navController, search = false) {
         item(key = "search") {
@@ -111,41 +132,26 @@ fun SettingsHomeScreen(navController: NavController) {
                     )
                 }
             } else {
-                item(key = "results") {
-                    SettingsSection(title = "Matches") {
-                        matches.forEachIndexed { i, entry ->
-                            SettingsNavRow(
-                                title = entry.title,
-                                subtitle = entry.page,
-                                divider = i != matches.lastIndex,
-                                onClick = { navController.navigate(entry.route) },
-                            )
-                        }
-                    }
+                itemsIndexed(matches, key = { _, entry -> entry.route + "/" + entry.title }) { index, entry ->
+                    SettingsNavRow(
+                        title = entry.title,
+                        subtitle = entry.page,
+                        divider = index != matches.lastIndex,
+                        modifier = Modifier.padding(horizontal = SettingsCardMargin),
+                        onClick = { navController.navigate(entry.route) },
+                    )
                 }
             }
             item(key = "tail") { SettingsTailSpace() }
             return@SettingsPage
         }
 
-        item(key = "group_look") {
-            SettingsSection(title = "Look & behaviour") {
-                lookAndFeel.forEachIndexed { i, item ->
-                    CategoryNavRow(item, divider = i != lookAndFeel.lastIndex) { navController.navigate(item.route) }
-                }
-            }
-        }
-        item(key = "group_social") {
-            SettingsSection(title = "Social & rooms") {
-                peopleAndRooms.forEachIndexed { i, item ->
-                    CategoryNavRow(item, divider = i != peopleAndRooms.lastIndex) { navController.navigate(item.route) }
-                }
-            }
-        }
-        item(key = "group_data") {
-            SettingsSection(title = "Library & data") {
-                storageAndData.forEachIndexed { i, item ->
-                    CategoryNavRow(item, divider = i != storageAndData.lastIndex) { navController.navigate(item.route) }
+        groups.forEach { (heading, rows) ->
+            item(key = heading) {
+                SettingsSection(title = heading) {
+                    rows.forEachIndexed { i, row ->
+                        CategoryNavRow(row, divider = i != rows.lastIndex) { navController.navigate(row.route) }
+                    }
                 }
             }
         }
@@ -164,6 +170,7 @@ fun ShinyHubScreen(navController: NavController, imageUrl: String? = null) {
     val first = accountName.trim().substringBefore(' ')
     val lockScreenOn by rememberPreference(com.shiny.music.ui.liquid.lockscreen.LockScreenPrefs.Enabled, false)
     val destinations = listOf(
+        Category(stringResource(R.string.listen_together), "together", painterResource(R.drawable.group)),
         Category("Audio", "settings/audio", rememberVectorPainter(Icons.Rounded.GraphicEq)),
         Category("Customisation", "settings/customize", painterResource(R.drawable.palette)),
         Category("Lock Screen", "settings/lockscreen", rememberVectorPainter(Icons.Rounded.Lock), value = if (lockScreenOn) "On" else null),
@@ -219,13 +226,15 @@ private val BehaviourTitles = setOf(
 private val BehaviourNames = mapOf("Count a listen after" to "Count songs after", "Content country" to "Default country", "Stop when Shiny is swiped away" to "Stop when SHINY is swiped away")
 
 private val VisibleRoutes = setOf(
+    "settings/privacy", "settings/now_playing", "settings/library", "settings/library/charts",
+    "settings/library/sources", "settings/recommendations",
     "settings/player", "settings/player/sources",
     "settings/social", "settings/appearance", "settings/audio", "settings/equalizer", "settings/audio/effects", "settings/audio/transition", "settings/customize", "settings/lockscreen", "settings/youtube", "settings/integrations", "settings/spotify_import", "settings/storage", "settings/backup_restore", "settings/import", "settings/discord", "settings/together",
     "settings/library/organise", "settings/library/organise/smart", "settings/library/organise/folders", "settings/library/organise/browse", "settings/library/organise/tags", "settings/library/organise/duplicates",
     "settings/integrations/listen_together", "settings/supported_links", "settings/about", "settings/changelog", "settings/update",
 )
 
-private fun visibleCatalog(all: List<SettingsEntry>): List<SettingsEntry> = all.mapNotNull { e ->
+internal fun visibleCatalog(all: List<SettingsEntry>): List<SettingsEntry> = all.mapNotNull { e ->
     when {
         e.title in BehaviourTitles -> e.copy(title = BehaviourNames[e.title] ?: e.title, page = "App Behaviour", route = "settings/behaviour")
         e.route == "settings/account" && e.title.contains("Spotify", ignoreCase = true) -> e.copy(page = "Integrations", route = "settings/spotify_import")

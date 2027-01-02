@@ -70,6 +70,8 @@ import com.shiny.music.playback.ExoDownloadService
 import com.shiny.music.playback.queues.YouTubeAlbumRadio
 import com.shiny.music.ui.component.ListDialog
 import com.shiny.music.ui.component.Material3MenuGroup
+import com.shiny.music.ui.liquid.sessions.playInNewSession
+import com.shiny.music.ui.liquid.sessions.playInNewSessionItem
 import com.shiny.music.ui.component.Material3MenuItemData
 import com.shiny.music.ui.component.NewAction
 import com.shiny.music.ui.component.NewActionGrid
@@ -383,6 +385,14 @@ fun YouTubeAlbumMenu(
                             onDismiss()
                         }
                     ),
+                    album?.songs?.takeIf { it.isNotEmpty() }?.let { songs ->
+                        playInNewSessionItem {
+                            onDismiss()
+                            playerConnection.playInNewSession(
+                                com.shiny.music.playback.queues.ListQueue(title = albumItem.title, items = songs.map { it.toMediaItem() }), albumItem.title,
+                            )
+                        }
+                    },
                     Material3MenuItemData(
                         title = { Text(text = stringResource(R.string.add_to_playlist)) },
                         description = { Text(text = stringResource(R.string.add_to_playlist_desc)) },

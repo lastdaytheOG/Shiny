@@ -21,7 +21,9 @@ internal class LosslessMediaFactory(
     private val selected: (String, FlacInfo?, Boolean) -> Unit,
     private val normal: DefaultMediaSourceFactory = DefaultMediaSourceFactory(standard, LocalExtractorsFactory()),
     private val saavnFallback: (String) -> PreparedFlac? = { null },
-    private val saavnCanStream: () -> Boolean = { false },
+    private val saavnPending: (String) -> kotlinx.coroutines.Job? = { null },
+    private val saavnOpening: (String) -> Boolean = { false },
+    private val saavnCanStream: (String) -> Boolean = { false },
     private val sharedRecording: () -> Boolean = { false },
 ) : MediaSource.Factory by normal {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
@@ -38,7 +40,7 @@ internal class LosslessMediaFactory(
             }
             val recording = resolver.complete(track)
             val eligibleLossless = resolver.eligible(recording)
-            val hasSaavn = saavnFallback(track.id) != null
+            val hasSaavn = saavnFallback(track.id) != null || saavnPending(track.id) != null
             if (!eligibleLossless && !hasSaavn) {
                 selected(track.id, null, false)
                 fallback
@@ -50,7 +52,9 @@ internal class LosslessMediaFactory(
                     track = recording,
                     downloaded = { downloaded(track.id) },
                     saavnFallback = { saavnFallback(track.id) },
-                    saavnCanStream = saavnCanStream,
+                    saavnPending = { saavnPending(track.id) },
+                    saavnOpening = { saavnOpening(track.id) },
+                    saavnCanStream = { saavnCanStream(track.id) },
                 ) { info, online ->
                     selected(track.id, info, online)
                 }

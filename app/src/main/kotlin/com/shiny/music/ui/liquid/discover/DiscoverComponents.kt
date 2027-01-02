@@ -239,7 +239,8 @@ internal fun ChartHero(
 ) {
     val px = with(LocalDensity.current) { HeroArtwork.roundToPx() }
     val cover = remember(entry.artwork, px) { AppleArtwork.square(entry.artwork, (px * 1.5f).toInt()) }
-    val tones = rememberArtworkTones(cover, NeutralTones)
+    val palette = com.shiny.music.ui.liquid.rememberArtworkPalette(rememberArtworkTones(cover, NeutralTones))
+    val tones = palette.tones
     val wash = remember(tones) {
         Brush.linearGradient(listOf(tones.vivid.shadedTo(0.13f), lerp(tones.vivid, tones.deep, 0.7f).shadedTo(0.05f)))
     }
@@ -252,7 +253,7 @@ internal fun ChartHero(
             .pressScale(interaction, 0.98f)
             .clip(HeroShape)
             .background(wash)
-            .border(0.5.dp, Color.White.copy(alpha = 0.12f), HeroShape)
+            .border(0.5.dp, palette.rule, HeroShape)
             .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button, onClickLabel = action, onClick = onPlay, onLongClick = onMore)
             .padding(14.dp)
             .height(IntrinsicSize.Min),
@@ -261,17 +262,17 @@ internal fun ChartHero(
         Column(
             Modifier.weight(1f).fillMaxHeight().heightIn(min = HeroArtwork).padding(start = 14.dp),
         ) {
-            DiscoverEyebrow(stringResource(R.string.discover_number_one), Color.White.copy(alpha = 0.8f), Modifier.padding(top = 2.dp))
+            DiscoverEyebrow(stringResource(R.string.discover_number_one), palette.metadata, Modifier.padding(top = 2.dp))
             Spacer(Modifier.height(4.dp))
-            Text(entry.title, style = HeroTitleStyle, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(entry.title, style = HeroTitleStyle, color = palette.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                entry.artist, style = LiquidTypography.subheadline, color = Color.White.copy(alpha = 0.8f),
+                entry.artist, style = LiquidTypography.subheadline, color = palette.metadata,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
             )
             Spacer(Modifier.weight(1f).heightIn(min = 10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
-                    Modifier.height(40.dp).clip(CircleShape).background(Color.White).padding(start = 10.dp, end = 15.dp),
+                    Modifier.height(40.dp).clip(CircleShape).background(palette.action).padding(start = 10.dp, end = 15.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -285,11 +286,11 @@ internal fun ChartHero(
                 }
                 Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f))
+                    Modifier.size(40.dp).clip(CircleShape).background(palette.fill)
                         .combinedClickable(role = Role.Button, onClick = onMore),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.MoreHoriz, stringResource(R.string.more_options), tint = Color.White, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Rounded.MoreHoriz, stringResource(R.string.more_options), tint = palette.title, modifier = Modifier.size(22.dp))
                 }
             }
         }

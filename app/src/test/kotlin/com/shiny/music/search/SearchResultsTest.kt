@@ -10,6 +10,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchResultsTest {
+    @org.junit.Test
+    fun submittedScopeSurvivesSpecialCharacters() {
+        com.shiny.music.viewmodels.SearchScope.entries.forEach { scope ->
+            val route = scope.route("a/b?c & d")
+            org.junit.Assert.assertEquals("search/a%2Fb%3Fc+%26+d?scope=" + scope.name, route)
+            org.junit.Assert.assertEquals(scope, com.shiny.music.viewmodels.SearchScope.from(route.substringAfter("?scope=")))
+        }
+        org.junit.Assert.assertFalse(com.shiny.music.viewmodels.SearchScope.Library.online)
+        org.junit.Assert.assertFalse(com.shiny.music.viewmodels.SearchScope.Catalogue.local)
+    }
+
 
     private fun RankedSummary.reason(title: String) = report.dropped.filter { it.item.title == title }.map { it.reason }
 

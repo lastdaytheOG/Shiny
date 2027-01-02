@@ -66,6 +66,7 @@ private val PanelRimWidth = 0.5.dp
 @Composable
 fun Modifier.liquidPanel(shape: Shape = PanelShape, fill: Color = Color.Unspecified): Modifier {
     val colors = Liquid.colors
+    if (opticalGlassEnabled() && !fill.isSpecified) return opticalPanel(shape, colors.panel)
     val rim = colors.panelRim
     val edge = remember(rim) {
         if (rim.alpha == 0f) {
@@ -219,4 +220,24 @@ fun SheetAtmosphereEffect(artwork: String?) {
             if (atmosphere.artwork == artwork) atmosphere.artwork = null
         }
     }
+}
+
+/** Menus borrow only cached artwork. Opening a menu never starts an image request. */
+@Composable
+internal fun cachedSheetColor(sheet: SheetAtmosphere, base: Color): Color {
+    val colors = Liquid.colors
+    val url = sheet.artwork
+    val target = remember(url, base, colors) {
+        val raw = url?.let(::cachedArtworkTones)
+        if (raw == null || !colors.themed || colors.airy || colors.cell == Color.Black) base
+        else {
+            val art = colors.artworkPalette(raw)
+            val reflected = if (colors.isDark) art.tones.vivid else art.action
+            lerp(base, reflected, if (colors.isDark) .16f else .28f).copy(alpha = base.alpha)
+        }
+    }
+    return androidx.compose.animation.animateColorAsState(
+        target, if (artworkMotion()) tween(420) else androidx.compose.animation.core.snap(),
+        label = "sheetTint",
+    ).value
 }

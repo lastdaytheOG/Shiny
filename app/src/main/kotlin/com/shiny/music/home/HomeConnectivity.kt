@@ -14,28 +14,34 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * right now. (The shared `NetworkConnectivityObserver` only reports changes, so a launch
  * without a network would never hear "offline".)
  */
+fun Context.hasUsableConnection(): Boolean = runCatching {
+    val manager = getSystemService(ConnectivityManager::class.java)
+    manager.activeNetwork?.let(manager::getNetworkCapabilities)?.usable() == true
+}.getOrDefault(true)
+
+private fun NetworkCapabilities.usable() =
+    hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+
 fun Context.homeOnlineFlow(): Flow<Boolean> = callbackFlow {
     val manager = getSystemService(ConnectivityManager::class.java)
-    fun current(): Boolean = runCatching {
-        manager.activeNetwork?.let(manager::getNetworkCapabilities)
-            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-    }.getOrDefault(true)
+    fun current() = hasUsableConnection()
 
     trySend(current())
     val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            trySend(true)
+            trySend(current())
         }
 
         override fun onLost(network: Network) {
-            trySend(false)
+            trySend(current())
         }
 
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            trySend(capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+            trySend(current())
         }
     }
     val registered = runCatching { manager.registerDefaultNetworkCallback(callback) }.isSuccess
-    if (!registered) trySend(true)
+    if (!registered) trySend(current())
     awaitClose { if (registered) runCatching { manager.unregisterNetworkCallback(callback) } }
 }.distinctUntilChanged()

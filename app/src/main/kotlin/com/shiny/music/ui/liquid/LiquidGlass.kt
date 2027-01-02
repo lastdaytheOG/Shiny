@@ -129,6 +129,7 @@ fun Modifier.liquidGlass(
     tint: Color = Color.Unspecified,
     backdrop: Backdrop? = LocalLiquidBackdrop.current,
     shadow: Boolean = true,
+    quietRim: Boolean = false,
     pressProgress: (() -> Float)? = null,
 ): Modifier {
     val colors = Liquid.colors
@@ -142,7 +143,17 @@ fun Modifier.liquidGlass(
     }
 
     val glassOn = com.shiny.music.ui.component.LocalGlassEffectConfig.current.glassAvailable
+    val optical = opticalGlassEnabled()
+    val responsive = if (optical) opticalResponse(shape, kind != GlassKind.Thick && pressProgress == null) else this
     if (!GlassSupported || backdrop == null || !glassOn) {
+        if (optical) {
+            val alpha = when (kind) {
+                GlassKind.Thick -> 0.84f
+                GlassKind.Clear -> 0.22f
+                GlassKind.Regular -> if (backdrop == null) 0.38f else 0.78f
+            }
+            return responsive.opticalPanel(shape, baseTint.copy(alpha = alpha))
+        }
         val fallback = when (kind) {
             GlassKind.Clear -> Color.White.copy(alpha = if (colors.isDark) 0.16f else 0.3f)
             else -> if (colors.isDark) if (colors.themed) colors.secondaryBackground else colors.tertiaryBackground.copy(alpha = 0.94f) else Color(0xFFF9F9F9).copy(alpha = 0.95f)
@@ -153,9 +164,19 @@ fun Modifier.liquidGlass(
     }
 
     val density = LocalDensity.current
-    val r = recipe(kind, LocalShinyAppearance.current.glassFinish)
-    val surfaceTint = if (r.tint == 1f) baseTint else baseTint.copy(alpha = (baseTint.alpha * r.tint).coerceIn(0f, 1f))
+    val original = recipe(kind, LocalShinyAppearance.current.glassFinish)
     val tuning = com.shiny.music.ui.liquid.customize.CustomizeLook.glassTuning.value
+    val enhanced = optical && LensSupported && !tuning.low
+    val r = remember(original, optical, enhanced, kind) {
+        if (!optical) original else original.copy(
+            blur = original.blur * 0.82f,
+            saturation = 1f + (original.saturation - 1f) * 0.62f,
+            lensHeight = if (kind == GlassKind.Thick) 12.dp else original.lensHeight,
+            lensAmount = if (kind == GlassKind.Thick) 7.dp else original.lensAmount * 0.38f,
+            tint = original.tint * if (enhanced) (if (kind == GlassKind.Thick) 0.78f else 0.56f) else 0.91f,
+        )
+    }
+    val surfaceTint = if (r.tint == 1f) baseTint else baseTint.copy(alpha = (baseTint.alpha * r.tint).coerceIn(0f, 1f))
     val blur = r.blur * tuning.strength
     // Blur hides upscaling, so heavier materials record their backdrop at lower resolution.
     val scale = when {
@@ -167,9 +188,9 @@ fun Modifier.liquidGlass(
     val blurPx = with(density) { blur.toPx() } * scale
     val lensHeightPx = with(density) { r.lensHeight.toPx() } * scale
     val lensAmountPx = with(density) { r.lensAmount.toPx() } * scale
-    val highlight = remember(colors.isDark, kind) {
+    val highlight = remember(colors.isDark, kind, quietRim) {
         Highlight(
-            width = 0.75.dp,
+            width = if (quietRim) .55.dp else .75.dp,
             alpha = if (colors.isDark) 0.55f else 0.9f,
             style = HighlightStyle.Default(angle = 60f, falloff = 1.4f),
         )
@@ -181,13 +202,13 @@ fun Modifier.liquidGlass(
         )
     }
     val shapeBlock = remember(shape) { { shape } }
-    val highlightProvider = remember(highlight, kind) {
-        if (kind == GlassKind.Thick) null else ({ highlight })
+    val highlightProvider = remember(highlight, kind, optical) {
+        if (optical || kind == GlassKind.Thick) null else ({ highlight })
     }
     val shadowProvider = remember(dropShadow, shadow) {
         if (shadow) ({ dropShadow }) else null
     }
-    val effectsBlock = remember(colors.isDark, r, blurPx, lensHeightPx, lensAmountPx) {
+    val effectsBlock = remember(colors.isDark, r, blurPx, lensHeightPx, lensAmountPx, optical, scale, tuning.low, kind) {
         val brightness = if (colors.isDark) -0.02f else 0.04f
         val block: com.shiny.music.ui.component.backdrop.BackdropEffectScope.() -> Unit = {
             colorControls(
@@ -195,7 +216,9 @@ fun Modifier.liquidGlass(
                 saturation = r.saturation,
             )
             if (blurPx > 0f) blur(blurPx)
-            if (LensSupported && lensHeightPx > 0f) {
+            if (enhanced && Build.VERSION.SDK_INT >= 33) {
+                opticalLens(scale, lensHeightPx, lensAmountPx, r.dispersion, if (kind == GlassKind.Clear) 0.37f else 0.61f)
+            } else if (!optical && LensSupported && lensHeightPx > 0f) {
                 lens(
                     refractionHeight = lensHeightPx,
                     refractionAmount = lensAmountPx,
@@ -221,7 +244,8 @@ fun Modifier.liquidGlass(
         block
     }
 
-    return drawBackdrop(
+    val material = if (optical) responsive.border(if (quietRim) 0.55.dp else 0.8.dp, Rim, shape) else this
+    return material.drawBackdrop(
         backdrop = backdrop,
         shape = shapeBlock,
         effects = effectsBlock,

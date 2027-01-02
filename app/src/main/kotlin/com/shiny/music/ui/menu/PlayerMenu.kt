@@ -3,7 +3,6 @@
 package com.shiny.music.ui.menu
 
 import android.content.Context
-import android.content.res.Configuration
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
@@ -14,15 +13,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -56,7 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -67,12 +62,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
-import androidx.media3.common.Player
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.navigation.NavController
 import com.music.innertube.YouTube
+import com.shiny.music.extensions.toMediaItem
+import com.shiny.music.playback.queues.YouTubeQueue
 import com.shiny.music.LocalDatabase
 import com.shiny.music.LocalDownloadUtil
 import com.shiny.music.ui.liquid.together.LocalTogether
@@ -85,18 +81,11 @@ import com.shiny.music.playback.ExoDownloadService
 import com.shiny.music.ui.component.BottomSheetState
 import com.shiny.music.ui.component.ListDialog
 import com.shiny.music.ui.component.Material3MenuGroup
+import com.shiny.music.ui.liquid.sessions.listeningSessionsItem
+import com.shiny.music.ui.liquid.sessions.showSessions
 import com.shiny.music.ui.component.Material3MenuItemData
 import com.shiny.music.ui.component.MenuGlyphs
-import com.shiny.music.ui.component.MenuGroupGap
-import com.shiny.music.ui.component.MenuHeader
-import com.shiny.music.ui.component.MenuHeaderArtwork
-import com.shiny.music.ui.component.NewAction
-import com.shiny.music.ui.component.NewActionGrid
 import com.shiny.music.ui.component.LocalBottomSheetPageState
-import com.shiny.music.ui.liquid.Artwork
-import com.shiny.music.ui.liquid.Liquid
-import com.shiny.music.ui.liquid.LiquidIcons
-import com.shiny.music.ui.liquid.artworkRadius
 import com.shiny.music.ui.utils.ShowMediaInfo
 import com.shiny.music.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
@@ -110,6 +99,7 @@ fun PlayerMenu(
     navController: NavController,
     playerBottomSheetState: BottomSheetState,
     isQueueTrigger: Boolean? = false,
+    editPlayer: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     mediaMetadata ?: return
@@ -117,40 +107,13 @@ fun PlayerMenu(
     val database = LocalDatabase.current
     val playerConnection = LocalPlayerConnection.current ?: return
     val bottomSheetPageState = LocalBottomSheetPageState.current
-    
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager }
-    var systemVolume by remember { androidx.compose.runtime.mutableFloatStateOf(audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat()) }
-    var maxSystemVolume by remember { androidx.compose.runtime.mutableFloatStateOf(audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).toFloat()) }
-
-    androidx.compose.runtime.DisposableEffect(context) {
-        val volumeChangeReceiver = object : android.content.BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: android.content.Intent) {
-                if (intent.action == "android.media.VOLUME_CHANGED_ACTION") {
-                    val streamType = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
-                    if (streamType == android.media.AudioManager.STREAM_MUSIC) {
-                        systemVolume = audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat()
-                        maxSystemVolume = audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).toFloat()
-                    }
-                }
-            }
-        }
-        context.registerReceiver(
-            volumeChangeReceiver,
-            android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION")
-        )
-        onDispose {
-            context.unregisterReceiver(volumeChangeReceiver)
-        }
-    }
-    
+    val menuState = com.shiny.music.ui.component.LocalMenuState.current
     
     val librarySong by database.song(mediaMetadata.id).collectAsState(initial = null)
     val coroutineScope = rememberCoroutineScope()
 
     val download by LocalDownloadUtil.current.getDownload(mediaMetadata.id)
         .collectAsState(initial = null)
-
-
 
     val artists =
         remember(mediaMetadata.artists) {
@@ -160,16 +123,11 @@ fun PlayerMenu(
     var showChoosePlaylistDialog by rememberSaveable {
         mutableStateOf(false)
     }
-    
-    
 
-    
     val together = LocalTogether.current
     val togetherState by (together?.state?.collectAsState() ?: remember { mutableStateOf(com.shiny.music.together.TogetherSession.State()) })
     // Same guard as the player: a Listen Together guest without control can't change playback.
     val controlsEnabled = !(togetherState.isGuest && !togetherState.canControl && !togetherState.following)
-    val repeatMode by playerConnection.repeatMode.collectAsState()
-    val repeatOne = repeatMode == Player.REPEAT_MODE_ONE
 
     AddToPlaylistDialog(
         isVisible = showChoosePlaylistDialog,
@@ -186,7 +144,6 @@ fun PlayerMenu(
             showChoosePlaylistDialog = false
         }
     )
-
 
     var showChooseVersionSheet by rememberSaveable {
         mutableStateOf(false)
@@ -271,89 +228,40 @@ fun PlayerMenu(
         )
     }
 
-
-
-    val configuration = LocalConfiguration.current
-    val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-
-    LazyColumn(
-        contentPadding = PaddingValues(
-            start = 0.dp,
-            top = 0.dp,
-            end = 0.dp,
-            bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding(),
-        ),
-    ) {
+    LazyColumn(contentPadding = PaddingValues(bottom = 8.dp)) {
         item {
-            MenuHeader(
-                title = mediaMetadata.title,
-                subtitle = mediaMetadata.artists.joinToString { it.name },
-                detail = mediaMetadata.album?.title,
-                explicit = mediaMetadata.explicit,
-                atmosphere = mediaMetadata.thumbnailUrl,
-            ) {
-                Artwork(
-                    model = mediaMetadata.thumbnailUrl,
-                    modifier = Modifier.fillMaxSize(),
-                    shape = RoundedCornerShape(artworkRadius(MenuHeaderArtwork)),
-                )
-            }
-        }
-
-        item {
-            NewActionGrid(
-                actions = listOf(
-                    NewAction(
-                        icon = {
-                            Icon(
-                                painter = painterResource(R.drawable.playlist_add),
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        },
-                        text = stringResource(R.string.add_to_an_playlist),
-                        onClick = { showChoosePlaylistDialog = true }
-                    ),
-                    // Repeat this song: one tap toggles Repeat One on and off. The menu stays
-                    // open so the tile's lit state confirms the change.
-                    NewAction(
-                        icon = {
-                            Icon(
-                                painter = painterResource(R.drawable.repeat_one),
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        },
-                        text = stringResource(R.string.repeat),
-                        onClick = {
-                            playerConnection.setRepeat(if (repeatOne) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE)
-                        },
-                        enabled = controlsEnabled,
-                        // Lit, the tile is the accent seen through the same glass as its neighbours,
-                        // brighter than them (a solid container read as a darker hole), and its
-                        // glyph and label stay white: accent type on an accent tile was under 3:1.
-                        backgroundColor = if (repeatOne) Liquid.colors.accent.copy(alpha = 0.32f) else Color.Unspecified,
-                    ),
-                    NewAction(
-                        icon = {
-                            Icon(
-                                imageVector = LiquidIcons.Share,
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        },
-                        text = stringResource(R.string.share),
-                        onClick = {
-                            context.shareSong(mediaMetadata)
-                            onDismiss()
-                        }
-                    )
-                ),
-                columns = 3,
+            com.shiny.music.ui.liquid.player.PlayerShortcuts(
+                controlsEnabled = controlsEnabled,
+                onShare = { context.shareSong(mediaMetadata); onDismiss() },
+                onPlaylist = { showChoosePlaylistDialog = true },
             )
         }
 
-        item { Spacer(modifier = Modifier.height(MenuGroupGap)) }
+        if (controlsEnabled) item {
+            Material3MenuGroup(items = buildList {
+                if (librarySong?.song?.isLocal != true && !mediaMetadata.id.startsWith("content://")) {
+                    add(Material3MenuItemData(
+                        title = { Text(stringResource(R.string.start_radio)) },
+                        icon = { Icon(painterResource(R.drawable.radio), null) },
+                        onClick = {
+                            onDismiss()
+                            playerConnection.playQueue(YouTubeQueue.radio(mediaMetadata))
+                        },
+                    ))
+                }
+                add(Material3MenuItemData(
+                    title = { Text(stringResource(R.string.play_next)) },
+                    icon = { Icon(painterResource(R.drawable.playlist_play), null) },
+                    onClick = { onDismiss(); playerConnection.playNext(mediaMetadata.toMediaItem()) },
+                ))
+                add(Material3MenuItemData(
+                    title = { Text(stringResource(R.string.add_to_queue)) },
+                    icon = { Icon(painterResource(R.drawable.queue_music), null) },
+                    onClick = { onDismiss(); playerConnection.addToQueue(mediaMetadata.toMediaItem()) },
+                ))
+                add(listeningSessionsItem { menuState.showSessions() })
+            })
+        }
 
         // Where the song comes from, and keeping it.
         item {
@@ -463,7 +371,7 @@ fun PlayerMenu(
             )
         }
 
-        item { Spacer(modifier = Modifier.height(MenuGroupGap)) }
+        item { com.shiny.music.ui.liquid.player.PlayerUtilities(editPlayer, onDismiss) }
 
         // Other ways to hear it.
         item {
@@ -561,8 +469,6 @@ fun PlayerMenu(
                 }
             )
         }
-
-        item { Spacer(modifier = Modifier.height(MenuGroupGap)) }
 
         // Keeping a copy of it.
         item {
@@ -679,8 +585,6 @@ fun PlayerMenu(
             )
         }
 
-        item { Spacer(modifier = Modifier.height(MenuGroupGap)) }
-
         item {
             Material3MenuGroup(
                 glyphs = MenuGlyphs.Leading,
@@ -731,7 +635,6 @@ fun PlayerMenu(
         }
     }
 }
-
 
 @Composable
 fun TempoPitchDialog(onDismiss: () -> Unit) {

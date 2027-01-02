@@ -1,12 +1,38 @@
 package com.shiny.music.ui.liquid.customize
 
 import com.shiny.music.home.RecRowKind
+import com.shiny.music.extensions.toEnum
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeLayoutTest {
+    @Test
+    fun discoveryShelvesRememberMovesAcrossStyles() {
+        HomeStyle.entries.forEach { style ->
+            val initial = HomeLayoutPrefs.defaultOrder(style)
+            listOf(HomePart.NewFromArtists, HomePart.DontForget, HomePart.Playlists).forEach { shelf ->
+                assertTrue(shelf.shownWith(setOf(HomePart.Picks.name), style))
+                assertFalse(shelf.shownWith(setOf(shelf.name), style))
+                val moved = HomeLayoutPrefs.movePart(initial, shelf, HomePart.RecentlyPlayed, style)
+                assertTrue(moved.indexOf(shelf) < moved.indexOf(HomePart.RecentlyPlayed))
+                assertEquals(moved, HomeLayoutPrefs.decodeOrder(HomeLayoutPrefs.encodeOrder(moved), style))
+                assertEquals(initial.toSet(), moved.toSet())
+                assertEquals(initial.size, moved.size)
+                val down = HomeLayoutPrefs.movePart(moved, shelf, HomePart.Hits, style)
+                assertTrue(down.indexOf(shelf) > down.indexOf(HomePart.RecentlyPlayed))
+            }
+        }
+    }
+
+    @Test
+    fun homePickerContainsOnlySupportedStyles() {
+        assertEquals(listOf("Showcase", "Quick Play", "Minimal"), HomeStyle.entries.map { it.title })
+        assertEquals(HomeStyle.Hero, "Poster".toEnum(HomeStyle.Hero))
+        HomeStyle.entries.forEach { assertEquals(it, it.name.toEnum(HomeStyle.Hero)) }
+    }
+
     @Test
     fun `recommendation rows default on and toggle independently`() {
         val empty = emptySet<String>()

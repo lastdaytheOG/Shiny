@@ -2,6 +2,7 @@ package com.shiny.music.ui.liquid.player
 
 import com.shiny.music.ui.liquid.pollWhileVisible
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.expandVertically
@@ -158,6 +159,8 @@ import com.shiny.music.ui.player.LocalPlayerExpansion
 import com.shiny.music.ui.player.playerArtworkAnchor
 import com.shiny.music.ui.player.rememberPlayerBackdrop
 import com.shiny.music.ui.player.PlayerBackdrop
+import com.shiny.music.ui.liquid.artworkPalette
+import com.shiny.music.ui.liquid.artworkMotion
 import com.shiny.music.ui.liquid.appearance.ArtworkPresentation
 import com.shiny.music.ui.liquid.appearance.FullScreenCoverAspect
 import com.shiny.music.ui.liquid.appearance.Atmosphere
@@ -382,6 +385,7 @@ private fun NowPlaying(
     val density = LocalDensity.current
     val view = LocalView.current
     val menuState = LocalMenuState.current
+    val editMenuPlayer = com.shiny.music.ui.liquid.player.styles.LocalEditPlayer.current
     val scope = rememberCoroutineScope()
     val together = LocalTogether.current
     val togetherState by (together?.state?.collectAsState() ?: remember { mutableStateOf(TogetherSession.State()) })
@@ -402,18 +406,21 @@ private fun NowPlaying(
 
     var mode by rememberSaveable { mutableStateOf(NowPlayingMode.Stage) }
     androidx.compose.runtime.SideEffect { onStage(mode == NowPlayingMode.Stage) }
-    val modeProgress = remember { Animatable(if (mode == NowPlayingMode.Stage) 0f else 1f) }
+    val animatePanes = artworkMotion()
+    val paneTransition = updateTransition(mode, label = "playerPanes")
+    val modeProgress = paneTransition.animateFloat(
+        transitionSpec = { if (animatePanes) PlayerMotion.modeSpring else androidx.compose.animation.core.snap() },
+        label = "paneProgress",
+    ) { if (it == NowPlayingMode.Stage) 0f else 1f }
+    val queueCompact = paneTransition.animateFloat(
+        transitionSpec = { if (animatePanes) PlayerMotion.modeSpring else androidx.compose.animation.core.snap() },
+        label = "queueCompact",
+    ) { if (it == NowPlayingMode.Queue) 1f else 0f }
     val showOverlay by remember(modeProgress) {
         androidx.compose.runtime.derivedStateOf { modeProgress.value > 0.001f }
     }
     val coverSwipe = rememberCoverSwipe()
     val neighbours = rememberQueueNeighbours(playerConnection)
-    LaunchedEffect(mode) {
-        modeProgress.animateTo(
-            if (mode == NowPlayingMode.Stage) 0f else 1f,
-            PlayerMotion.modeSpring,
-        )
-    }
     BackHandler(enabled = sheet.isExpanded && mode != NowPlayingMode.Stage) { mode = NowPlayingMode.Stage }
     BackHandler(enabled = sheet.isExpanded && mode == NowPlayingMode.Stage) { sheet.collapseSoft() }
 
@@ -605,7 +612,7 @@ private fun NowPlaying(
         var paneControlsTop by remember { mutableFloatStateOf(0f) }
         // where the soft look's lyrics preview sits, so the full lyrics can rise out of it
         var softDockTop by remember { mutableFloatStateOf(0f) }
-        val queueCompact = animateFloatAsState(if (mode == NowPlayingMode.Queue) 1f else 0f, PlayerMotion.queue(), label = "queueCompact")
+
         // the queue's top section scrolls away with its list; it is always whole outside the queue
         val queueCollapse = rememberQueueHeaderCollapse()
         LaunchedEffect(mode) { if (mode != NowPlayingMode.Queue) queueCollapse.animateTo(0f) }
@@ -722,7 +729,7 @@ private fun NowPlaying(
         if (width > height) {
             // iOS 27 landscape: the artwork on one side, the controls — or the lyrics
             // and queue — on the other.
-            CompositionLocalProvider(LocalLiquidBackdrop provides playerBackdrop) {
+            CompositionLocalProvider(LocalLiquidBackdrop provides playerBackdrop, LocalStageInk provides (artworkBackdrop.value.metadataInk ?: NowPlayingInk.secondary)) {
                 NowPlayingLandscape(
                     title = metadata?.title.orEmpty(),
                     artist = metadata?.artists?.joinToString { it.name }.orEmpty(),
@@ -745,8 +752,9 @@ private fun NowPlaying(
                     onSeek = onSeek,
                     onLike = { playerConnection.toggleLike() },
                     onMore = {
-                        menuState.show {
+                        menuState.showFloating {
                             PlayerMenu(
+                                editPlayer = editMenuPlayer,
                                 mediaMetadata = metadata,
                                 navController = navController,
                                 playerBottomSheetState = sheet,
@@ -784,7 +792,7 @@ private fun NowPlaying(
             return@BoxWithConstraints
         }
 
-        CompositionLocalProvider(LocalLiquidBackdrop provides playerBackdrop) {
+        CompositionLocalProvider(LocalLiquidBackdrop provides playerBackdrop, LocalStageInk provides (artworkBackdrop.value.metadataInk ?: NowPlayingInk.secondary)) {
             // The grabber and the Listen Together badge, at the head of the player. A cover
             // that reaches the top of the screen would lie over them where they have always
             // been drawn, so for those presentations they are drawn after it instead.
@@ -832,8 +840,9 @@ private fun NowPlaying(
                         liked = liked,
                         onLike = { playerConnection.toggleLike() },
                         onMore = {
-                            menuState.show {
+                            menuState.showFloating {
                                 PlayerMenu(
+                                    editPlayer = editMenuPlayer,
                                     mediaMetadata = metadata,
                                     navController = navController,
                                     playerBottomSheetState = sheet,
@@ -875,12 +884,12 @@ private fun NowPlaying(
                     .fillMaxSize()
                     .graphicsLayer {
                         val p = modeProgress.value
-                        alpha = ((p - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                        alpha = paneOpacity(p)
                     },
             ) {
                 if (showOverlay || mode != NowPlayingMode.Stage) {
                     // the queue has no row under it: it runs to the foot of the screen, its last song above the system bar
-                    val paneBottom = (height - with(density) { paneControlsTop.toDp() }).coerceAtLeast(0.dp) * (1f - queueCompact.value)
+                    val paneBottom = (height - with(density) { paneControlsTop.toDp() }).coerceAtLeast(0.dp) * (1f - queueCompact.value.coerceIn(0f, 1f))
                     val listPadding = PaddingValues(top = 18.dp, bottom = 56.dp)
                     Box(
                         Modifier
@@ -903,7 +912,7 @@ private fun NowPlaying(
                         // looked at the queue and back. Purely a state-retention wrapper:
                         // the Crossfade, its timing and the panes themselves are unchanged.
                         val paneStateHolder = rememberSaveableStateHolder()
-                        Crossfade(targetState = mode, animationSpec = PlayerMotion.queue(), label = "pane") { pane ->
+                        Crossfade(targetState = mode, animationSpec = if (animatePanes) PlayerMotion.queue() else androidx.compose.animation.core.snap(), label = "pane") { pane ->
                             paneStateHolder.SaveableStateProvider(pane) {
                             when (pane) {
                                 NowPlayingMode.Lyrics -> LiquidLyricsPane(
@@ -921,7 +930,7 @@ private fun NowPlaying(
                                     contentPadding = PaddingValues(top = 4.dp, bottom = bottomInset + 24.dp),
                                     nestedScrollConnection = paneNestedScroll,
                                     backdrop = playerBackdrop,
-                                    enabled = controlsEnabled,
+                                    enabled = controlsEnabled && mode == NowPlayingMode.Queue,
                                     collapse = queueCollapse,
                                 )
 
@@ -938,8 +947,9 @@ private fun NowPlaying(
                     liked = liked,
                     onLike = { playerConnection.toggleLike() },
                     onMore = {
-                        menuState.show {
+                        menuState.showFloating {
                             PlayerMenu(
+                                editPlayer = editMenuPlayer,
                                 mediaMetadata = metadata,
                                 navController = navController,
                                 playerBottomSheetState = sheet,
@@ -1101,8 +1111,9 @@ private fun NowPlaying(
                         liked = liked,
                         onLike = { playerConnection.toggleLike() },
                         onMore = {
-                            menuState.show {
+                            menuState.showFloating {
                                 PlayerMenu(
+                                    editPlayer = editMenuPlayer,
                                     mediaMetadata = metadata,
                                     navController = navController,
                                     playerBottomSheetState = sheet,
@@ -1135,7 +1146,7 @@ private fun NowPlaying(
                         val top = c.rectIn(containerCoords[0]).top
                         // the soft look's panes reach down to its button row instead, reported by the dock
                         if (!appearance.softPlayer) paneControlsTop = top
-                        if (queueCompact.value == 0f || controlsTop == 0f) controlsTop = top
+                        if (queueCompact.value <= 0f || controlsTop == 0f) controlsTop = top
                     }
                     .padding(horizontal = 28.dp)
                     .padding(bottom = bottomInset + 14.dp),
@@ -1144,9 +1155,10 @@ private fun NowPlaying(
                 AnimatedVisibility(
                     // the soft look's lyrics and queue both take the whole screen down to the dock's row
                     visible = if (appearance.softPlayer) mode == NowPlayingMode.Stage else mode != NowPlayingMode.Queue,
-                    modifier = if (appearance.softPlayer) Modifier.weight(1f) else Modifier,
-                    enter = fadeIn(PlayerMotion.queue()) + expandVertically(PlayerMotion.queue()),
-                    exit = fadeOut(PlayerMotion.small()) + shrinkVertically(PlayerMotion.queue()),
+                    modifier = (if (appearance.softPlayer) Modifier.weight(1f) else Modifier)
+                        .graphicsLayer { alpha = transportOpacity(queueCompact.value) },
+                    enter = if (animatePanes) fadeIn(PlayerMotion.queue()) + expandVertically(PlayerMotion.queue()) else androidx.compose.animation.EnterTransition.None,
+                    exit = if (animatePanes) fadeOut(PlayerMotion.small()) + shrinkVertically(PlayerMotion.queue()) else androidx.compose.animation.ExitTransition.None,
                 ) {
                     Column {
                         androidx.compose.runtime.key(metadata?.id) {
@@ -1178,8 +1190,9 @@ private fun NowPlaying(
                 // the queue keeps no row of buttons under it
                 if (appearance.softPlayer) AnimatedVisibility(
                     visible = mode != NowPlayingMode.Queue,
-                    enter = fadeIn(PlayerMotion.queue()) + expandVertically(PlayerMotion.queue()),
-                    exit = fadeOut(PlayerMotion.small()) + shrinkVertically(PlayerMotion.queue()),
+                    modifier = Modifier.graphicsLayer { alpha = transportOpacity(queueCompact.value) },
+                    enter = if (animatePanes) fadeIn(PlayerMotion.queue()) + expandVertically(PlayerMotion.queue()) else androidx.compose.animation.EnterTransition.None,
+                    exit = if (animatePanes) fadeOut(PlayerMotion.small()) + shrinkVertically(PlayerMotion.queue()) else androidx.compose.animation.ExitTransition.None,
                 ) {
                     SoftLyricsDock(
                         metadata = metadata,
@@ -1196,8 +1209,9 @@ private fun NowPlaying(
                     )
                 } else AnimatedVisibility(
                     visible = mode != NowPlayingMode.Queue,
-                    enter = fadeIn(PlayerMotion.queue()) + expandVertically(PlayerMotion.queue()),
-                    exit = fadeOut(PlayerMotion.small()) + shrinkVertically(PlayerMotion.queue()),
+                    modifier = Modifier.graphicsLayer { alpha = transportOpacity(queueCompact.value) },
+                    enter = if (animatePanes) fadeIn(PlayerMotion.queue()) + expandVertically(PlayerMotion.queue()) else androidx.compose.animation.EnterTransition.None,
+                    exit = if (animatePanes) fadeOut(PlayerMotion.small()) + shrinkVertically(PlayerMotion.queue()) else androidx.compose.animation.ExitTransition.None,
                 ) {
                     NowPlayingUtilityRow(
                         lyricsActive = mode == NowPlayingMode.Lyrics,
@@ -1256,7 +1270,6 @@ private fun StageTitleRow(
     modifier: Modifier = Modifier,
 ) {
     val soft = LocalShinyAppearance.current.softPlayer
-    var moreOpen by remember { mutableStateOf(false) }
     Column(modifier.fillMaxWidth()) {
         Crossfade(
             targetState = title to artist,
@@ -1278,7 +1291,7 @@ private fun StageTitleRow(
                 Text(
                     text = shownArtist,
                     style = if (soft) SoftArtistStyle else PlayerType.stageArtist,
-                    color = if (soft) SoftInk.artist else NowPlayingInk.secondary,
+                    color = if (soft) SoftInk.artist else stageMetadataInk(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.combinedClickable(interactionSource = interaction, indication = null, onClick = onArtist),
@@ -1304,9 +1317,8 @@ private fun StageTitleRow(
                     icon = Icons.Rounded.MoreHoriz,
                     label = stringResource(R.string.liquid_more_options),
                     iconSize = 22.dp,
-                    onClick = { moreOpen = !moreOpen },
+                    onClick = onMore,
                 )
-                PlayerMoreMenu(expanded = moreOpen, onDismiss = { moreOpen = false }, onOtherMenu = onMore)
             }
         }
     }
@@ -1430,7 +1442,7 @@ private fun CompactHeader(
         ) { (shownTitle, shownArtist) ->
             Column {
                 Text(shownTitle, style = LiquidTypography.headline, color = NowPlayingInk.primary, maxLines = 1, softWrap = false, modifier = Modifier.titleMarquee())
-                Text(shownArtist, style = LiquidTypography.subheadline, color = NowPlayingInk.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(shownArtist, style = LiquidTypography.subheadline, color = stageMetadataInk(), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         HeaderIcon(
@@ -1779,12 +1791,42 @@ private fun CarouselPoster(
  * artwork's answer until the next one is ready.
  */
 @Composable
-internal fun rememberNowPlayingBackdrop(artworkUrl: String?): State<PlayerBackdrop> =
-    rememberPlayerBackdrop(
+internal fun rememberNowPlayingBackdrop(artworkUrl: String?): State<PlayerBackdrop> {
+    val source = rememberPlayerBackdrop(
         thumbnailUrl = artworkUrl,
         style = PlayerBackgroundStyle.APPLE_MUSIC,
         fallbackColor = Color(0xFF202024).toArgb(),
     )
+    val colors = com.shiny.music.ui.liquid.Liquid.colors
+    // The image field stays cached. Only remap the four swatches when the theme changes.
+    return remember(source, colors) {
+        androidx.compose.runtime.derivedStateOf {
+            val item = source.value
+            val stops = item.stageColors
+            if (!colors.themed || stops.size < 4) return@derivedStateOf item
+            val palette = colors.artworkPalette(item.cover ?: com.shiny.music.ui.liquid.ArtworkTones(
+                stops[0], stops[1], stops[3], item.isMonochrome,
+            ))
+            val t = palette.tones
+            val middle = lerp(t.vivid, t.accent, .62f)
+            item.copy(
+                gradient = listOf(t.vivid, middle, t.deep),
+                stageColors = listOf(t.deep, t.vivid, middle, t.accent),
+                halo = item.halo?.let { lerp(it, t.vivid, .54f) },
+                metadataInk = palette.metadata,
+            )
+        }
+    }
+}
+
+internal val LocalStageInk = androidx.compose.runtime.compositionLocalOf { NowPlayingInk.secondary }
+
+@Composable
+internal fun stageMetadataInk(): Color = androidx.compose.animation.animateColorAsState(
+    LocalStageInk.current,
+    if (artworkMotion()) tween(420) else androidx.compose.animation.core.snap(),
+    label = "stageMetadata",
+).value
 
 /**
  * The artwork, dissolved into a field of its own colour: the soft blurred copy drawn huge
@@ -1879,7 +1921,7 @@ internal fun NowPlayingBackground(
     ) {
         Crossfade(
             targetState = if (showField) current else PlayerBackdrop.Empty,
-            animationSpec = tween(700),
+            animationSpec = if (artworkMotion()) tween(420) else androidx.compose.animation.core.snap(),
             label = "npBackdrop",
         ) { b ->
             val itemGround = if (appearance.amoled && b.field == null) {

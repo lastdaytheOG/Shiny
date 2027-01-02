@@ -9,6 +9,7 @@ internal data class Recording(
     val title: String, val artist: String, val seconds: Int,
     val others: List<String> = emptyList(), val album: String = "", val isrc: String? = null,
     val remaster: Boolean = false,
+    val explicit: Boolean? = null,
 ) {
     var roman: String? = null
         private set
@@ -31,6 +32,47 @@ internal data class Recording(
         }
     }
 
+    // Search metadata can be rounded or stale. Never relax the decoder's file-duration check.
+    private fun leadIn(other: Recording): Boolean {
+        val name = joinedUp(artist)
+        if (name.isBlank()) return false
+        return other.artists.flatMap { listOf(it) + members(it) }.any { credit ->
+            val candidate = joinedUp(credit)
+            name == candidate || (name.length >= 8 && candidate.length >= 8 &&
+                (sounds(name) == sounds(candidate) || oneVowelApart(sounds(name), sounds(candidate)))) ||
+                alternateScript(artist, credit)
+        }
+    }
+
+    fun catalogueRank(other: Recording): Int? {
+        if (seconds <= 0 || title.isBlank() || other.title.isBlank()) return null
+        if (isrc != null && other.isrc != null && isrc != other.isrc) return null
+        if (explicit != null && other.explicit != null && explicit != other.explicit) return null
+        if (versions(title) != versions(other.title)) return null
+        if (album != other.album && (versions(other.album) - versions(album) - versions(title)).isNotEmpty()) return null
+        val exactCode = isrc != null && isrc == other.isrc
+        val delta = if (other.seconds > 0) abs(seconds - other.seconds) else 0
+        if (delta > 10) return null
+        val lead = leadIn(other) || other.leadIn(this)
+        if (!lead && !exactCode) return null
+        if (!lead && (delta > 2 || other.seconds <= 0 || !sameSpelling(other))) return null
+        val sameAlbum = album.isNotBlank() && album == other.album
+        val exact = sameSpelling(other)
+        val phonetic = sameTitle(other)
+        val translated = !phonetic && (alternateScript(title, other.title) ||
+            (sameAlbum && delta <= 2 && other.seconds > 0 && regionalEquivalent(title, other.title)))
+        if (!phonetic && !(translated && (sameAlbum || exactCode || delta <= 2 && other.seconds > 0))) return null
+        if (!exactCode && delta > 2 && !exact && !sameAlbum) return null
+        if (!exactCode && delta > 5 && !(sameAlbum && exact)) return null
+        if (other.seconds <= 0 && !exact && !exactCode) return null
+        if (!exactCode && !exact && !sameAlbum && artist != other.artist && !sharesArtist(other)) return null
+        val titleCost = when { exact -> 0; phonetic -> 5; else -> 9 }
+        val albumCost = when { sameAlbum -> 0; album.isBlank() || other.album.isBlank() -> 3; else -> 7 }
+        val timeCost = when { other.seconds <= 0 -> 32; delta > 2 -> 14 + delta; else -> delta }
+        return (if (exactCode) 0 else 10 + titleCost + albumCost) + timeCost +
+            (if (remaster != other.remaster) 4 else 0) + (if (!exactCode && artist != other.artist) 2 else 0)
+    }
+
     fun matchesTitleArtist(other: Recording): Boolean =
         sameTitle(other) && sharesArtist(other)
 
@@ -44,7 +86,7 @@ internal data class Recording(
 
     internal val titleKey: String get() = sounds(title)
 
-    private fun sharesArtist(other: Recording): Boolean {
+    internal fun sharesArtist(other: Recording): Boolean {
         val names = credited()
         val others = other.credited()
         if (others.any { it in names }) return true
@@ -56,6 +98,10 @@ internal data class Recording(
         .flatMap { listOf(it) + members(it) }.mapTo(HashSet(), ::joinedUp)
 
     companion object {
+        private val explicitTag = Regex("""(?i)[(\[]explicit(?: version)?[)\]]""")
+        private val cleanTag = Regex("""(?i)[(\[](?:clean|censored)(?: version)?[)\]]""")
+        private val versionTags = Regex("""\b(?:live|acoustic|remix|reprise|karaoke|instrumental|unplugged|concert|cover|demo|edit|slowed|sped up|lo fi|lofi|nightcore|remake|mashup|alternate|extended|reverb|clean|explicit|radio edit|vocals only|acapella|a cappella|backing track|night version|reissue|dub mix|original score|spedup|8d|rework|recreated)\b""")
+        private fun versions(text: String) = versionTags.findAll(text).map { it.value }.toSet()
         private val punctuation = Regex("""[^\p{L}\p{M}\p{N}]+""")
         private val credits = Regex("""(?i)\s*(?:,|;|~|•|·|\||\s/\s|\sfeat\.?\s|\sft\.?\s|\sfeaturing\s)\s*""")
         private val softH = Regex("(?<=[bcdgjkpt])h")
@@ -106,7 +152,11 @@ internal data class Recording(
 
         private fun withoutAlbum(title: String, album: String): String {
             val name = normalize(clean(album))
-            if (' ' !in name || otherVersion.containsMatchIn(name)) return title
+            if (name.isBlank() || otherVersion.containsMatchIn(name)) return title
+            val suffix = title.substringAfterLast(" - ", "")
+            if (suffix.isNotEmpty() && normalize(suffix) == name && !versionTags.containsMatchIn(name))
+                return title.substringBeforeLast(" - ")
+            if (' ' !in name) return title
             return title.replace(bracket) { if (normalize(it.groupValues[1]) == name) " " else it.value }.trim().ifEmpty { title }
         }
 
@@ -118,13 +168,17 @@ internal data class Recording(
         }
 
         fun of(song: MediaMetadata) = of(song.title, song.artists.joinToString(";") { it.name },
-            song.duration, song.album?.title.orEmpty(), song.isrc)
+            song.duration, song.album?.title.orEmpty(), song.isrc, song.explicit)
 
-        fun of(title: String, artist: String, seconds: Int, album: String = "", isrc: String? = null): Recording {
+        fun of(title: String, artist: String, seconds: Int, album: String = "", isrc: String? = null, explicit: Boolean? = null): Recording {
             val artists = credits.split(artist).map { normalize(it.replace(channel, "")) }.filter(String::isNotEmpty).distinct()
             return Recording(normalize(clean(withoutAlbum(title, album))).replace(versionWord, "$1"), artists.firstOrNull().orEmpty(), seconds, artists.drop(1),
                 normalize(clean(album)), isrc?.trim()?.uppercase()?.replace("-", "")?.takeIf(code::matches),
-                remasters.containsMatchIn(title)).also { it.roman = romanized(title)?.let(::normalize) }
+                remasters.containsMatchIn(title), when {
+                    explicitTag.containsMatchIn(title) -> true
+                    cleanTag.containsMatchIn(title) -> false
+                    else -> explicit
+                }).also { it.roman = romanized(title)?.let(::normalize) }
         }
     }
 }
@@ -176,12 +230,12 @@ internal data class FlacInfo(val rate: Int, val bits: Int, val samples: Long, va
                     1L -> {
                         if (offset + 16 > limit) return null
                         val large = buf.getLong(offset + 8)
-                        if (large < 16L || offset + large > limit) return null
-                        16 to (offset + large).toInt()
+                        if (large < 16L || offset + large > limit && type !in mp4Containers) return null
+                        16 to minOf(offset + large, limit.toLong()).toInt()
                     }
                     else -> {
-                        if (rawSize < 8L || offset + rawSize > limit) return null
-                        8 to (offset + rawSize).toInt()
+                        if (rawSize < 8L || offset + rawSize > limit && type !in mp4Containers) return null
+                        8 to minOf(offset + rawSize, limit.toLong()).toInt()
                     }
                 }
                 return Triple(type, offset + headerLen, boxEnd)
@@ -237,6 +291,29 @@ internal data class FlacInfo(val rate: Int, val bits: Int, val samples: Long, va
                 }
             }
             return null
+        }
+
+        private val mp4Containers = setOf("moov", "trak", "mdia", "minf", "stbl")
+
+        fun lateMp4Index(data: ByteArray, total: Long): Long? {
+            if (data.size < 16 || data.decodeToString(4, 8) != "ftyp") return null
+            val buf = java.nio.ByteBuffer.wrap(data)
+            var pos = 0L
+            while (pos + 16 <= data.size) {
+                val at = pos.toInt()
+                if (data.decodeToString(at + 4, at + 8) == "moov") return null
+                val raw = buf.getInt(at).toLong() and 0xFFFFFFFFL
+                val size = if (raw == 1L) buf.getLong(at + 8) else raw
+                if (size < 8 || size > total - pos) return null
+                pos += size
+            }
+            return pos.takeIf { it > data.size && it < total - 8 }
+        }
+
+        fun alacFromLateIndex(data: ByteArray, index: ByteArray, duration: Int): FlacInfo? {
+            val typeSize = java.nio.ByteBuffer.wrap(data).int
+            if (typeSize !in 8..data.size) return null
+            return alacFromMp4Prefix(data.copyOf(typeSize) + index, duration)
         }
 
         fun needsMoreMp4Prefix(data: ByteArray): Boolean {

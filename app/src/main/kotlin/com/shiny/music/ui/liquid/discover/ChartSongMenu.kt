@@ -38,7 +38,7 @@ import com.shiny.music.ui.menu.YouTubeSongMenu
 import com.shiny.music.viewmodels.DiscoverViewModel
 
 internal fun LiquidActions.chartSongMenu(entry: ChartEntry, viewModel: DiscoverViewModel, kind: ChartKind = ChartKind.Songs) {
-    sheet { dismiss -> ChartSongMenu(entry, kind, viewModel, navController, dismiss) }
+    floatingMenu { dismiss -> ChartSongMenu(entry, kind, viewModel, navController, dismiss) }
 }
 
 @Composable

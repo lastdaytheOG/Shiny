@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sessions_title">Listening sessions</string>
+    <string name="sessions_open">Listening sessions, %1$d saved</string>
+    <string name="sessions_new">New session</string>
+    <string name="sessions_start_new">Start new session</string>
+    <string name="sessions_play_in_new">Play in new session</string>
+    <string name="sessions_now_playing">Now playing</string>
+    <string name="sessions_current">Current session</string>
+    <string name="sessions_others">Other sessions</string>
+    <string name="sessions_pinned">Pinned</string>
+    <string name="sessions_resume">Resume</string>
+    <string name="sessions_view_queue">View queue</string>
+    <string name="sessions_rename">Rename</string>
+    <string name="sessions_rename_title">Rename session</string>
+    <string name="sessions_pin">Pin</string>
+    <string name="sessions_unpin">Unpin</string>
+    <string name="sessions_duplicate">Duplicate session</string>
+    <string name="sessions_copy_name">%1$s copy</string>
+    <string name="sessions_save_playlist">Save as playlist</string>
+    <string name="sessions_saved_playlist">Saved to your playlists</string>
+    <string name="sessions_close">Close session</string>
+    <string name="sessions_close_pinned">Unpin it first to close it</string>
+    <string name="sessions_close_others">Close other sessions</string>
+    <string name="sessions_close_others_note">Pinned sessions stay</string>
+    <plurals name="sessions_closed">
+        <item quantity="one">Session closed</item>
+        <item quantity="other">%1$d sessions closed</item>
+    </plurals>
+    <string name="sessions_place">%1$d of %2$d</string>
+    <string name="sessions_playing">Playing</string>
+    <string name="sessions_paused">Paused</string>
+    <string name="sessions_just_now">Just now</string>
+    <string name="sessions_empty">No songs yet</string>
+    <string name="sessions_ready">Play something to fill it</string>
+    <string name="sessions_offline">%1$d of %2$d songs available offline</string>
+    <string name="sessions_none">Play something and it will show up here.</string>
+    <string name="sessions_limit">You have %1$d sessions. Close one to make room for another.</string>
+    <string name="sessions_together">Sessions are off while you listen together.</string>
+    <string name="sessions_nothing_offline">None of these songs are available offline.</string>
+    <string name="sessions_gone">That session is no longer saved.</string>
+    <string name="sessions_failed">That session could not be opened. Your music was kept.</string>
+    <string name="sessions_start_failed">That could not be loaded. Your music was kept.</string>
+    <string name="sessions_playlist_failed">The playlist could not be saved.</string>
+    <string name="sessions_started">New session started</string>
+    <string name="preview_song">Preview</string>
+    <string name="preview_loading">Loading preview</string>
+    <string name="preview_playing">Previewing</string>
+    <string name="preview_paused">Preview paused</string>
+    <string name="preview_pause">Pause preview</string>
+    <string name="preview_resume">Resume preview</string>
+    <string name="preview_stop">Stop preview</string>
+    <string name="preview_full">Play full song</string>
+    <string name="preview_offline">Not available offline</string>
+    <string name="preview_unavailable">This song can\'t be previewed</string>
+    <string name="preview_call">Not available during a call</string>
+</resources>

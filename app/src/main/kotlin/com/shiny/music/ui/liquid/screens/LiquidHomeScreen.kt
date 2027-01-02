@@ -162,7 +162,21 @@ fun LiquidHomeScreen(
     val queueTitle by playerConnection.queueTitle.collectAsState()
 
     val feed by viewModel.homeFeed.collectAsState()
-    val live by viewModel.live.collectAsState()
+    val source by viewModel.live.collectAsState()
+    val offline = com.shiny.music.ui.liquid.LocalOffline.current
+    val live = remember(source, offline) {
+        if (offline == null) source else {
+            val history = source.history.filter { it.id in offline.ids }
+            com.shiny.music.home.HomeLive(
+                lastPlayed = source.lastPlayed?.takeIf { it.id in offline.ids } ?: history.firstOrNull(),
+                mostPlayed = offline.songs.take(12),
+                history = history,
+                forgotten = source.forgotten.filter { it.id in offline.ids },
+                localPlaylists = source.localPlaylists.filter { it.id in offline.playlists },
+                loaded = offline.ready,
+            )
+        }
+    }
     val accountName by viewModel.accountName.collectAsState()
     LaunchedEffect(playerConnection) { viewModel.attachPlayer(playerConnection) }
     var showJumpBackIn by remember { mutableStateOf(false) }
@@ -182,7 +196,7 @@ fun LiquidHomeScreen(
     val cookie by rememberPreference(InnerTubeCookieKey, "")
     val isLoggedIn = remember(cookie) { "SAPISID" in parseCookieString(cookie) }
     val reduceMotion = LocalShinyAppearance.current.transitions == PageTransitions.Instant ||
-        !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
+        !com.shiny.music.ui.liquid.customize.CustomizeLook.animations || !android.animation.ValueAnimator.areAnimatorsEnabled()
     val homeStyle by com.shiny.music.utils.rememberEnumPreference(
         com.shiny.music.ui.liquid.customize.CustomizePrefs.HomeStyle,
         com.shiny.music.ui.liquid.customize.HomeStyle.Hero,
@@ -202,15 +216,20 @@ fun LiquidHomeScreen(
     val downloadedSongs = rememberShelfSongs(asShelves && shows(HomePart.Downloads)) { database.latestDownloadedSongs(ShelfSize) }
     val deviceSongs = rememberShelfSongs(asShelves && shows(HomePart.OnDevice)) { database.latestLocalSongs(ShelfSize) }
     val addedSongs = rememberShelfSongs(asShelves && shows(HomePart.RecentlyAdded)) { database.latestLibrarySongs(ShelfSize) }
-    val listState = rememberListState(viewModel.scroll)
+    val onlineScroll = rememberListState(viewModel.scroll)
+    val offlineScroll = rememberLazyListState()
+    val listState = if (offline == null) onlineScroll else offlineScroll
     val pullState = rememberPullToRefreshState()
-    val heroList = rememberLazyListState()
     val heroHeight = com.shiny.music.ui.liquid.home.heroHeight()
     val heroHeightPx = with(LocalDensity.current) { heroHeight.toPx() }
-    val hero = remember(heroList) { HomeHeroState(heroList) }
+    val hero = remember(listState, homeStyle) { HomeHeroState(listState) }
 
     val (topPicks, shelves) = remember(feed) { feed?.sections.orEmpty().partition { it.isTopPick } }
-    val mix = remember(shelves) { shelves.filterIsInstance<HeroMixSection>().firstOrNull() }
+    val mix = remember(shelves, offline) {
+        shelves.filterIsInstance<HeroMixSection>().firstOrNull()?.let { original ->
+            if (offline == null) original else original.copy(songs = original.songs.filter { it.id in offline.ids }, offlineOnly = true)
+        }
+    }
     val mixCovers = remember(mix) { mix?.barCovers().orEmpty() }
     val listShelves = remember(shelves) { moreLikeLists(shelves.filterNot { it is OfflineNoticeSection || it is HeroMixSection }) }
     val likelyIds = remember(feed) {
@@ -223,7 +242,8 @@ fun LiquidHomeScreen(
             }
         }
     }
-    LaunchedEffect(likelyIds) {
+    LaunchedEffect(likelyIds, offline) {
+        if (offline != null) return@LaunchedEffect
         com.shiny.music.playback.PlaybackPrewarm.likely(likelyIds)
     }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -250,7 +270,7 @@ fun LiquidHomeScreen(
         indicator = { RefreshIndicator(pullState, isRefreshing) },
         modifier = Modifier.fillMaxSize(),
     ) {
-        val welcome = LocalFirstListen.current
+        val welcome = LocalFirstListen.current.takeIf { offline == null }
         val firstArtists = welcome?.firstArtists?.collectAsState()?.value.orEmpty()
         val firstSession = firstArtists.isNotEmpty()
         val showTop = shows(HomePart.Top) && !firstSession
@@ -266,7 +286,8 @@ fun LiquidHomeScreen(
             heroHeightPx = heroHeightPx,
             navController = navController,
             heroOverlay = hasShowcaseOverlay,
-            behind = {},
+            behind = { if (showTop) HomeAmbience(hero, listState, reduceMotion) },
+            glow = { if (reduceMotion) 1f else hero.glow.value },
             avatar = {
                 AccountAvatar(
                     imageUrl = if (isLoggedIn) accountImageUrl else null,
@@ -282,7 +303,7 @@ fun LiquidHomeScreen(
             }
             if (!firstSession && feed == null && !live.loaded && live.categories.isEmpty() && heroCards.isEmpty() && live.mostPlayed.isEmpty() && live.history.isEmpty()) {
                 item(key = "skeleton_hero", contentType = "skeleton_hero") {
-                    if (homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Hero || homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Poster) {
+                    if (homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Hero) {
                         ShowcaseHeroSkeleton()
                     } else {
                         HeroSkeleton()
@@ -292,7 +313,7 @@ fun LiquidHomeScreen(
                 return@HomePage
             }
 
-            if (OfflineNoticeSection in shelves) {
+            if (offline == null && OfflineNoticeSection in shelves) {
                 item(key = OfflineNoticeSection.key, contentType = "offline") {
                     HomeItem(reduceMotion, OfflineNoticeSection.key, viewModel.revealed) { OfflineNotice() }
                 }
@@ -305,11 +326,10 @@ fun LiquidHomeScreen(
                 com.shiny.music.ui.liquid.customize.HomeStyle.ListenNow -> (mix?.songs.orEmpty() + live.mostPlayed + live.history).isNotEmpty()
                 com.shiny.music.ui.liquid.customize.HomeStyle.HopIn -> shortcuts != null
                 com.shiny.music.ui.liquid.customize.HomeStyle.Hero -> false
-                com.shiny.music.ui.liquid.customize.HomeStyle.Poster -> false
             }
-            val heroShown = !compactTop && showTop && heroCards.isNotEmpty()
-            val heroLoading = !compactTop && showTop && !heroShown && !live.loaded &&
-                (homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Hero || homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Poster)
+            val showcase = showTop && homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Hero
+            val heroShown = showcase && heroCards.isNotEmpty()
+            val heroLoading = showcase && !heroShown && !live.loaded
             val topBlockShown = firstSession || compactTop || heroShown || heroLoading
 
             fun renderTopSection() {
@@ -319,16 +339,23 @@ fun LiquidHomeScreen(
                             if (homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.ListenNow) {
                                 com.shiny.music.ui.liquid.home.ListenNowTop(
                                     title = homeStyle.title,
+                                    hero = hero,
+                                    reduceMotion = reduceMotion,
                                     mix = mix?.songs.orEmpty(),
                                     fallback = live.mostPlayed + live.history,
                                     activeId = activeId,
+                                    playing = isPlaying,
                                     actions = actions,
                                 )
                             } else if (shortcuts != null) {
                                 com.shiny.music.ui.liquid.home.HopInTop(
                                     title = homeStyle.title,
+                                    hero = hero,
+                                    reduceMotion = reduceMotion,
                                     section = shortcuts,
-                                    glowFrom = mixCovers.firstOrNull() ?: mediaMetadata?.thumbnailUrl,
+                                    playingId = activeId.takeIf { isPlaying },
+                                    glowFrom = mediaMetadata?.thumbnailUrl ?: live.lastPlayed?.thumbnailUrl
+                                        ?: mixCovers.firstOrNull() ?: live.history.firstOrNull()?.thumbnailUrl,
                                     actions = actions,
                                 )
                             }
@@ -338,14 +365,15 @@ fun LiquidHomeScreen(
                     item(key = "hero", contentType = "hero") {
                         HomeItem(reduceMotion, "hero", viewModel.revealed) {
                             val heroProgress = {
-                                if (listState.firstVisibleItemIndex > 0) 1f else (listState.firstVisibleItemScrollOffset / heroHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                val info = listState.layoutInfo
+                                val item = info.visibleItemsInfo.firstOrNull { it.key == "hero" }
+                                if (item == null) 1f else (-item.offset / heroHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                             }
                             HeroCarousel(
                                 modifier = if (reduceMotion) Modifier else Modifier.heroScrollAway(heroProgress),
                                 scrollProgress = heroProgress,
                                 hero = hero,
                                 cards = heroCards,
-                                immersive = homeStyle == com.shiny.music.ui.liquid.customize.HomeStyle.Hero,
                                 activeId = activeId,
                                 isPlaying = isPlaying,
                                 reduceMotion = reduceMotion,
@@ -365,9 +393,15 @@ fun LiquidHomeScreen(
             }
 
             val byCategoryOrder = picksOrder.withIndex().associate { (i, part) -> part to i }
+            val newReleases = live.categories.firstOrNull { it.kind.homePart() == HomePart.NewFromArtists }
+            fun releases() {
+                if (newReleases != null && shows(HomePart.NewFromArtists)) {
+                    block("new_from_artists") { RecommendationShelf(newReleases, activeId, actions) }
+                }
+            }
             val cats = if (shows(HomePart.Picks)) {
                 live.categories
-                    .filter { shows(it.kind.homePart()) }
+                    .filter { it.kind.homePart() != HomePart.NewFromArtists && shows(it.kind.homePart()) }
                     .sortedBy { byCategoryOrder[it.kind.homePart()] ?: Int.MAX_VALUE }
             } else {
                 emptyList()
@@ -381,13 +415,41 @@ fun LiquidHomeScreen(
                 }
             }
 
-            if (hasCustomOrder) {
+            if (offline != null) {
+                if (!topBlockShown) item("home_top_space") { Spacer(Modifier.height(statusBarHeight() + 46.dp)) }
+                renderTopSection()
+                if (offline.ready && offline.songs.isEmpty()) block("offline_empty") { QuietStart(false) }
+                if (offline.songs.isNotEmpty()) {
+                    val recent = live.history.take(ShelfSize)
+                    if (recent.isNotEmpty() && shows(HomePart.RecentlyPlayed)) block("offline_continue") {
+                        LibrarySongShelf("Continue listening", recent, "offline_music", androidx.compose.material.icons.Icons.Rounded.LibraryAdd, activeId, actions)
+                    }
+                    block("available_here") {
+                        LibrarySongShelf("Available offline", offline.songs.take(ShelfSize), "offline_music",
+                            androidx.compose.material.icons.Icons.Rounded.DownloadDone, activeId, actions)
+                    }
+                    if (live.forgotten.isNotEmpty() && shows(HomePart.DontForget)) block("dont_forget") {
+                        ForgottenShelf(live.forgotten, activeId, actions)
+                    }
+                    if (live.localPlaylists.isNotEmpty() && shows(HomePart.Playlists)) block("your_playlists") {
+                        YourPlaylistsShelf(accountName.orEmpty(), accountImageUrl, emptyList(), live.localPlaylists, actions)
+                    }
+                    if (offline.downloads.isNotEmpty() && shows(HomePart.Downloads)) block("lib_downloads") {
+                        LibrarySongShelf(stringResource(R.string.home_tile_downloads), offline.savedSongs.take(ShelfSize),
+                            "auto_playlist/downloaded", androidx.compose.material.icons.Icons.Rounded.DownloadDone, activeId, actions)
+                    }
+                    if (offline.songs.any { it.song.isLocal } && shows(HomePart.OnDevice)) block("lib_device") {
+                        LibrarySongShelf(stringResource(R.string.liquid_local_files), offline.deviceSongs.take(ShelfSize),
+                            "local_songs", androidx.compose.material.icons.Icons.Rounded.PhoneAndroid, activeId, actions)
+                    }
+                }
+            } else if (hasCustomOrder) {
                 if (!firstSession && (orderedTop.firstOrNull() != HomePart.Top || !topBlockShown)) {
                     item(key = "home_top_space", contentType = "home_top_space") {
                         Spacer(Modifier.height(statusBarHeight() + 46.dp))
                     }
                 }
-                val startHere = shelves.filterIsInstance<StartHereSection>().firstOrNull()?.takeIf { !firstSession && cats.isEmpty() && !heroShown && live.history.isEmpty() && live.mostPlayed.isEmpty() }
+                val startHere = shelves.filterIsInstance<StartHereSection>().firstOrNull()?.takeIf { !firstSession && cats.isEmpty() && newReleases == null && !heroShown && live.history.isEmpty() && live.mostPlayed.isEmpty() }
                 val showPickArtists = !firstSession && shelves.any { it is PickArtistsSection }
                 var startInjected = false
                 fun emitStarterIfPending() {
@@ -419,6 +481,7 @@ fun LiquidHomeScreen(
                         }
                         HomePart.MostPlayed -> if (shows(HomePart.MostPlayed) && live.mostPlayed.isNotEmpty()) block("most_played") { MostPlayedShelf(live.mostPlayed, activeId, actions) }
                         HomePart.Picks -> picks(cats.size)
+                        HomePart.NewFromArtists -> releases()
                         HomePart.Community -> if (shows(HomePart.Community) && live.community.isNotEmpty()) block("community") { CommunityShelf(live.community, actions) }
                         HomePart.JumpBackIn -> if (shows(HomePart.JumpBackIn) && live.jumpBackIn.isNotEmpty()) block("jump_back_in") { JumpBackInShelf(live.jumpBackIn, activeId, actions) }
                         HomePart.History -> if (shows(HomePart.History) && live.history.isNotEmpty()) block("history") { HistoryRows(live.history, activeId, actions) }
@@ -439,7 +502,7 @@ fun LiquidHomeScreen(
                             live.shelves.forEachIndexed { index, shelf -> block("yt_${index}_${shelf.title}") { YouTubeShelfRow(shelf, activeId, actions) } }
                         }
                         HomePart.Hits -> if (shows(HomePart.Hits) && live.hits.isNotEmpty()) block("all_time_hits") { HitsShelf(live.hits, activeId, actions) }
-                        HomePart.BecauseYouLike, HomePart.MoreLike, HomePart.BecauseYouListen, HomePart.NewFromArtists, HomePart.TrySomethingNew -> Unit
+                        HomePart.BecauseYouLike, HomePart.MoreLike, HomePart.BecauseYouListen, HomePart.TrySomethingNew -> Unit
                     }
                 }
             } else {
@@ -449,7 +512,7 @@ fun LiquidHomeScreen(
                     }
                 }
                 renderTopSection()
-                shelves.filterIsInstance<StartHereSection>().firstOrNull()?.takeIf { !firstSession && cats.isEmpty() && !heroShown && live.history.isEmpty() && live.mostPlayed.isEmpty() }?.let { start ->
+                shelves.filterIsInstance<StartHereSection>().firstOrNull()?.takeIf { !firstSession && cats.isEmpty() && newReleases == null && !heroShown && live.history.isEmpty() && live.mostPlayed.isEmpty() }?.let { start ->
                     block("start_here") { QuietStart(start.online) }
                 }
                 if (!firstSession && shelves.any { it is PickArtistsSection }) {
@@ -463,6 +526,7 @@ fun LiquidHomeScreen(
                 shelves.filterIsInstance<LatelySection>().firstOrNull()?.takeIf { shows(HomePart.RecentlyPlayed) }?.let { lately ->
                     block("recently_played") { RecentlyPlayedShelf(lately, actions) }
                 }
+                releases()
                 picks()
                 if (shows(HomePart.MostPlayed) && live.mostPlayed.isNotEmpty()) block("most_played") { MostPlayedShelf(live.mostPlayed, activeId, actions) }
                 picks()

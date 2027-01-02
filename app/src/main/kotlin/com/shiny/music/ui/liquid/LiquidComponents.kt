@@ -235,7 +235,8 @@ fun Artwork(
     // as the placeholder the new one fades up over. Off everywhere a slot is reused for a
     // different thing (a list row), where the old picture would be the wrong one to show.
     val shown = remember { arrayOfNulls<coil3.memory.MemoryCache.Key>(1) }
-    val request = remember(resolved, fallbackModel) {
+    val motion = artworkMotion()
+    val request = remember(resolved, fallbackModel, dissolve, motion) {
         val memCache = context.imageLoader.memoryCache
         val previous = if (dissolve) shown[0] else null
         val cachedKey = previous ?: if (memCache != null) {
@@ -245,9 +246,9 @@ fun Artwork(
         }
         val builder = ImageRequest.Builder(context).data(resolved)
         if (cachedKey != null) {
-            builder.placeholderMemoryCacheKey(cachedKey).crossfade(if (previous != null) 420 else 180)
+            builder.placeholderMemoryCacheKey(cachedKey).crossfade(if (!motion) 0 else if (previous != null) 260 else 150)
         } else {
-            builder.crossfade(220)
+            builder.crossfade(if (motion) 160 else 0)
         }
         builder.build()
     }
@@ -316,6 +317,7 @@ private fun findWarmMemoryKey(memCache: MemoryCache, url: String?, fallbackUrl: 
         val key = MemoryCache.Key(candidate)
         return if (memCache[key] != null) key else null
     }
+    hit(url)?.let { return it }
     hit(fallbackUrl)?.let { return it }
     if (url.isNullOrBlank()) return null
     hit(url.resize(544, 544))?.let { return it }
@@ -683,6 +685,12 @@ fun SongRow(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val showArtwork = trackNumber == null
+    val playlistMotion = com.shiny.music.ui.liquid.screens.LocalPlaylistMotion.current?.enabled == true
+    val foreground = if (isActive && !showArtwork) accent else if (enabled) titleColor else titleColor.copy(alpha = 0.4f)
+    val rowColor = if (playlistMotion && enabled) {
+        val target = if (isActive) androidx.compose.ui.graphics.lerp(titleColor, accent, .62f) else foreground
+        animateColorAsState(target, tween(185), label = "Playlist title color").value
+    } else foreground
     val leadingWidth = if (showArtwork) artworkSize else 28.dp
     // A YouTube Music cover at the row's own size rather than the 500 px a tile gets. Only
     // googleusercontent covers: a small i.ytimg still is a letterboxed 4:3 frame.
@@ -694,7 +702,8 @@ fun SongRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (enabled) Modifier.prewarmOnTouch(songId) else Modifier)
+            .then(if (playlistMotion && enabled) Modifier.pressScale(interaction, .985f) else Modifier)
+            .then(if (enabled) Modifier.prewarmOnTouch(songId, swipe) else Modifier)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = rememberRowHighlight(),
@@ -731,10 +740,21 @@ fun SongRow(
                         hairline = false,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    if (isActive) {
+                    val presence = if (playlistMotion) animateFloatAsState(
+                        if (isActive) 1f else 0f, tween(165), label = "Playlist equalizer"
+                    ) else null
+                    val fading = presence != null && remember(presence) {
+                        androidx.compose.runtime.derivedStateOf { presence.value > 0f }
+                    }.value
+                    if (isActive || fading) {
                         Box(
                             Modifier
                                 .matchParentSize()
+                                .then(if (presence == null) Modifier else Modifier.graphicsLayer {
+                                    alpha = presence.value
+                                    scaleX = .94f + .06f * presence.value
+                                    scaleY = scaleX
+                                })
                                 .clip(if (circularArtwork) CircleShape else RoundedCornerShape(artworkSize * 0.2f).withCoverRounding())
                                 .background(Color.Black.copy(alpha = 0.42f)),
                             contentAlignment = Alignment.Center,
@@ -769,7 +789,7 @@ fun SongRow(
                     lineHeight = 17.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.4).sp,
-                    color = if (isActive && !showArtwork) accent else if (enabled) titleColor else titleColor.copy(alpha = 0.4f),
+                    color = rowColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -880,17 +900,19 @@ fun LiquidSegmentedControl(
     reduceMotion: Boolean = com.shiny.music.ui.liquid.appearance.rememberReducedMotion() || !com.shiny.music.ui.liquid.customize.CustomizeLook.animations,
 ) {
     val colors = Liquid.colors
+    val optical = opticalGlassEnabled()
+    val elastic = optical && !reduceMotion && opticalMotionEnabled()
     val thumbFraction by animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
         animationSpec = if (reduceMotion) androidx.compose.animation.core.snap() else spring(dampingRatio = 0.82f, stiffness = 520f),
         label = "segment",
     )
-    val thumbColor = if (colors.themed) colors.label.copy(alpha = 0.18f) else if (colors.isDark) Color(0xFF636366) else Color.White
+    val thumbColor = colors.selection ?: if (colors.themed) colors.label.copy(alpha = 0.18f) else if (colors.isDark) Color(0xFF636366) else Color.White
     Box(
         modifier = modifier
             .height(34.dp)
-            .clip(CircleShape)
-            .background(colors.tertiaryFill)
+            .then(if (opticalGlassEnabled()) Modifier.liquidGlass(CircleShape, shadow = false, backdrop = null)
+                else Modifier.clip(CircleShape).background(colors.tertiaryFill))
             .padding(2.dp),
     ) {
         Box(
@@ -906,7 +928,17 @@ fun LiquidSegmentedControl(
                         size = Size(w, size.height),
                         cornerRadius = CornerRadius(size.height / 2f),
                     )
-                    drawRoundRect(
+                    if (optical) {
+                        val travel = if (elastic) lensTravel(thumbFraction) else 0f
+                        val stretch = minOf(w * 0.055f, 6.dp.toPx()) * travel
+                        val left = (x - stretch).coerceAtLeast(0f)
+                        val right = (x + w + stretch).coerceAtMost(size.width)
+                        val rect = Size((right - left).coerceAtLeast(0f), size.height)
+                        val curve = CornerRadius(size.height / 2f)
+                        drawRoundRect(thumbColor, Offset(left, 0f), rect, curve)
+                        drawRoundRect(Rim, Offset(left, 0f), rect, curve,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                    } else drawRoundRect(
                         color = thumbColor,
                         topLeft = Offset(x, 0f),
                         size = Size(w, size.height),
@@ -992,8 +1024,8 @@ fun LiquidSearchField(
     Row(
         modifier = modifier
             .height(42.dp)
-            .clip(CircleShape)
-            .background(colors.tertiaryFill)
+            .then(if (opticalGlassEnabled()) Modifier.liquidGlass(CircleShape, shadow = false, backdrop = null)
+                else Modifier.clip(CircleShape).background(colors.tertiaryFill))
             .padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

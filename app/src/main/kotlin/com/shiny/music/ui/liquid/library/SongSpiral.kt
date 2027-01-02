@@ -96,6 +96,8 @@ import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.NavBarHeight
 import com.shiny.music.ui.liquid.PageMargin
 import com.shiny.music.ui.liquid.cachedArtworkTones
+import com.shiny.music.ui.liquid.artworkPalette
+import com.shiny.music.ui.liquid.artworkMotion
 import com.shiny.music.ui.liquid.customize.CustomizeLook
 import com.shiny.music.ui.liquid.liquidBottomPadding
 import com.shiny.music.ui.liquid.loadArtworkTones
@@ -777,11 +779,14 @@ private fun SpiralPill(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val tones by produceState(artwork?.let(::cachedArtworkTones), artwork) {
-        if (value == null && artwork != null) value = loadArtworkTones(context, artwork)
+        value = artwork?.let { cachedArtworkTones(it) ?: loadArtworkTones(context, it) }
     }
-    val (targetLight, targetDark) = remember(tones) { spiralPillColors(tones) }
-    val light = animateColorAsState(targetLight, tween(360), label = "pillLight")
-    val dark = animateColorAsState(targetDark, tween(360), label = "pillDark")
+    val colors = Liquid.colors
+    val (targetLight, targetDark) = remember(tones, colors) {
+        spiralPillColors(tones?.let { colors.artworkPalette(it).tones })
+    }
+    val light = animateColorAsState(targetLight, if (artworkMotion()) tween(420) else androidx.compose.animation.core.snap(), label = "pillLight")
+    val dark = animateColorAsState(targetDark, if (artworkMotion()) tween(420) else androidx.compose.animation.core.snap(), label = "pillDark")
     val interaction = remember { MutableInteractionSource() }
     var cachedLight by remember { mutableStateOf(Color.Unspecified) }
     var cachedDark by remember { mutableStateOf(Color.Unspecified) }
@@ -875,9 +880,9 @@ private fun SpiralAmbientBackdrop(artworkOf: () -> String?) {
     }
     val baseBg = if (colors.isDark && !colors.themed) Color(0xFF141519) else colors.background
     val washTarget = tones?.let {
-        lerp(baseBg, it.vivid, if (colors.isDark) 0.16f else 0.09f)
+        lerp(baseBg, colors.artworkPalette(it).tones.vivid, if (colors.isDark) 0.16f else 0.09f)
     } ?: baseBg
-    val wash = animateColorAsState(washTarget, tween(600), label = "spiralWash")
+    val wash = animateColorAsState(washTarget, if (artworkMotion()) tween(420) else androidx.compose.animation.core.snap(), label = "spiralWash")
     var cachedWash by remember { mutableStateOf(Color.Unspecified) }
     var cachedBase by remember { mutableStateOf(Color.Unspecified) }
     var cachedW by remember { mutableFloatStateOf(-1f) }

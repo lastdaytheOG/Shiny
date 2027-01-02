@@ -2,6 +2,7 @@ package com.shiny.music.playback.lossless
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -10,9 +11,60 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.shiny.music.models.MediaMetadata
+import kotlinx.coroutines.Job
 import java.io.IOException
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 internal class LosslessReadFailure(cause: Throwable) : IOException("FLAC playback interrupted", cause)
+
+private const val LOOKUP_ONLY_WAIT_MS = 4_000L
+private const val OPENING_WAIT_MS = 400L
+
+private class StandardRace(private val source: DataSource, private val spec: DataSpec) {
+    enum class Event { Standard, Lookup }
+
+    private val events = LinkedBlockingQueue<Event>()
+    private var finished = false
+    private var abandoned = false
+    var length = 0L
+        private set
+    var failure: Throwable? = null
+        private set
+
+    fun start() = openers.execute {
+        try {
+            length = source.open(spec)
+        } catch (e: Throwable) {
+            failure = e
+        }
+        val unwanted = synchronized(this) {
+            finished = true
+            abandoned
+        }
+        if (unwanted) runCatching { source.close() } else events.put(Event.Standard)
+    }
+
+    fun lookupEnded() = events.put(Event.Lookup)
+
+    fun next(waitMs: Long): Event? = events.poll(waitMs, TimeUnit.MILLISECONDS)
+
+    fun hasMore() = events.isNotEmpty()
+
+    fun abandon() {
+        val closeNow = synchronized(this) {
+            abandoned = true
+            finished
+        }
+        if (closeNow) runCatching { source.close() }
+    }
+
+    private companion object {
+        val openers: Executor = Executors.newCachedThreadPool { work -> Thread(work, "stream-race").apply { isDaemon = true } }
+    }
+}
 
 internal class LosslessDataSource(
     private val context: Context,
@@ -21,6 +73,8 @@ internal class LosslessDataSource(
     private val track: MediaMetadata,
     private val downloaded: () -> Boolean,
     private val saavnFallback: () -> PreparedFlac? = { null },
+    private val saavnPending: () -> Job? = { null },
+    private val saavnOpening: () -> Boolean = { false },
     private val saavnCanStream: () -> Boolean = { false },
     private val onSelected: (FlacInfo?, Boolean) -> Unit,
 ) : DataSource {
@@ -50,7 +104,8 @@ internal class LosslessDataSource(
         if (selected != null) return guarded { openBuffered(dataSpec) ?: openFlac(dataSpec) }
 
         if (dataSpec.position == 0L) {
-            if (resolver.eligible(track)) {
+            val eligible = resolver.eligible(track)
+            if (eligible) {
                 try {
                     for (uri in resolver.local(track)) {
                         if (trySource(uri, false, dataSpec)) return size
@@ -71,21 +126,100 @@ internal class LosslessDataSource(
                 }
             }
             if (!downloaded()) {
-                val saavn = saavnFallback()
-                if (saavn != null && saavnCanStream()) {
-                    try {
-                        if (trySource(saavn.url, true, dataSpec, preset = saavn)) return size
-                    } catch (e: InterruptedException) {
-                        throw java.io.InterruptedIOException()
-                    } catch (_: Exception) {
-                    }
-                }
+                val lossless = if (eligible) resolver.pending(track.id) else null
+                if (lossless == null && trySaavn(dataSpec)) return size
+                val lookups = listOfNotNull(lossless, saavnPending())
+                if (lookups.isNotEmpty()) return openFirst(lookups, dataSpec)
             }
         }
         selected = standard
         listeners.forEach(standard::addTransferListener)
         onSelected(null, false)
         return standard.open(dataSpec)
+    }
+
+    private fun trySaavn(spec: DataSpec): Boolean {
+        val saavn = saavnFallback()
+        if (saavn == null || !saavnCanStream()) return false
+        return try {
+            trySource(saavn.url, true, spec, preset = saavn)
+        } catch (e: InterruptedException) {
+            throw java.io.InterruptedIOException()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun tryLossless(spec: DataSpec): Boolean {
+        val ready = if (resolver.canStream()) resolver.prepared(track.id) else null
+        if (ready == null) return false
+        if (trySource(ready.url, true, spec, preset = ready)) return true
+        resolver.report(track.id, FlacStatus.Unavailable)
+        return false
+    }
+
+    private fun openFirst(lookups: List<Job>, spec: DataSpec): Long {
+        val race = StandardRace(standard, spec)
+        val watches = lookups.map { it.invokeOnCompletion { race.lookupEnded() } }
+        var racing = false
+        var original = false
+        var failure: Throwable? = null
+        var giveUpAt = 0L
+        var waitUntil = 0L
+        var losslessRefused = false
+        var saavnRefused = false
+        fun won() = size.also { if (racing) race.abandon() }
+        try {
+            while (true) {
+                if (!losslessRefused && resolver.prepared(track.id) != null) {
+                    if (tryLossless(spec)) return won()
+                    losslessRefused = true
+                }
+                val saavn = !saavnRefused && saavnCanStream() && saavnFallback() != null
+                val now = SystemClock.elapsedRealtime()
+                if (saavn || original) {
+                    val better = !losslessRefused && resolver.opening(track.id) ||
+                        !saavn && !saavnRefused && saavnOpening() && saavnPending() != null
+                    if (waitUntil == 0L) waitUntil = now + OPENING_WAIT_MS
+                    if (!better || now >= waitUntil) {
+                        if (saavn) {
+                            if (trySaavn(spec)) return won()
+                            saavnRefused = true
+                        }
+                        if (original) {
+                            selected = standard
+                            onSelected(null, false)
+                            return race.length
+                        }
+                    }
+                } else if (failure != null && (now >= giveUpAt || lookups.none { it.isActive }) && !race.hasMore()) {
+                    selected = standard
+                    onSelected(null, false)
+                    throw failure
+                }
+                val holding = (saavn && !saavnRefused) || original
+                if (!racing && !holding) {
+                    racing = true
+                    listeners.forEach(standard::addTransferListener)
+                    race.start()
+                }
+                val wait = when {
+                    holding -> (waitUntil - now).coerceAtLeast(1)
+                    failure != null -> (giveUpAt - now).coerceAtLeast(1)
+                    else -> Long.MAX_VALUE
+                }
+                if (race.next(wait) == StandardRace.Event.Standard) {
+                    failure = race.failure
+                    original = failure == null
+                    giveUpAt = SystemClock.elapsedRealtime() + LOOKUP_ONLY_WAIT_MS
+                }
+            }
+        } catch (e: InterruptedException) {
+            if (racing) race.abandon()
+            throw java.io.InterruptedIOException()
+        } finally {
+            watches.forEach { it.dispose() }
+        }
     }
 
     private fun trySource(uri: String, online: Boolean, spec: DataSpec, preset: PreparedFlac? = null): Boolean {
@@ -147,12 +281,17 @@ internal class LosslessDataSource(
 
     private fun openBuffered(spec: DataSpec): Long? {
         val ready = buffered ?: return null
-        if (spec.position >= ready.bytes.size || spec.length != C.LENGTH_UNSET.toLong()) return null
-        cursor = spec.position.toInt()
-        prefix = ready.bytes
+        if (spec.length != C.LENGTH_UNSET.toLong()) return null
+        val late = ready.index?.takeIf { spec.position >= ready.indexAt && spec.position < ready.indexAt + it.size }
+        if (late == null && spec.position >= ready.bytes.size) return null
+        val block = late ?: ready.bytes
+        val start = if (late == null) 0L else ready.indexAt
+        val end = start + block.size
+        cursor = (spec.position - start).toInt()
+        prefix = block
         usingPrefix = true
         remaining = size - spec.position
-        continuation = if (size > ready.bytes.size) spec.subrange(ready.bytes.size.toLong() - spec.position) else null
+        continuation = if (size > end) spec.subrange(end - spec.position) else null
         return remaining
     }
 
@@ -196,8 +335,8 @@ internal class LosslessDataSource(
         if (selected === standard) return standard.read(buffer, offset, length)
         if (length == 0) return 0
         return guarded {
-            if (remote && android.os.SystemClock.elapsedRealtime() - lastCheck > 1000) {
-                lastCheck = android.os.SystemClock.elapsedRealtime()
+            if (remote && SystemClock.elapsedRealtime() - lastCheck > 1000) {
+                lastCheck = SystemClock.elapsedRealtime()
                 if (!remoteAllowed()) throw IOException("Lossless network policy changed")
             }
             val header = prefix

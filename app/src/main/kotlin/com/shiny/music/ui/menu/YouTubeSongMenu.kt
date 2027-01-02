@@ -75,6 +75,10 @@ import com.shiny.music.playback.queues.YouTubeQueue
 import com.shiny.music.ui.component.ListDialog
 import com.shiny.music.ui.component.LocalBottomSheetPageState
 import com.shiny.music.ui.component.Material3MenuGroup
+import com.shiny.music.ui.liquid.preview.StopPreviewWithMenu
+import com.shiny.music.ui.liquid.preview.previewMenuItem
+import com.shiny.music.ui.liquid.sessions.startSession
+import com.shiny.music.ui.liquid.sessions.startSessionItem
 import com.shiny.music.ui.component.Material3MenuItemData
 import com.shiny.music.ui.component.NewAction
 import com.shiny.music.ui.component.NewActionGrid
@@ -288,12 +292,15 @@ fun YouTubeSongMenu(
     val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
 
 
+    StopPreviewWithMenu(song.id)
+    com.shiny.music.ui.liquid.SheetAtmosphereEffect(song.thumbnail)
+    val floating = com.shiny.music.ui.component.LocalFloatingSongMenu.current
     LazyColumn(
         contentPadding = PaddingValues(
             start = 0.dp,
             top = 0.dp,
             end = 0.dp,
-            bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding(),
+            bottom = if (floating) 6.dp else 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding(),
         ),
     ) {
         item {
@@ -357,6 +364,12 @@ fun YouTubeSongMenu(
         item {
             Material3MenuGroup(
                 items = listOfNotNull(
+                    previewMenuItem(song.toMediaMetadata()) {
+                        onDismiss()
+                        playerConnection.playQueue(
+                            YouTubeQueue(song.endpoint ?: com.music.innertube.models.WatchEndpoint(videoId = song.id), song.toMediaMetadata()),
+                        )
+                    },
                     Material3MenuItemData(
                         title = { Text(text = stringResource(R.string.play_next)) },
                         description = { Text(text = stringResource(R.string.play_next_desc)) },
@@ -384,12 +397,16 @@ fun YouTubeSongMenu(
                             playerConnection.addToQueue(song.toMediaItem())
                             onDismiss()
                         }
-                    )
+                    ),
+                    startSessionItem {
+                        onDismiss()
+                        playerConnection.startSession(song.copy(thumbnail = song.thumbnail.resize(1200, 1200)).toMediaItem())
+                    },
                 )
             )
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        if (!floating) item { Spacer(modifier = Modifier.height(12.dp)) }
 
         item {
             Material3MenuGroup(
@@ -494,7 +511,7 @@ fun YouTubeSongMenu(
             )
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        if (!floating) item { Spacer(modifier = Modifier.height(12.dp)) }
 
         item {
             Material3MenuGroup(
@@ -575,7 +592,7 @@ fun YouTubeSongMenu(
             )
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        if (!floating) item { Spacer(modifier = Modifier.height(12.dp)) }
         item {
             Material3MenuGroup(
                 glyphs = com.shiny.music.ui.component.MenuGlyphs.Leading,
@@ -600,7 +617,7 @@ fun YouTubeSongMenu(
                 ),
             )
         }
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        if (!floating) item { Spacer(modifier = Modifier.height(12.dp)) }
         item {
             // Every song exports: files on this device directly, streamed songs from their
             // download or cache, or fetched fresh (see AudioExporter).
@@ -637,7 +654,7 @@ fun YouTubeSongMenu(
             )
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        if (!floating) item { Spacer(modifier = Modifier.height(12.dp)) }
 
         item {
             Material3MenuGroup(

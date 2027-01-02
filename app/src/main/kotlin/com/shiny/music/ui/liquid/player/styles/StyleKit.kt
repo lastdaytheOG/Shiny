@@ -94,11 +94,12 @@ internal data class StyleTones(val light: Color, val dark: Color, val vivid: Col
 @Composable
 internal fun rememberStyleTones(artwork: String?): StyleTones {
     val tones = rememberArtworkTones(artwork?.resize(120, 120), ArtworkTones(Color(0xFF2C2C30), Color(0xFF55555C)))
-    return remember(tones) {
+    val stage = com.shiny.music.ui.liquid.rememberArtworkPalette(tones).tones
+    return remember(stage) {
         StyleTones(
-            light = lerp(tones.deep, tones.vivid, 0.55f),
-            dark = lerp(tones.deep, Color.Black, 0.55f),
-            vivid = tones.vivid,
+            light = lerp(stage.deep, stage.vivid, 0.55f),
+            dark = lerp(stage.deep, Color.Black, 0.55f),
+            vivid = stage.vivid,
         )
     }
 }

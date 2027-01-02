@@ -23,16 +23,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private fun line(title: String, artists: String) =
-    listOf(homeTitle(title), homeByline(artists)).filter { it.isNotBlank() }.joinToString(" \u00b7 ")
-
 private fun Song.card(key: String, label: String, actions: LiquidActions) = HeroCard(
     key = key,
     label = label,
     labelCover = null,
     labelName = null,
     roundCover = false,
-    title = line(title, artists.joinToString { it.name }),
+    title = homeTitle(title),
+    byline = homeByline(artists.joinToString { it.name }),
     art = thumbnailUrl?.resize(1200, 1200),
     mediaId = id,
     metadata = toMediaMetadata(),
@@ -48,12 +46,13 @@ private fun YTItem.card(key: String, label: String, cover: String?, name: String
         labelCover = cover,
         labelName = name,
         roundCover = round,
-        title = when (this) {
-            is SongItem -> line(title, artists.joinToString { it.name })
-            is AlbumItem -> line(title, artists?.joinToString { it.name }.orEmpty())
-            is PlaylistItem -> line(title, author?.name.orEmpty())
-            is ArtistItem -> title
-        },
+        title = homeTitle(title),
+        byline = homeByline(when (this) {
+            is SongItem -> artists.joinToString { it.name }
+            is AlbumItem -> artists?.joinToString { it.name }.orEmpty()
+            is PlaylistItem -> author?.name.orEmpty()
+            is ArtistItem -> ""
+        }),
         art = thumbnail?.resize(1200, 1200),
         mediaId = id,
         metadata = songMeta,
@@ -91,6 +90,7 @@ internal fun rememberHeroCards(
     }
 
     return remember(
+        actions,
         live.lastPlayed,
         live.discover,
         live.similar,

@@ -1,8 +1,6 @@
 package com.shiny.music.ui.liquid.screens
 
 import android.os.Build
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -35,10 +33,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -57,13 +53,11 @@ import com.shiny.music.home.ArtistVideos
 import com.shiny.music.home.SimilarPicks
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidBackButton
-import com.shiny.music.ui.liquid.cachedArtworkTones
 import com.shiny.music.ui.liquid.home.HomeInset
 import com.shiny.music.ui.liquid.home.HomeLabelStyle
 import com.shiny.music.ui.liquid.home.HomeRowHeight
 import com.shiny.music.ui.liquid.home.HomeTrackRow
 import com.shiny.music.ui.liquid.liquidBottomPadding
-import com.shiny.music.ui.liquid.loadArtworkTones
 import com.shiny.music.ui.liquid.rememberLiquidActions
 import com.shiny.music.ui.liquid.statusBarHeight
 import com.shiny.music.ui.utils.resize
@@ -81,7 +75,6 @@ private val BigLine = TextStyle(fontWeight = FontWeight.Bold, fontSize = 44.sp, 
 @Composable
 fun LiquidArtistSimilarScreen(navController: NavController, artistId: String) {
     val actions = rememberLiquidActions(navController) ?: return
-    val context = LocalContext.current
     val media by actions.playerConnection.mediaMetadata.collectAsState()
     val picks = remember(artistId) { SimilarPicks.get(artistId) }
     var name by remember(artistId) { mutableStateOf(picks?.artistName.orEmpty()) }
@@ -116,12 +109,16 @@ fun LiquidArtistSimilarScreen(navController: NavController, artistId: String) {
     }
 
     val band = photo?.resize(544, 544)
-    var theme by remember(band) { mutableStateOf<Color?>(band?.let { cachedArtworkTones(it.resize(120, 120))?.deep }) }
-    LaunchedEffect(band) {
-        if (band != null) theme = loadArtworkTones(context, band.resize(120, 120))?.deep
+    val raw = com.shiny.music.ui.liquid.rememberArtworkTones(
+        band?.resize(120, 120), com.shiny.music.ui.liquid.NeutralTones,
+    )
+    val palette = com.shiny.music.ui.liquid.rememberArtworkPalette(raw)
+    val background = when {
+        Liquid.colors.themed -> palette.tones.deep
+        band == null -> Liquid.colors.background
+        else -> androidx.compose.ui.graphics.lerp(palette.tones.deep, Color.Black, 0.35f)
     }
-    val ground = Liquid.colors.background
-    val background by animateColorAsState(theme?.let { lerp(it, Color.Black, 0.35f) } ?: ground, tween(600), label = "similarGround")
+    val seam = if (Liquid.colors.themed) palette.tones.edge.copy(alpha = 0.80f) else background.copy(alpha = 0.72f)
     val bandHeight = LocalConfiguration.current.screenHeightDp.dp * 0.42f
 
     Box(
@@ -156,7 +153,7 @@ fun LiquidArtistSimilarScreen(navController: NavController, artistId: String) {
                                     val h = size.height
                                     drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.32f), 1f to Color.Transparent, endY = h * 0.35f))
                                     drawRect(
-                                        Brush.verticalGradient(0f to Color.Transparent, 0.6f to background.copy(alpha = 0.72f), 1f to background, startY = h * 0.38f, endY = h),
+                                        Brush.verticalGradient(0f to Color.Transparent, 0.6f to seam, 1f to background, startY = h * 0.38f, endY = h),
                                         topLeft = Offset(0f, h * 0.38f),
                                     )
                                 },
@@ -166,13 +163,13 @@ fun LiquidArtistSimilarScreen(navController: NavController, artistId: String) {
                                 .align(Alignment.BottomStart)
                                 .padding(start = HomeInset - 3.dp, end = HomeInset, bottom = 14.dp),
                         ) {
-                            Text(stringResource(R.string.similar_small_line), style = SmallLine, color = Color.White, maxLines = 1)
-                            Text(name, style = BigLine, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(R.string.similar_small_line), style = SmallLine, color = palette.title, maxLines = 1)
+                            Text(name, style = BigLine, color = palette.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
                 if (songs.isNotEmpty()) {
-                    item(key = "songs_title") { SimilarTitle(stringResource(R.string.similar_songs), top = 22.dp) }
+                    item(key = "songs_title") { SimilarTitle(stringResource(R.string.similar_songs), palette.metadata, top = 22.dp) }
                     item(key = "songs") {
                         val rows = minOf(3, songs.size).coerceAtLeast(1)
                         val state = rememberLazyGridState()
@@ -191,6 +188,7 @@ fun LiquidArtistSimilarScreen(navController: NavController, artistId: String) {
                             items(songs.size, key = { songs[it].id }) { i ->
                                 val s = songs[i]
                                 HomeTrackRow(
+                                    palette = palette,
                                     songId = s.id,
                                     title = s.title,
                                     subtitle = s.artists.joinToString { it.name },
@@ -209,7 +207,7 @@ fun LiquidArtistSimilarScreen(navController: NavController, artistId: String) {
                         Text(
                             stringResource(R.string.similar_empty),
                             fontSize = 13.sp,
-                            color = Color.White.copy(alpha = 0.6f),
+                            color = palette.metadata,
                             modifier = Modifier.padding(horizontal = HomeInset, vertical = 28.dp),
                         )
                     }
@@ -225,11 +223,11 @@ fun LiquidArtistSimilarScreen(navController: NavController, artistId: String) {
 }
 
 @Composable
-private fun SimilarTitle(text: String, top: Dp = 30.dp) {
+private fun SimilarTitle(text: String, ink: Color, top: Dp = 30.dp) {
     Text(
         text,
         style = HomeLabelStyle,
-        color = Color.White.copy(alpha = 0.69f),
+        color = ink,
         maxLines = 1,
         modifier = Modifier.padding(start = HomeInset, end = HomeInset, top = top, bottom = 9.dp),
     )

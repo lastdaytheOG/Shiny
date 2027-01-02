@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import com.shiny.music.models.MediaMetadata
 import com.shiny.music.playback.PlaybackPrewarm
 
 /**
@@ -20,7 +21,7 @@ private const val TOUCH_INTENT_MS = 40L
  * playlist — only warms the connection. Observes on the initial pass and consumes nothing, so
  * clicks, long presses and scrolling behave exactly as before.
  */
-fun Modifier.prewarmOnTouch(mediaId: String?): Modifier = pointerInput(mediaId) {
+fun Modifier.prewarmOnTouch(mediaId: String?, track: MediaMetadata? = null): Modifier = pointerInput(mediaId, track?.duration) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         val slop = viewConfiguration.touchSlop
@@ -35,6 +36,6 @@ fun Modifier.prewarmOnTouch(mediaId: String?): Modifier = pointerInput(mediaId) 
             @Suppress("UNREACHABLE_CODE")
             false
         } ?: true // Still resting on it when the window closed.
-        if (intent) PlaybackPrewarm.touched(mediaId)
+        if (intent) PlaybackPrewarm.touched(mediaId, track)
     }
 }

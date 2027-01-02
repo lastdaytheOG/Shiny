@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -220,9 +219,10 @@ fun LiquidRecognitionScreen(navController: NavController) {
 
     val art = result?.let { (it.coverArtHqUrl ?: it.coverArtUrl)?.replace("400x400", "1000x1000") }
     val idle = ArtworkTones(deep = lerp(colors.accent, Color.Black, 0.64f), vivid = colors.accent)
-    val tones = rememberArtworkTones(art, idle)
-    val deep by animateColorAsState(if (art != null) tones.deep else idle.deep, tween(700), label = "recDeep")
-    val vivid by animateColorAsState(if (art != null) tones.vivid else idle.vivid, tween(700), label = "recVivid")
+    val raw = rememberArtworkTones(art, idle)
+    val tones = com.shiny.music.ui.liquid.rememberArtworkPalette(raw).tones
+    val deep = tones.deep
+    val vivid = tones.vivid
     val backdrop = rememberLayerBackdrop()
     val anchor = remember { OrbAnchor() }
     val active = status is RecognitionStatus.Listening || status is RecognitionStatus.Processing

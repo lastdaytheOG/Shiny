@@ -165,7 +165,7 @@ internal fun LiquidMenuPopup(
                     clip = true
                     shadowElevation = 22.dp.toPx() * p.coerceIn(0f, 1f)
                 }
-                .background(surface)
+                .then(if (opticalGlassEnabled()) Modifier.opticalPanel(shape, surface.copy(alpha = 0.94f)) else Modifier.background(surface))
                 .verticalScroll(rememberScrollState()),
         ) {
             content()
@@ -177,7 +177,7 @@ internal fun LiquidMenuPopup(
 private fun MenuRow(action: MenuAction, onDismiss: () -> Unit) {
     val colors = Liquid.colors
     val interaction = remember { MutableInteractionSource() }
-    val tint = if (action.destructive) Color(0xFFFF3B30) else colors.label
+    val tint = if (action.destructive) (if (colors.themed) colors.destructive else Color(0xFFFF3B30)) else colors.label
     Row(
         Modifier
             .fillMaxWidth()
@@ -282,7 +282,7 @@ fun LiquidAlert(
                     shape = RoundedCornerShape(30.dp)
                     clip = true
                 }
-                .background(surface)
+                .then(if (opticalGlassEnabled()) Modifier.opticalPanel(RoundedCornerShape(30.dp), surface.copy(alpha = 0.94f)) else Modifier.background(surface))
                 .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -306,8 +306,8 @@ fun LiquidAlert(
                 AlertButton(dismissLabel, colors.fill, colors.label, Modifier.weight(1f), onDismiss)
                 AlertButton(
                     confirmLabel,
-                    if (destructive) Color(0xFFFF3B30) else colors.accent,
-                    Color.White,
+                    if (destructive) (if (colors.themed) colors.destructive else Color(0xFFFF3B30)) else colors.accent,
+                    if (!colors.themed) Color.White else if (destructive) accessibleOnAccent(colors.destructive) else colors.onAccent,
                     Modifier.weight(1f),
                 ) {
                     onDismiss()

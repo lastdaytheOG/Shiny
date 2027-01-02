@@ -30,7 +30,27 @@ internal data class SaavnCandidate(
     val encryptedUrl: String,
     val rank: Long,
     val listedWrong: Boolean = false,
-)
+    val evidence: IdentityEvidence? = null,
+    val direct: String? = null,
+) {
+    val key get() = direct ?: encryptedUrl
+}
+
+internal fun suppliedSaavnUrl(more: JsonObject): String? {
+    val links = (more["downloadUrl"] as? JsonArray).orEmpty().take(12).mapNotNull {
+        val item = it as? JsonObject ?: return@mapNotNull null
+        val rate = item.string("quality").lowercase().removeSuffix("kbps").trim().toIntOrNull() ?: return@mapNotNull null
+        if (rate !in 160..320) return@mapNotNull null
+        rate to item.string("url").ifBlank { item.string("link") }
+    }.sortedByDescending { it.first }.map { it.second } + more.string("media_url")
+    return links.firstOrNull {
+        val url = it.toHttpUrlOrNull()
+        url != null && url.safeHttps() && saavnHost(url.host) && url.port == 443 && url.fragment == null
+    }
+}
+
+internal const val SAAVN_AUDIO_HOST = "aac.saavncdn.com"
+internal const val SAAVN_SEARCH_HOST = "www.jiosaavn.com"
 
 internal fun saavnHost(host: String): Boolean {
     val h = host.lowercase()
@@ -70,7 +90,7 @@ internal fun decryptSaavnUrl(encryptedBase64: String): String? {
 
 private const val LISTED_SLIP_SECONDS = 10
 
-internal data class SaavnQuery(val text: String, val count: Int)
+internal data class SaavnQuery(val text: String, val count: Int, val page: Int = 1)
 
 internal fun saavnQueries(song: MediaMetadata): List<SaavnQuery> {
     val title = Recording.clean(song.title)
@@ -83,19 +103,7 @@ internal fun saavnQueries(song: MediaMetadata): List<SaavnQuery> {
     ).filter { it.text.isNotBlank() }.distinctBy { it.text }
 }
 
-internal fun rankSaavnCandidates(results: JsonArray, target: Recording): List<SaavnCandidate> {
-    return results.asSequence().take(40).mapNotNull { el ->
-        val row = el as? JsonObject ?: return@mapNotNull null
-        if (!row.string("type").equals("song", true)) return@mapNotNull null
-        val more = row["more_info"] as? JsonObject ?: return@mapNotNull null
-        val rightsCode = (more["rights"] as? JsonObject)?.string("code").orEmpty()
-        if (rightsCode.isNotBlank() && rightsCode != "0") return@mapNotNull null
-        if (!more.string("320kbps").equals("true", true)) return@mapNotNull null
-        val encrypted = more.string("encrypted_media_url").trim()
-        if (encrypted.isBlank()) return@mapNotNull null
-        val seconds = more.string("duration").toDoubleOrNull()?.toInt() ?: return@mapNotNull null
-        val slip = abs(seconds - target.seconds)
-        if (slip > LISTED_SLIP_SECONDS) return@mapNotNull null
+private fun saavnRecording(row: JsonObject, more: JsonObject, seconds: Int): Recording {
         val title = unescapeSaavnHtml(row.string("title"))
         val album = unescapeSaavnHtml(more.string("album"))
         val artistMap = more["artistMap"] as? JsonObject
@@ -107,21 +115,59 @@ internal fun rankSaavnCandidates(results: JsonArray, target: Recording): List<Sa
                 (item as? JsonObject)?.string("name")?.takeIf(String::isNotBlank)?.let { add(unescapeSaavnHtml(it)) }
             }
         }
-        val artistField = if (mappedArtists.isNotEmpty()) {
+        val artistField = more.singingCredits()?.let(::unescapeSaavnHtml) ?: if (mappedArtists.isNotEmpty()) {
             mappedArtists.distinct().joinToString(";")
         } else {
             unescapeSaavnHtml(row.string("subtitle").substringBefore(" - ").trim())
         }
-        val rec = Recording.of(title, artistField, if (slip > 2) target.seconds else seconds, album)
-        val matchScore = (target.score(rec) ?: return@mapNotNull null) + if (slip > 2) 100 + slip else 0
-        val plays = row.string("play_count").toLongOrNull()?.coerceIn(0L, 999_999_999L) ?: 0L
-        val id = row.string("id").ifBlank { encrypted.take(16) }
-        SaavnCandidate(id = id, encryptedUrl = encrypted, rank = matchScore.toLong() * 1_000_000_000L - plays, listedWrong = slip > 2)
-    }.sortedBy { it.rank }.distinctBy { it.encryptedUrl }.toList()
-        .partition { it.listedWrong }.let { (listedWrong, sure) -> sure.take(2) + listedWrong.take(3) }
+        return Recording.of(title, artistField, seconds, album, more.string("isrc").ifBlank { row.string("isrc") }, row.explicitFlag() ?: more.explicitFlag())
 }
 
-internal class JioSaavnSource {
+internal fun rankSaavnCandidates(results: JsonArray, target: Recording): List<SaavnCandidate> {
+    return results.asSequence().take(40).mapNotNull { el ->
+        val row = el as? JsonObject ?: return@mapNotNull null
+        if (!row.string("type").equals("song", true)) return@mapNotNull null
+        val more = row["more_info"] as? JsonObject ?: return@mapNotNull null
+        val rightsCode = (more["rights"] as? JsonObject)?.string("code").orEmpty()
+        if (rightsCode.isNotBlank() && rightsCode != "0") return@mapNotNull null
+        val encrypted = if (more.string("320kbps").equals("true", true)) more.string("encrypted_media_url").trim() else ""
+        val direct = if (encrypted.isBlank()) suppliedSaavnUrl(more) else null
+        if (encrypted.isBlank() && direct == null) return@mapNotNull null
+        val seconds = more.string("duration").toDoubleOrNull()?.toInt() ?: return@mapNotNull null
+        val slip = abs(seconds - target.seconds)
+        if (slip > LISTED_SLIP_SECONDS) return@mapNotNull null
+        val rec = saavnRecording(row, more, seconds)
+        val matchScore = target.catalogueRank(rec) ?: return@mapNotNull null
+        val plays = row.string("play_count").toLongOrNull()?.coerceIn(0L, 999_999_999L) ?: 0L
+        val id = row.string("id").ifBlank { encrypted.take(16) }
+        SaavnCandidate(id = id, encryptedUrl = encrypted, rank = matchScore.toLong() * 1_000_000_000L - plays, listedWrong = slip > 2, evidence = IdentityEvidence(rec, matchScore), direct = direct)
+    }.sortedBy { it.rank }.distinctBy { it.key }.toList()
+        .partition { it.listedWrong }.let { (listedWrong, sure) -> sure.take(6) + listedWrong.take(4) }
+}
+
+internal class JioSaavnSource(private val desk: MatchDesk? = null) {
+    private val openingFiles = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun opening(id: String): Boolean = id in openingFiles
+
+    suspend fun browse(query: String, target: Recording): List<CatalogueRow> =
+        searchApi(SaavnQuery(query, 40)).orEmpty().mapNotNull { item ->
+            val row = item as? JsonObject ?: return@mapNotNull null
+            if (!row.string("type").equals("song", true)) return@mapNotNull null
+            val more = row["more_info"] as? JsonObject ?: return@mapNotNull null
+            val rights = (more["rights"] as? JsonObject)?.string("code").orEmpty()
+            val rec = saavnRecording(row, more, more.string("duration").toDoubleOrNull()?.toInt() ?: 0)
+            val high = more.string("320kbps").equals("true", true)
+            val reason = when {
+                rights.isNotBlank() && rights != "0" -> "Restricted"
+                !high && suppliedSaavnUrl(more) == null -> "No supported stream"
+                more.string("encrypted_media_url").isBlank() && suppliedSaavnUrl(more) == null -> "No playable source"
+                rec.seconds <= 0 -> "Missing duration"
+                else -> ""
+            }
+            CatalogueRow(row.string("id"), rec, if (high) "320 advertised" else "", target.catalogueRank(rec), reason.isEmpty(), reason)
+        }
+
     private val endpoint = "https://www.jiosaavn.com/api.php".toHttpUrl()
     private val urlCache = object : LinkedHashMap<Recording, Pair<String, Long>>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Recording, Pair<String, Long>>) = size > 64
@@ -134,7 +180,7 @@ internal class JioSaavnSource {
             .addQueryParameter("_marker", "0")
             .addQueryParameter("api_version", "4")
             .addQueryParameter("ctx", "web6dot0")
-            .addQueryParameter("p", "1")
+            .addQueryParameter("p", query.page.toString())
             .addQueryParameter("n", query.count.toString())
             .addQueryParameter("q", query.text)
             .build()
@@ -159,12 +205,23 @@ internal class JioSaavnSource {
     }
 
     suspend fun lookup(song: MediaMetadata, allowed: () -> Boolean): PreparedFlac? {
-        if (!allowed()) return null
+        if (!allowed() || desk?.policy == UpgradePolicy.LosslessOnly) return null
         val target = Recording.of(song)
         if (target.title.isBlank() || target.seconds <= 0) return null
         val nowMs = System.nanoTime() / 1_000_000L
         val cached = synchronized(urlCache) { urlCache[target]?.takeIf { it.second > nowMs }?.first }
-        if (cached != null) {
+        val choice = desk?.choice(song.id)
+        if (choice != null && choice.source != SAAVN_SOURCE) {
+            if (!choice.aac || choice.id in desk.excluded(song.id, choice.source)) return null
+            val source = desk.providers.singleOrNull { it.key == choice.source && it.usable } ?: return null
+            val stream = source.selectedAac(target, choice) ?: return null
+            if (!allowed() || desk.choice(song.id) != choice) return null
+            stream.evidence?.let { desk.recordSpelling(song, choice.source, it.recording) }
+            return stream
+        }
+        FlacHttp.preconnect(SAAVN_AUDIO_HOST)
+        val skip = desk?.excluded(song.id, SAAVN_SOURCE).orEmpty()
+        if (cached != null && choice == null && skip.isEmpty()) {
             val parsed = cached.toHttpUrlOrNull()
             if (parsed != null) {
                 val prepared = runCatching {
@@ -174,12 +231,33 @@ internal class JioSaavnSource {
                 synchronized(urlCache) { urlCache.remove(target) }
             }
         }
-        val prepared = firstPlayable(saavnQueries(song), target, allowed, ::search) { candidate ->
-            decryptSaavnUrl(candidate.encryptedUrl)?.toHttpUrlOrNull()?.let { url ->
-                FlacHttp.prepareAacStream(url, song.duration, "JioSaavn") { saavnHost(it) }
+        val initial = saavnQueries(song)
+        val queries = if (choice != null) listOf(SaavnQuery(choice.query, 40)) else
+            (initial + (desk?.phrases(song, SAAVN_SOURCE) ?: expandedPhrases(song)).map { SaavnQuery(it, 25) }).distinctBy { it.text.lowercase() }.take(7) +
+                initial.filter { it.count == 40 }.map { it.copy(page = 2) }
+        val full = hashSetOf<String>()
+        val prepared = firstPlayable(queries, target, allowed, { q ->
+            if (q.page > 1 && q.text !in full) null else search(q)?.let { rows ->
+                if (rows.size >= q.count) full.add(q.text)
+                if (choice == null && skip.isEmpty()) rows else JsonArray(rows.filter {
+                    val id = (it as? JsonObject)?.string("id")
+                    id !in skip && (choice == null || choice.id == id)
+                })
+            }
+        }) { candidate ->
+            (candidate.direct ?: decryptSaavnUrl(candidate.encryptedUrl))?.toHttpUrlOrNull()?.let { url ->
+                openingFiles += song.id
+                val stream = try {
+                    FlacHttp.prepareAacStream(url, song.duration, "JioSaavn",
+                        minBitrateBps = if (candidate.direct == null) 256_000 else 144_000) { saavnHost(it) }
+                } finally {
+                    openingFiles -= song.id
+                }
+                if (choice != null) candidate.evidence?.let { desk?.recordSpelling(song, SAAVN_SOURCE, it.recording) }
+                stream.copy(evidence = candidate.evidence)
             }
         } ?: return null
-        synchronized(urlCache) { urlCache[target] = prepared.url to (nowMs + 1_800_000L) }
+        if (choice == null && skip.isEmpty() && prepared.length * 8L / song.duration >= 256_000) synchronized(urlCache) { urlCache[target] = prepared.url to (nowMs + 1_800_000L) }
         return prepared
     }
 }
@@ -196,8 +274,8 @@ internal suspend fun <T : Any> firstPlayable(
 
     suspend fun play(candidates: List<SaavnCandidate>): T? {
         for (candidate in candidates) {
-            if (!allowed()) return null
-            if (!tried.add(candidate.encryptedUrl)) continue
+            if (!allowed() || tried.size >= 10) return null
+            if (!tried.add(candidate.key)) continue
             try {
                 open(candidate)?.let { return it }
             } catch (e: CancellationException) {
@@ -209,7 +287,7 @@ internal suspend fun <T : Any> firstPlayable(
     }
 
     for (query in queries) {
-        if (!allowed()) return null
+        if (!allowed() || tried.size >= 10) return null
         val rows = try {
             search(query)
         } catch (e: CancellationException) {
@@ -218,77 +296,140 @@ internal suspend fun <T : Any> firstPlayable(
             null
         } ?: continue
         val (listedWrong, sure) = rankSaavnCandidates(rows, target).partition { it.listedWrong }
+        if (uncertain(sure.mapNotNull { it.evidence })) return null
         doubtful += listedWrong
-        play(sure)?.let { return it }
+        play(sure.sortedBy { it.direct != null })?.let { return it }
     }
-    return play(doubtful.sortedBy { it.rank }.distinctBy { it.encryptedUrl }.take(3))
+    if (uncertain(doubtful.mapNotNull { it.evidence })) return null
+    return play(doubtful.sortedBy { it.rank }.distinctBy { it.key }.take(3))
 }
 
 internal class JioSaavnResolver(
     private val scope: CoroutineScope,
-    private val source: JioSaavnSource = JioSaavnSource(),
+    private val find: suspend (MediaMetadata, () -> Boolean) -> PreparedFlac?,
     private val canStreamNow: () -> Boolean,
+    private val addonAllowed: (String) -> Boolean? = { null },
+    private val currentPick: (String) -> MatchChoice? = { null },
+    private val now: () -> Long = SystemClock::elapsedRealtime,
     private val onReady: (String) -> Unit,
 ) {
     @Volatile var enabled = false
         private set
-    private val slot = Semaphore(1)
-    private val prepared = linkedMapOf<String, PreparedFlac>()
+    private class Lookup(val queued: Boolean) {
+        var running = false
+        var touched = false
+        var job: Job? = null
+    }
+
+    private val activeSlot = Semaphore(2)
+    private val queueSlot = Semaphore(1)
+    private var touched: String? = null
+    private val prepared = linkedMapOf<String, Pair<MatchChoice?, PreparedFlac>>()
     private val attempts = mutableMapOf<String, Long>()
-    private val jobs = mutableMapOf<String, Job>()
+    private val jobs = mutableMapOf<String, Lookup>()
 
     fun configure(active: Boolean) {
         synchronized(this) {
+            if (enabled == active) return
             enabled = active
-            if (!active) {
-                jobs.values.forEach { it.cancel() }
-                jobs.clear()
-                prepared.clear()
-                attempts.clear()
-            }
+            if (!active) clear()
         }
+    }
+
+    @Synchronized
+    fun clear() {
+        jobs.values.forEach { it.job?.cancel() }
+        jobs.clear()
+        prepared.clear()
+        attempts.clear()
     }
 
     fun canStream(): Boolean = enabled && canStreamNow()
 
-    @Synchronized
-    fun ready(id: String): PreparedFlac? = if (canStream()) prepared[id] else null
+    fun canStream(id: String): Boolean = canStreamNow() && (addonAllowed(id) ?: enabled)
 
     @Synchronized
-    fun retain(current: String?) {
-        val stale = jobs.filterKeys { it != current }
-        stale.forEach { (k, job) ->
-            if (job.isActive) attempts.remove(k)
-            job.cancel()
+    fun ready(id: String): PreparedFlac? {
+        val cached = prepared[id] ?: return null
+        return cached.second.takeIf { canStream(id) && cached.first == currentPick(id) }
+    }
+
+    @Synchronized
+    fun pending(id: String): Job? = jobs[id]?.job?.takeIf { it.isActive }
+
+    @Synchronized
+    fun touch(track: MediaMetadata) {
+        val previous = touched
+        touched = track.id
+        if (previous != null && previous != track.id) jobs[previous]?.takeIf { !it.queued && it.touched }?.let { lookup ->
+            lookup.job?.cancel()
+            jobs.remove(previous)
+            attempts.remove(previous)
+        }
+        val known = track.id in jobs
+        warm(track)
+        if (!known) jobs[track.id]?.touched = true
+    }
+
+    @Synchronized
+    fun retain(current: String?, upcoming: Set<String> = emptySet()) {
+        if (current != null) jobs[current]?.touched = false
+        if (current == touched) touched = null
+        val stale = jobs.filterKeys { it != current && it !in upcoming && it != touched }
+        stale.forEach { (k, lookup) ->
+            if (lookup.job?.isActive == true) attempts.remove(k)
+            lookup.job?.cancel()
             jobs.remove(k)
         }
     }
 
     @Synchronized
-    fun reject(id: String) {
+    fun reset(id: String) {
         prepared.remove(id)
-        jobs.remove(id)?.cancel()
-        attempts[id] = SystemClock.elapsedRealtime() + 120_000L
+        jobs.remove(id)?.job?.cancel()
+        attempts.remove(id)
     }
 
     @Synchronized
-    fun warm(track: MediaMetadata) {
-        if (!canStream() || track.isVideoSong || track.duration <= 0 ||
+    fun reject(id: String) {
+        prepared.remove(id)
+        jobs.remove(id)?.job?.cancel()
+        attempts[id] = now() + 120_000L
+    }
+
+    @Synchronized
+    fun warm(track: MediaMetadata, queued: Boolean = false) {
+        if (!canStream(track.id) || track.isVideoSong || track.duration <= 0 ||
             track.title.isBlank() || track.artists.none { it.name.isNotBlank() }
         ) return
         val id = track.id
-        if (prepared[id] != null) return
-        if (jobs[id]?.isActive == true) return
-        val now = SystemClock.elapsedRealtime()
+        val pick = currentPick(id)
+        if (prepared[id]?.first == pick && id in prepared) return
+        if (prepared.remove(id) != null) attempts.remove(id)
+        jobs[id]?.takeIf { it.job?.isActive == true }?.let { previous ->
+            if (queued || !previous.queued || previous.running) return
+            previous.job?.cancel()
+            jobs.remove(id)
+            attempts.remove(id)
+        }
+        val startedAt = now()
         val retryAfter = attempts[id]
-        if (retryAfter != null && now < retryAfter) return
-        if (prepared.size >= 8) prepared.remove(prepared.keys.first())
-        attempts[id] = now + 45_000L
-        jobs[id] = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        if (retryAfter != null && startedAt < retryAfter) return
+        if (prepared.size >= 12) prepared.keys.first().let { oldest ->
+            prepared.remove(oldest)
+            attempts.remove(oldest)
+        }
+        attempts[id] = startedAt + 45_000L
+        val lookup = Lookup(queued)
+        jobs[id] = lookup
+        lookup.job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val result = try {
-                slot.withPermit {
-                    withContext(Dispatchers.IO) {
-                        source.lookup(track) { isActive && canStream() }
+                (if (queued) queueSlot else activeSlot).withPermit {
+                    synchronized(this@JioSaavnResolver) { lookup.running = true }
+                    kotlinx.coroutines.withTimeoutOrNull(18_000L) {
+                        withContext(Dispatchers.IO) {
+                            find(track) { isActive && canStream(id) }
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -297,9 +438,9 @@ internal class JioSaavnResolver(
                 null
             }
             val shouldNotify = synchronized(this@JioSaavnResolver) {
-                jobs.remove(id)
-                if (result != null && isActive && canStream()) {
-                    prepared[id] = result
+                if (jobs[id] === lookup) jobs.remove(id)
+                if (result != null && isActive && canStream(id) && pick == currentPick(id)) {
+                    prepared[id] = pick to result
                     true
                 } else false
             }

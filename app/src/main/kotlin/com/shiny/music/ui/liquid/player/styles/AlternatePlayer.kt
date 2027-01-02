@@ -93,7 +93,8 @@ internal fun AlternatePlayer(style: PlayerStyle, sheet: BottomSheetState, navCon
     val wordsLed = style == PlayerStyle.Dial || style == PlayerStyle.Poster || style == PlayerStyle.PosterRing || style.bedside
     val clock = rememberStyleClock(sheet.isExpanded, isPlaying, metadata, fast = wordsLed || mode == StyleMode.Lyrics)
     val tones = rememberStyleTones(metadata?.thumbnailUrl)
-    val actions = remember(playerConnection, sheet, metadata, navController) {
+    val editPlayer = LocalEditPlayer.current
+    val actions = remember(playerConnection, sheet, metadata, navController, editPlayer) {
         StyleActions(
             previous = { playerConnection.seekToPrevious() },
             playPause = { playerConnection.togglePlayPause() },
@@ -101,8 +102,9 @@ internal fun AlternatePlayer(style: PlayerStyle, sheet: BottomSheetState, navCon
             seek = { target -> playerConnection.seekTo(target) },
             close = { sheet.collapseSoft() },
             more = {
-                menuState.show {
+                menuState.showFloating {
                     PlayerMenu(
+                        editPlayer = editPlayer,
                         mediaMetadata = metadata,
                         navController = navController,
                         playerBottomSheetState = sheet,
@@ -126,7 +128,6 @@ internal fun AlternatePlayer(style: PlayerStyle, sheet: BottomSheetState, navCon
         )
     }
     val song = StyleSong(metadata, isPlaying, canPrevious, canNext, clock, tones, seekWithClock)
-    val editPlayer = LocalEditPlayer.current
     val statusTop = WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)).asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 

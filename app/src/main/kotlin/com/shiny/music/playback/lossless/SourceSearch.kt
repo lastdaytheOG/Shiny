@@ -28,7 +28,7 @@ internal fun searchPhrases(song: MediaMetadata): List<String> {
         "$bare ${artists.firstOrNull().orEmpty()}",
         artists.getOrNull(1)?.let { "$bare $it" },
         song.album?.title?.let(Recording::clean)?.takeIf { it.isNotBlank() && !it.equals(bare, true) }?.let { "$bare $it" },
-    ).map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase).take(4)
+    ).map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase).take(6)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

@@ -56,6 +56,8 @@ import com.shiny.music.playback.ExoDownloadService
 import com.shiny.music.playback.queues.ListQueue
 import com.shiny.music.ui.component.DefaultDialog
 import com.shiny.music.ui.component.Material3MenuGroup
+import com.shiny.music.ui.liquid.sessions.playInNewSession
+import com.shiny.music.ui.liquid.sessions.playInNewSessionItem
 import com.shiny.music.ui.component.Material3MenuItemData
 import com.shiny.music.ui.component.NewAction
 import com.shiny.music.ui.component.NewActionGrid
@@ -316,6 +318,13 @@ fun SelectionSongMenu(
                                 clearAction()
                             }
                         )
+                    )
+                    add(
+                        playInNewSessionItem {
+                            onDismiss()
+                            playerConnection.playInNewSession(com.shiny.music.playback.queues.ListQueue(items = songSelection.map { it.toMediaItem() }))
+                            clearAction()
+                        },
                     )
                 
                     add(
@@ -722,6 +731,13 @@ fun SelectionMediaMetadataMenu(
                                 clearAction()
                             }
                         )
+                    )
+                    add(
+                        playInNewSessionItem {
+                            onDismiss()
+                            playerConnection.playInNewSession(com.shiny.music.playback.queues.ListQueue(items = songSelection.map { it.toMediaItem() }))
+                            clearAction()
+                        },
                     )
                 
                 

@@ -70,5 +70,6 @@ internal fun rememberLyricsLook(artworkUrl: String?): LyricsLook {
     val font = rememberEnumPreference(LiquidPrefs.LyricsTextFont, LyricsTextFont.Default).value
     val ink = rememberEnumPreference(LiquidPrefs.LyricsTextInk, LyricsTextInk.White).value
     val tones = rememberArtworkTones(artworkUrl, ArtworkTones(deep = Color.DarkGray, vivid = Color.White))
-    return LyricsLook(size, font, ink, tones.accent)
+    val accent = if (com.shiny.music.ui.liquid.Liquid.colors.themed) com.shiny.music.ui.liquid.rememberArtworkPalette(tones).action else tones.accent
+    return LyricsLook(size, font, ink, accent)
 }

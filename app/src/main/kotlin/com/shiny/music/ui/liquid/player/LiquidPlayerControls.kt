@@ -234,17 +234,18 @@ fun LiquidScrubber(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val remaining = (totalSeconds - elapsedSeconds).coerceAtLeast(0L)
+            val timeInk = if (soft) SoftInk.time else stageMetadataInk()
             Text(
                 text = formatTime(elapsedSeconds * 1000L),
                 style = if (soft) SoftTimeStyle else TimeStyle,
-                color = if (soft) SoftInk.time else NowPlayingInk.secondary,
+                color = timeInk,
                 modifier = Modifier.weight(1f),
             )
             if (!preview) {
                 AudioQualityIndicator(
                     modifier = Modifier.weight(2.8f),
                     style = if (soft) SoftTimeStyle else TimeStyle,
-                    tint = if (soft) SoftInk.time else NowPlayingInk.secondary,
+                    tint = timeInk,
                 )
             }
             Text(
@@ -254,7 +255,7 @@ fun LiquidScrubber(
                     else -> formatTime(totalSeconds * 1000L)
                 },
                 style = if (soft) SoftTimeStyle else TimeStyle,
-                color = if (soft) SoftInk.time else NowPlayingInk.secondary,
+                color = timeInk,
                 modifier = Modifier.weight(1f),
                 textAlign = androidx.compose.ui.text.style.TextAlign.End,
             )
@@ -299,7 +300,7 @@ fun LiquidVolumeSlider(
 ) {
     val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val soft = LocalShinyAppearance.current.softPlayer
-    val speakerTint = if (soft) SoftInk.icon else NowPlayingInk.secondary
+    val speakerTint = if (soft) SoftInk.icon else LocalStageInk.current
     if (preview) {
         Row(
             modifier = modifier.fillMaxWidth(),
@@ -438,7 +439,7 @@ internal fun UtilityButton(
 ) {
     val preview = com.shiny.music.ui.liquid.customize.LocalPreviewOnly.current
     val interaction = remember { MutableInteractionSource() }
-    val idleTint = if (LocalShinyAppearance.current.softPlayer) SoftInk.icon else NowPlayingInk.secondary
+    val idleTint = if (LocalShinyAppearance.current.softPlayer) SoftInk.icon else LocalStageInk.current
     val activeness by animateFloatAsState(
         targetValue = if (active) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),

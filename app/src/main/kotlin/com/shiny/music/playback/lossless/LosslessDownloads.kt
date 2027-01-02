@@ -18,6 +18,8 @@ internal class LosslessDownloads(private val context: Context) {
     private val index by lazy { context.getSharedPreferences("saved-flac", Context.MODE_PRIVATE) }
     val states = MutableStateFlow<Map<String, SaveState>>(emptyMap())
 
+    fun knows(id: String): Boolean = index.contains(id)
+
     fun local(id: String): String? {
         val uri = index.getString(id, null) ?: return null
         try {

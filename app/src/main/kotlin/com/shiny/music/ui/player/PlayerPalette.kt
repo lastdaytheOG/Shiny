@@ -21,6 +21,7 @@ import coil3.toBitmap
 import com.shiny.music.constants.PlayerBackgroundStyle
 import com.shiny.music.ui.theme.PlayerColorExtractor
 import com.shiny.music.ui.liquid.appearance.AppearanceColor
+import com.shiny.music.ui.liquid.withCoverEdge
 import com.shiny.music.ui.liquid.appearance.logAppearance
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,6 +86,8 @@ data class PlayerBackdrop(
     /** Four jewel-toned colours for the multi-orb stage: [deepBase, primaryOrb, secondaryOrb, accentOrb]. */
     val stageColors: List<Color> = emptyList(),
     val isMonochrome: Boolean = false,
+    val metadataInk: Color? = null,
+    val cover: com.shiny.music.ui.liquid.ArtworkTones? = null,
 ) {
     companion object {
         val Empty = PlayerBackdrop(
@@ -167,8 +170,16 @@ fun rememberPlayerBackdrop(
                 Color(tones.accentOrb),
             )
 
+            val cover = com.shiny.music.ui.liquid.cachedArtworkTones(thumbnailUrl)
+                ?: com.shiny.music.ui.liquid.cacheArtworkTones(
+                    thumbnailUrl,
+                    com.shiny.music.ui.liquid.ArtworkTones(
+                        stageColors[0], stageColors[1], stageColors[3], tones.monochrome,
+                    ).withCoverEdge(bitmap),
+                )
             PlayerBackdrop(
                 key = thumbnailUrl,
+                cover = cover,
                 field = source.field,
                 gradient = listOf(stageColors[1], stageColors[2], stageColors[0]),
                 glow = listOfNotNull(

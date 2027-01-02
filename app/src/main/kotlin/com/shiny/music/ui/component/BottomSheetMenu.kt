@@ -61,7 +61,17 @@ class MenuState(
     var isVisible by mutableStateOf(isVisible)
     var content by mutableStateOf(content)
 
+    internal var floating by mutableStateOf(false)
+    internal var anchor = androidx.compose.ui.geometry.Offset.Unspecified
+
+    fun showFloating(content: @Composable ColumnScope.() -> Unit) {
+        floating = true
+        this.content = content
+        isVisible = true
+    }
+
     fun show(content: @Composable ColumnScope.() -> Unit) {
+        floating = false
         isVisible = true
         this.content = content
     }
@@ -134,14 +144,15 @@ fun BottomSheetMenu(
     val focusManager = LocalFocusManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     val liquid = Liquid.colors
-    // flat dark sheet, the colour wash from the artwork made every menu look different
-    val sheetColor = if (background == BottomSheetDefaults.ContainerColor) menuSurface() else background
+    val atmosphere = androidx.compose.runtime.remember(state.content) { SheetAtmosphere() }
+    val sheetColor = if (background == BottomSheetDefaults.ContainerColor)
+        com.shiny.music.ui.liquid.cachedSheetColor(atmosphere, menuSurface()) else background
     // Fully open, the sheet stops short of the status bar and the page shows above it,
     // instead of running under the clock.
     val topGap = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + SheetTopGap
 
     AnimatedBottomSheet(
-        isVisible = state.isVisible,
+        isVisible = state.isVisible && !state.floating,
         onDismissRequest = {
             focusManager.clearFocus()
             state.isVisible = false
@@ -191,7 +202,10 @@ fun BottomSheetMenu(
                     .fillMaxWidth()
                     .padding(horizontal = PanelMargin)
             ) {
-                state.content(this)
+                val scope = this
+                androidx.compose.runtime.CompositionLocalProvider(LocalSheetAtmosphere provides atmosphere) {
+                    state.content(scope)
+                }
             }
         }
     }

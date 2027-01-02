@@ -1,16 +1,10 @@
 package com.shiny.music.ui.liquid.appearance
 
-import android.provider.Settings
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
+import com.shiny.music.ui.liquid.customize.CustomizeLook
 
+// Both activities observe the system scale. Reuse it in rows and artwork instead of
+// querying Settings for each composition. Changes also apply while a page stays open.
 @Composable
-fun rememberReducedMotion(): Boolean {
-    val instant = LocalShinyAppearance.current.transitions == PageTransitions.Instant
-    val context = LocalContext.current
-    val systemOff = remember(context) {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    }
-    return instant || systemOff
-}
+fun rememberReducedMotion(): Boolean =
+    LocalShinyAppearance.current.transitions == PageTransitions.Instant || CustomizeLook.effectiveSpeed <= 0f

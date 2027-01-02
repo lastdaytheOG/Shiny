@@ -33,6 +33,9 @@ fun PlaybackSettingsScreen(navController: NavController) {
     var similarContent by rememberPreference(SimilarContent, true)
     var stopLoadingOnRepeatAll by rememberPreference(DisableLoadMoreWhenRepeatAllKey, false)
 
+    var sessionLimit by rememberPreference(com.shiny.music.constants.ListeningSessionLimitKey, com.shiny.music.sessions.DEFAULT_SESSION_LIMIT)
+    var previewSeconds by rememberPreference(com.shiny.music.constants.PreviewSecondsKey, com.shiny.music.preview.DEFAULT_PREVIEW_SECONDS)
+
     var skipOnError by rememberPreference(AutoSkipNextOnErrorKey, true)
     var stopOnTaskClear by rememberPreference(StopMusicOnTaskClearKey, false)
 
@@ -107,6 +110,27 @@ fun PlaybackSettingsScreen(navController: NavController) {
                     title = "Stop adding songs on Repeat All",
                     checked = stopLoadingOnRepeatAll,
                     onCheckedChange = { stopLoadingOnRepeatAll = it },
+                    divider = false,
+                )
+            }
+        }
+
+        item(key = "sessions") {
+            SettingsSection(title = "Sessions and previews") {
+                SettingsChoiceRow(
+                    title = "Saved sessions",
+                    subtitle = "How many listening sessions Shiny keeps",
+                    options = listOf(4, 8, 12, 20),
+                    selected = sessionLimit,
+                    label = { "$it" },
+                    onSelect = { sessionLimit = it },
+                )
+                SettingsChoiceRow(
+                    title = "Preview length",
+                    options = com.shiny.music.preview.PREVIEW_SECONDS,
+                    selected = previewSeconds,
+                    label = { "$it seconds" },
+                    onSelect = { previewSeconds = it },
                     divider = false,
                 )
             }

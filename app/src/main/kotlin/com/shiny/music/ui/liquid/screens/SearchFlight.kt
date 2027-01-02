@@ -53,9 +53,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal class SearchFlight {
     enum class Target { Player, Album, Field }
-    class Request(val id: String, val model: Any, val from: Rect, val target: Target, val shape: Shape)
+    class Request(val id: String, val model: Any, val from: Rect, val target: Target, val shape: Shape, val reverse: Boolean = false)
     class Landing(val bounds: Rect, val shape: Shape, val exact: Boolean)
     var enabled = true
+    var atStart: (() -> Boolean)? = null
+    var origin: Request? = null
+    var resting: Landing? = null
     var album by mutableStateOf<Landing?>(null)
     var field by mutableStateOf<Rect?>(null)
     var request by mutableStateOf<Request?>(null)
@@ -162,9 +165,13 @@ private fun AlbumFlight(state: SearchFlight, request: SearchFlight.Request, show
                     val landing = state.album
                     alpha = 0f
                     if (landing == null || !shown()) return@graphicsLayer
-                    val t = progress.value
+                    val t = if (request.reverse) 1f - progress.value else progress.value
                     val frame = coverFlightFrame(from, landing.bounds, host, t)
-                    alpha = if (landing.exact) 1f else ((1f - t) * 5f).coerceIn(0f, 1f)
+                    alpha = when {
+                        request.reverse -> (t * 8f).coerceIn(0f, 1f)
+                        landing.exact -> 1f
+                        else -> ((1f - t) * 5f).coerceIn(0f, 1f)
+                    }
                     transformOrigin = TransformOrigin(0f, 0f)
                     translationX = frame.left - host.left
                     translationY = frame.top - host.top
@@ -181,12 +188,19 @@ private fun AlbumFlight(state: SearchFlight, request: SearchFlight.Request, show
 @Composable
 internal fun Modifier.albumFlightTarget(shape: Shape, exact: Boolean): Modifier {
     val flight = LocalSearchFlight.current ?: return this
-    val arriving = remember { flight.request?.takeIf { it.target == SearchFlight.Target.Album } }
-    if (arriving == null || flight.request !== arriving) return this
+    val arriving = remember { flight.request?.takeIf { it.target == SearchFlight.Target.Album && !it.reverse } }
+        ?: return this
+    val active = flight.request
+    val tracked = flight.origin === arriving
+    if (!tracked && active !== arriving && active?.reverse != true) return this
     val report = onGloballyPositioned {
-        if (it.size.width > 0) flight.album = SearchFlight.Landing(Rect(it.positionInWindow(), it.size.toSize()), shape, exact)
+        if (it.size.width > 0 && it.size.height > 0) {
+            val landing = SearchFlight.Landing(Rect(it.positionInWindow(), it.size.toSize()), shape, exact)
+            if (flight.request === arriving) flight.album = landing
+            if (flight.origin === arriving) flight.resting = landing
+        }
     }
-    return if (exact) report.graphicsLayer { alpha = 0f } else report
+    return if ((exact && active === arriving) || active?.reverse == true) report.graphicsLayer { alpha = 0f } else report
 }
 
 @Composable
@@ -195,10 +209,28 @@ internal fun CoverFlights(navController: NavController) {
     val moving = !rememberReducedMotion() && CustomizeLook.animations
     SideEffect { flight.enabled = moving }
     DisposableEffect(navController, flight) {
-        val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
+        var parent: androidx.navigation.NavBackStackEntry? = null
+        val listener = NavController.OnDestinationChangedListener { controller, destination, _ ->
             val cover = TappedCovers.shared.take()
-            if (!opensCoverPage(destination.route)) flight.cancelAlbum()
-            else if (cover != null) flight.start(destination.route, cover.model, cover.bounds, SearchFlight.Target.Album, cover.shape)
+            val source = flight.origin
+            val target = flight.resting
+            val returning = parent != null && parent === controller.currentBackStackEntry
+            parent = null
+            flight.origin = null
+            flight.resting = null
+            flight.cancelAlbum()
+            if (flight.enabled && returning && source != null && target != null &&
+                flight.atStart?.invoke() == true && cover == null) {
+                flight.album = target
+                flight.request = SearchFlight.Request(source.id, source.model, source.from,
+                    SearchFlight.Target.Album, source.shape, reverse = true)
+            } else if (opensCoverPage(destination.route) && cover != null && flight.enabled) {
+                flight.start(destination.route, cover.model, cover.bounds, SearchFlight.Target.Album, cover.shape)
+                if (destination.route?.contains("playlist/") == true) {
+                    parent = controller.previousBackStackEntry
+                    flight.origin = flight.request
+                }
+            }
         }
         navController.addOnDestinationChangedListener(listener)
         onDispose { navController.removeOnDestinationChangedListener(listener) }

@@ -33,6 +33,8 @@ internal interface LosslessCandidates {
     fun canStream(): Boolean
     fun remote(track: MediaMetadata): String?
     fun prepared(id: String): PreparedFlac? = null
+    fun pending(id: String): Job? = null
+    fun opening(id: String): Boolean = false
     fun report(id: String, status: FlacStatus) {}
 }
 
@@ -62,7 +64,10 @@ internal class LosslessResolver(
         var running = false
         var job: Job? = null
         var prepared: PreparedFlac? = null
+        var openingSince = 0L
+        val settled = Job()
     }
+    @Volatile private var usualOpenMs = 0L
     val statuses = MutableStateFlow<Map<String, FlacStatus>>(emptyMap())
     val providerChanges = MutableStateFlow(0L)
     val healthSnapshots = MutableStateFlow<Map<String, SourceHealthSnapshot>>(emptyMap())
@@ -127,6 +132,13 @@ internal class LosslessResolver(
             entry.job?.cancel()
             statuses.value -= id
         }
+    }
+
+    @Synchronized
+    fun recheck(track: MediaMetadata) {
+        lookups.remove(track.id)?.job?.cancel()
+        failures.remove(track.id)
+        if (enabled && canStream()) warm(track, force = true)
     }
 
     @Synchronized
@@ -208,12 +220,14 @@ internal class LosslessResolver(
             track.title.isNotBlank() && track.artists.any { it.name.isNotBlank() }
     }
 
-    override fun local(track: MediaMetadata): List<String> {
+    override fun local(track: MediaMetadata): List<String> =
+        (listOfNotNull(saved(track.id)) + inLibrary(track)).distinct()
+
+    fun inLibrary(track: MediaMetadata): List<String> {
         val target = Recording.of(track)
-        val matches = target.titleKeys.flatMap { library[it].orEmpty() }.mapNotNull { (row, uri) ->
+        return target.titleKeys.flatMap { library[it].orEmpty() }.mapNotNull { (row, uri) ->
             target.score(row)?.let { it to uri }
         }.sortedBy { it.first }.take(3).map { it.second }
-        return (listOfNotNull(saved(track.id)) + matches).distinct()
     }
 
     override fun canStream() = online && blocked() == null
@@ -228,6 +242,27 @@ internal class LosslessResolver(
 
     @Synchronized
     override fun prepared(id: String): PreparedFlac? = lookups[id]?.prepared?.takeIf { ceilingProvider().allows(it) }
+
+    @Synchronized
+    override fun pending(id: String): Job? = lookups[id]?.settled?.takeIf { it.isActive }
+
+    @Synchronized
+    override fun opening(id: String): Boolean {
+        val entry = lookups[id] ?: return false
+        return entry.settled.isActive && entry.openingSince > 0 && usualOpenMs <= WORTH_WAITING_MS
+    }
+
+    private fun noteOpen(entry: Lookup) = synchronized(this) {
+        if (entry.openingSince == 0L) entry.openingSince = SystemClock.elapsedRealtime()
+    }
+
+    private fun settle(entry: Lookup) {
+        if (entry.openingSince > 0) {
+            val took = SystemClock.elapsedRealtime() - entry.openingSince
+            usualOpenMs = if (usualOpenMs == 0L) took else (usualOpenMs + took) / 2
+        }
+        entry.settled.complete()
+    }
 
     override fun remote(track: MediaMetadata): String? {
         if (activeTrack(track.id)) warm(track)
@@ -264,7 +299,7 @@ internal class LosslessResolver(
         entry.job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             suspend fun look(forced: Boolean) = (if (queued) queueSlot else activeSlot).withPermit {
                 synchronized(this@LosslessResolver) { entry.running = true }
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO + MatchOpening { noteOpen(entry) }) {
                     search.find(track, { isActive && canStream() && (!queued || preloadAllowed()) }, forced, ceilingProvider()) { status, source ->
                         synchronized(this@LosslessResolver) {
                             if (isActive && lookups[id] === entry) {
@@ -285,6 +320,7 @@ internal class LosslessResolver(
                     entry.running = false
                     healthSnapshots.value = search.healthSnapshots.value
                     report(id, result.status)
+                    settle(entry)
                 }
                 delay(wait)
                 if (!canStream()) break
@@ -302,6 +338,7 @@ internal class LosslessResolver(
                 if (result.skippedSources.isEmpty()) skippedByTrack.remove(id) else skippedByTrack[id] = result.skippedSources
                 healthSnapshots.value = search.healthSnapshots.value
                 report(id, result.status)
+                settle(entry)
             }
             if (result.audio != null) {
                 delay(600_000)
@@ -313,6 +350,7 @@ internal class LosslessResolver(
                 }
             }
         }
+        entry.job?.invokeOnCompletion { entry.settled.complete() }
     }
 
     private val FlacStatus.isPassing
@@ -320,6 +358,7 @@ internal class LosslessResolver(
 
     private companion object {
         val RETRY_WAITS_MS = longArrayOf(32_000, 95_000)
+        const val WORTH_WAITING_MS = 400L
     }
 
     private fun Lookup.loading() = prepared == null && job?.isActive == true

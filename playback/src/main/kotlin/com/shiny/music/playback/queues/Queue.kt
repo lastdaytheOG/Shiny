@@ -12,6 +12,8 @@ data class PlaybackOrigin(
     val sources: Map<String, String> = emptyMap(),
 )
 
+data class QueueBookmark(val kind: String, val id: String, val page: String)
+
 interface Queue {
     val preloadItem: MediaMetadata?
 
@@ -24,6 +26,8 @@ interface Queue {
     val pagesAreSource: Boolean get() = false
 
     suspend fun nextPage(): List<MediaItem>
+
+    val bookmark: QueueBookmark? get() = null
 
     data class Status(
         val title: String?,

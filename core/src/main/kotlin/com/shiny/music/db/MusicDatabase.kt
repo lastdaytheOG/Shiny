@@ -22,6 +22,7 @@ import com.shiny.music.db.daos.ImportDao
 import com.shiny.music.db.daos.IntelligenceDao
 import com.shiny.music.db.daos.LibraryDao
 import com.shiny.music.db.daos.OrganiseDao
+import com.shiny.music.db.daos.SessionDao
 import com.shiny.music.db.daos.SpeedDialDao
 import com.shiny.music.db.entities.AlbumArtistMap
 import com.shiny.music.db.entities.AlbumEntity
@@ -33,6 +34,9 @@ import com.shiny.music.db.entities.ImportBatch
 import com.shiny.music.db.entities.ImportTrack
 import com.shiny.music.db.entities.ImportedPlay
 import com.shiny.music.db.entities.ListenOutcome
+import com.shiny.music.db.entities.ListeningSession
+import com.shiny.music.db.entities.ListeningSessionEntry
+import com.shiny.music.db.entities.ListeningSessionSong
 import com.shiny.music.db.entities.LyricsEntity
 import com.shiny.music.db.entities.MusicFeedback
 import com.shiny.music.db.entities.MusicRelation
@@ -85,6 +89,9 @@ class MusicDatabase(
 
     val importDao: ImportDao
         get() = delegate.importDao
+
+    val sessionDao: SessionDao
+        get() = delegate.sessionDao
 
     val openHelper: SupportSQLiteOpenHelper
         get() = delegate.openHelper
@@ -175,13 +182,16 @@ class MusicDatabase(
         ImportBatch::class,
         ImportTrack::class,
         ImportedPlay::class,
+        ListeningSession::class,
+        ListeningSessionSong::class,
+        ListeningSessionEntry::class,
     ],
     views = [
         SortedSongArtistMap::class,
         SortedSongAlbumMap::class,
         PlaylistSongMapPreview::class,
     ],
-    version = 49,
+    version = 50,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 2, to = 3),
@@ -227,6 +237,7 @@ abstract class InternalDatabase : RoomDatabase() {
     abstract val libraryDao: LibraryDao
     abstract val organiseDao: OrganiseDao
     abstract val importDao: ImportDao
+    abstract val sessionDao: SessionDao
 
     companion object {
         const val DB_NAME = "song.db"
@@ -282,6 +293,7 @@ fun allMigrations(): Array<Migration> = arrayOf(
     MIGRATION_46_47,
     MIGRATION_47_48,
     MIGRATION_48_49,
+    MIGRATION_49_50,
 )
 
 val MIGRATION_1_2 =
@@ -1083,6 +1095,15 @@ val MIGRATION_44_45 = object : Migration(44, 45) {
             db.execSQL("ALTER TABLE `playlist` ADD COLUMN `isLocal` INTEGER NOT NULL DEFAULT 0")
             Timber.tag("MIGRATION_44_45").i("Added missing isLocal column to playlist")
         }
+    }
+}
+
+val MIGRATION_49_50 = object : Migration(49, 50) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `listening_session` (`id` TEXT NOT NULL, `name` TEXT, `title` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `lastAccessedAt` INTEGER NOT NULL, `currentEntryId` INTEGER, `positionMs` INTEGER NOT NULL DEFAULT 0, `shuffleEnabled` INTEGER NOT NULL DEFAULT 0, `repeatMode` INTEGER NOT NULL DEFAULT 0, `preShuffled` INTEGER NOT NULL DEFAULT 0, `sourceSize` INTEGER NOT NULL DEFAULT 0, `sourceKind` TEXT, `sourceId` TEXT, `sourcePage` TEXT, `pinned` INTEGER NOT NULL DEFAULT 0, `active` INTEGER NOT NULL DEFAULT 0, `spare` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `listening_session_song` (`mediaId` TEXT NOT NULL, `title` TEXT NOT NULL, `artists` TEXT NOT NULL, `duration` INTEGER NOT NULL, `thumbnailUrl` TEXT, `albumId` TEXT, `albumTitle` TEXT, `setVideoId` TEXT, `musicVideoType` TEXT, `explicit` INTEGER NOT NULL DEFAULT 0, `isrc` TEXT, PRIMARY KEY(`mediaId`))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `listening_session_entry` (`sessionId` TEXT NOT NULL, `entryId` INTEGER NOT NULL, `mediaId` TEXT NOT NULL, `queuePosition` INTEGER NOT NULL, `playPosition` INTEGER, `autoplay` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`sessionId`, `entryId`), FOREIGN KEY(`sessionId`) REFERENCES `listening_session`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`mediaId`) REFERENCES `listening_session_song`(`mediaId`) ON UPDATE NO ACTION ON DELETE NO ACTION )")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_listening_session_entry_mediaId` ON `listening_session_entry` (`mediaId`)")
     }
 }
 

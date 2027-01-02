@@ -2,23 +2,16 @@ package com.shiny.music.ui.liquid.screens
 
 import com.shiny.music.models.toMediaMetadata
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -29,7 +22,6 @@ import com.shiny.music.R
 import com.shiny.music.db.entities.Album
 import com.shiny.music.playback.queues.LocalAlbumRadio
 import com.shiny.music.ui.component.LocalMenuState
-import com.shiny.music.ui.liquid.ActivityIndicator
 import com.shiny.music.ui.liquid.GlassIconButton
 import com.shiny.music.ui.liquid.GlassKind
 import com.shiny.music.ui.liquid.MediaTile
@@ -38,7 +30,6 @@ import com.shiny.music.ui.liquid.SectionHeader
 import com.shiny.music.ui.liquid.Shelf
 import com.shiny.music.ui.liquid.SongRow
 import com.shiny.music.ui.liquid.rememberLiquidActions
-import com.shiny.music.ui.liquid.statusBarHeight
 import com.shiny.music.ui.liquid.subtitleText
 import com.shiny.music.ui.menu.AlbumMenu
 import com.shiny.music.ui.utils.resize
@@ -71,19 +62,7 @@ fun LiquidAlbumScreen(
         return
     }
     if (album == null) {
-        Box(Modifier.fillMaxSize().background(Color(0xFF0E0F13))) {
-            ActivityIndicator(color = Color.White.copy(alpha = 0.7f), modifier = Modifier.align(Alignment.Center))
-            GlassIconButton(
-                icon = Icons.Rounded.ChevronLeft,
-                onClick = { navController.navigateUp() },
-                iconSize = 28.dp,
-                tint = Color.White,
-                kind = GlassKind.Clear,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(top = statusBarHeight() + 4.dp, start = 14.dp),
-            )
-        }
+        LiquidLoadingPage { navController.navigateUp() }
         return
     }
 
@@ -102,8 +81,9 @@ fun LiquidAlbumScreen(
         subtitle = artistNames,
         onSubtitleClick = album.artists.firstOrNull()?.let { artist -> { navController.navigate("artist/${artist.id}") } },
         meta = listOfNotNull(kind, album.album.year?.toString()).joinToString(" · "),
-        artwork = album.album.thumbnailUrl?.resize(1080, 1080),
-        toneSource = album.album.thumbnailUrl?.resize(544, 544),
+        artwork = (album.album.thumbnailUrl ?: peek?.artwork)?.resize(1080, 1080),
+        previewArtwork = peek?.artwork?.resize(1080, 1080),
+        toneSource = (album.album.thumbnailUrl ?: peek?.artwork)?.resize(544, 544),
         description = description,
         onBack = { navController.navigateUp() },
         onPlay = {
@@ -128,7 +108,7 @@ fun LiquidAlbumScreen(
             GlassIconButton(
                 icon = Icons.Rounded.MoreHoriz,
                 onClick = {
-                    menuState.show {
+                    menuState.showFloating {
                         AlbumMenu(
                             originalAlbum = Album(album.album, album.artists),
                             navController = navController,
@@ -166,7 +146,7 @@ fun LiquidAlbumScreen(
                 titleColor = ink.primary,
                 subtitleColor = ink.secondary,
                 separatorColor = ink.separator,
-                accent = ink.primary,
+                accent = ink.action,
                 showSeparator = index != songs.lastIndex,
             )
         }

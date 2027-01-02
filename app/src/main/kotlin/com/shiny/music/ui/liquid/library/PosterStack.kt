@@ -105,6 +105,8 @@ import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.NavBarHeight
 import com.shiny.music.ui.liquid.PageMargin
 import com.shiny.music.ui.liquid.cachedArtworkTones
+import com.shiny.music.ui.liquid.artworkPalette
+import com.shiny.music.ui.liquid.artworkMotion
 import com.shiny.music.ui.liquid.customize.CustomizeLook
 import com.shiny.music.ui.liquid.liquidBottomPadding
 import com.shiny.music.ui.liquid.loadArtworkTones
@@ -261,9 +263,14 @@ private fun Poster(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val tones by produceState(artwork?.let(::cachedArtworkTones), artwork) {
-        if (value == null && artwork != null) value = loadArtworkTones(context, artwork)
+        value = artwork?.let { cachedArtworkTones(it) ?: loadArtworkTones(context, it) }
     }
-    val fill = animateColorAsState(posterFill(tones), tween(420), label = "posterFill")
+    val colors = Liquid.colors
+    val target = remember(tones, colors) {
+        tones?.let { posterFill(colors.artworkPalette(it).tones) }
+            ?: if (!colors.themed) posterFill(null) else if (colors.isDark) colors.tertiaryBackground else Color.DarkGray
+    }
+    val fill = animateColorAsState(target, if (artworkMotion()) tween(420) else androidx.compose.animation.core.snap(), label = "posterFill")
     Box(modifier) {
         com.shiny.music.ui.liquid.customize.SongSwipeBox(song = swipe, modifier = Modifier.fillMaxSize()) {
             Box(
@@ -412,8 +419,8 @@ private fun AmbientWash(artworkOf: () -> String?) {
     val tones by produceState(artwork?.let(::cachedArtworkTones), artwork) {
         if (artwork != null) value = cachedArtworkTones(artwork) ?: loadArtworkTones(context, artwork)
     }
-    val target = tones?.let { lerp(colors.background, posterFill(it), if (colors.isDark) 0.3f else 0.12f) } ?: colors.background
-    val wash = animateColorAsState(target, tween(600), label = "stackWash")
+    val target = tones?.let { lerp(colors.background, posterFill(colors.artworkPalette(it).tones), if (colors.isDark) 0.3f else 0.12f) } ?: colors.background
+    val wash = animateColorAsState(target, if (artworkMotion()) tween(420) else androidx.compose.animation.core.snap(), label = "stackWash")
     var cachedWash by remember { mutableStateOf(Color.Unspecified) }
     var cachedH by remember { mutableFloatStateOf(-1f) }
     var cachedBrush by remember { mutableStateOf<Brush?>(null) }

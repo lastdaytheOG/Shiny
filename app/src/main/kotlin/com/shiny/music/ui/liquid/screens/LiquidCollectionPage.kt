@@ -107,9 +107,18 @@ data class CollectionInk(
     val tertiary: Color = Color.White.copy(alpha = 0.42f),
     val separator: Color = Color.White.copy(alpha = 0.16f),
     val fill: Color = Color.White.copy(alpha = 0.14f),
+    val action: Color = Color.White,
+    val edge: Color = Color.Black,
 )
 
 val DefaultCollectionInk = CollectionInk()
+
+internal fun com.shiny.music.ui.liquid.ArtworkPalette.collectionInk() =
+    CollectionInk(title, metadata, title.copy(alpha = .58f), rule, fill, action, tones.edge)
+
+@Composable
+internal fun collectionInk(palette: com.shiny.music.ui.liquid.ArtworkPalette) =
+    if (Liquid.colors.themed) palette.collectionInk() else DefaultCollectionInk.copy(edge = palette.tones.edge)
 
 /**
  * An album or playlist, laid out as the Music app lays them out: the cover centred high
@@ -129,6 +138,7 @@ fun LiquidCollectionPage(
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
     modifier: Modifier = Modifier,
+    previewArtwork: String? = null,
     collage: List<String>? = null,
     placeholder: ImageVector? = null,
     placeholderTint: Color? = null,
@@ -136,6 +146,7 @@ fun LiquidCollectionPage(
     onSubtitleClick: (() -> Unit)? = null,
     playEnabled: Boolean = true,
     listState: LazyListState = rememberLazyListState(),
+    playlistNav: androidx.navigation.NavController? = null,
     headerExtra: (@Composable () -> Unit)? = null,
     onSmartShuffle: (() -> Unit)? = null,
     topActions: @Composable RowScope.(CollectionInk) -> Unit = {},
@@ -143,7 +154,7 @@ fun LiquidCollectionPage(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val tones = rememberArtworkTones(
+    val raw = rememberArtworkTones(
         toneSource,
         ArtworkTones(
             deep = placeholderTint ?: Color(0xFF0E0F13),
@@ -152,9 +163,11 @@ fun LiquidCollectionPage(
             isMonochrome = placeholderTint == null,
         ),
     )
-    val pageColor = tones.deep
-    val ink = DefaultCollectionInk
+    val palette = com.shiny.music.ui.liquid.rememberArtworkPalette(raw)
+    val tones = palette.tones
+    val ink = collectionInk(palette)
 
+    val pageColor = tones.deep
     DisposableEffect(Unit) {
         val window = (context as? android.app.Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
@@ -174,6 +187,11 @@ fun LiquidCollectionPage(
     )
     val flowCover = style == com.shiny.music.ui.liquid.customize.PlaylistStyle.Flow && (artwork != null || !collage.isNullOrEmpty())
     val minimal = style == com.shiny.music.ui.liquid.customize.PlaylistStyle.Minimal
+    val motion = rememberPlaylistMotion(playlistNav, listState, minimal)
+    if (motion != null) {
+        motion.barBottom = with(density) { (topInset + 46.dp).toPx() }
+        motion.blendDistance = with(density) { 30.dp.toPx() }
+    }
     val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
 
     Box(
@@ -181,68 +199,71 @@ fun LiquidCollectionPage(
             .fillMaxSize()
             .background(pageColor)
     ) {
-        if (!flowCover) CollectionGlow(
-            tones = tones,
-            pageColor = pageColor,
-            minimal = minimal,
-            scrolled = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else null },
-        )
+        CompositionLocalProvider(LocalPlaylistMotion provides motion) {
+            if (!flowCover) CollectionGlow(
+                tones = tones,
+                pageColor = pageColor,
+                minimal = minimal,
+                scrolled = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else null },
+            )
 
-        CompositionLocalProvider(LocalLiquidBackdrop provides null) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .layerBackdrop(pageBackdrop),
-                contentPadding = PaddingValues(bottom = liquidBottomPadding()),
-            ) {
-                item(key = "collection_header") {
-                    if (flowCover) {
-                        FlowHeader(
+            CompositionLocalProvider(LocalLiquidBackdrop provides null) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(pageBackdrop),
+                    contentPadding = PaddingValues(bottom = liquidBottomPadding()),
+                ) {
+                    item(key = "collection_header") {
+                        if (flowCover) {
+                            FlowHeader(
+                                title = title,
+                                subtitle = subtitle,
+                                meta = meta,
+                                artwork = artwork,
+                                previewArtwork = previewArtwork,
+                                collage = collage,
+                                placeholder = placeholder,
+                                description = description,
+                                pageColor = pageColor,
+                                onSubtitleClick = onSubtitleClick,
+                                playEnabled = playEnabled,
+                                onPlay = onPlay,
+                                onShuffle = onShuffle,
+                                onSmartShuffle = onSmartShuffle,
+                                ink = ink,
+                                extra = headerExtra,
+                                scrollOffset = {
+                                    if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0
+                                },
+                            )
+                            return@item
+                        }
+                        CollectionHeader(
                             title = title,
                             subtitle = subtitle,
                             meta = meta,
                             artwork = artwork,
+                            previewArtwork = previewArtwork,
                             collage = collage,
                             placeholder = placeholder,
                             description = description,
-                            pageColor = pageColor,
                             onSubtitleClick = onSubtitleClick,
                             playEnabled = playEnabled,
                             onPlay = onPlay,
                             onShuffle = onShuffle,
                             onSmartShuffle = onSmartShuffle,
+                            topInset = topInset,
                             ink = ink,
                             extra = headerExtra,
-                            scrollOffset = {
-                                if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0
-                            },
+                            showCover = !minimal,
                         )
-                        return@item
                     }
-                    CollectionHeader(
-                        title = title,
-                        subtitle = subtitle,
-                        meta = meta,
-                        artwork = artwork,
-                        collage = collage,
-                        placeholder = placeholder,
-                        description = description,
-                        onSubtitleClick = onSubtitleClick,
-                        playEnabled = playEnabled,
-                        onPlay = onPlay,
-                        onShuffle = onShuffle,
-                        onSmartShuffle = onSmartShuffle,
-                        topInset = topInset,
-                        ink = ink,
-                        extra = headerExtra,
-                        showCover = !minimal,
-                    )
+                    content(ink)
                 }
-                content(ink)
             }
         }
-
         val headerPx = with(density) {
             when {
                 flowCover -> screenWidth.toPx() + 40.dp.toPx()
@@ -258,7 +279,8 @@ fun LiquidCollectionPage(
             onBack = onBack,
             contentColor = ink.primary,
             titleAlpha = {
-                if (listState.firstVisibleItemIndex > 0) 1f
+                if (motion?.enabled == true) motion.collapse
+                else if (listState.firstVisibleItemIndex > 0) 1f
                 else ((listState.firstVisibleItemScrollOffset - headerPx * 0.7f) / (headerPx * 0.15f)).coerceIn(0f, 1f)
             },
             actions = { topActions(ink) },
@@ -298,6 +320,7 @@ private fun CollectionGlow(tones: ArtworkTones, pageColor: Color, minimal: Boole
         Modifier
             .fillMaxWidth()
             .height(if (minimal) 440.dp else 580.dp)
+            .playlistReveal()
             .graphicsLayer {
                 val offset = scrolled() ?: size.height
                 translationY = -offset * 0.5f
@@ -355,6 +378,7 @@ private fun CollectionHeader(
     subtitle: String?,
     meta: String?,
     artwork: Any?,
+    previewArtwork: String?,
     collage: List<String>?,
     placeholder: ImageVector?,
     description: String?,
@@ -377,12 +401,14 @@ private fun CollectionHeader(
                 .fillMaxWidth()
                 .padding(top = topInset + 66.dp),
         ) {
+            val motionCollage = LocalPlaylistMotion.current != null && artwork == null && (collage?.size ?: 0) >= 4
             val coverShape = RoundedCornerShape(20.dp).withCoverRounding()
             if (showCover) Box(
                 Modifier
                     .align(Alignment.CenterHorizontally)
                     .size(coverSize)
-                    .albumFlightTarget(coverShape, exact = true)
+                    .playlistCover()
+                    .albumFlightTarget(coverShape, exact = !motionCollage)
                     .shadow(28.dp, coverShape, ambientColor = Color.Black, spotColor = Color.Black)
                     .clip(coverShape),
             ) {
@@ -390,7 +416,8 @@ private fun CollectionHeader(
                     CollageCover(collage.take(4), Modifier.fillMaxSize())
                 } else {
                     Artwork(
-                        model = artwork ?: collage?.firstOrNull(),
+                        model = artwork ?: previewArtwork ?: collage?.firstOrNull(),
+                        fallbackModel = previewArtwork,
                         shape = coverShape,
                         scaleCorners = false,
                         placeholder = placeholder ?: androidx.compose.material.icons.Icons.Rounded.PlayArrow,
@@ -409,7 +436,7 @@ private fun CollectionHeader(
                 textAlign = align,
                 maxLines = if (showCover) 2 else 3,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = HeaderInset),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = HeaderInset).playlistReveal(.12f, 9, title = true),
             )
             if (!subtitle.isNullOrBlank()) {
                 val interaction = remember { MutableInteractionSource() }
@@ -423,7 +450,7 @@ private fun CollectionHeader(
                     textAlign = align,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
+                    modifier = Modifier.playlistReveal(.18f, 8)
                         .fillMaxWidth()
                         .padding(horizontal = HeaderInset, vertical = 3.dp)
                         .then(
@@ -444,11 +471,11 @@ private fun CollectionHeader(
                     fontWeight = FontWeight.Medium,
                     textAlign = align,
                     maxLines = 1,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = HeaderInset, vertical = 3.dp),
+                    modifier = Modifier.playlistReveal(.18f, 8).fillMaxWidth().padding(horizontal = HeaderInset, vertical = 3.dp),
                 )
             }
             Spacer(Modifier.height(16.dp))
-            CollectionActions(onPlay, onShuffle, onSmartShuffle, playEnabled)
+            CollectionActions(ink, onPlay, onShuffle, onSmartShuffle, playEnabled)
             extra?.invoke()
             if (!description.isNullOrBlank()) {
                 val interaction = remember { MutableInteractionSource() }
@@ -477,6 +504,7 @@ private fun FlowHeader(
     subtitle: String?,
     meta: String?,
     artwork: Any?,
+    previewArtwork: String?,
     collage: List<String>?,
     placeholder: ImageVector?,
     description: String?,
@@ -492,6 +520,7 @@ private fun FlowHeader(
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val widthPx = with(LocalDensity.current) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.roundToPx() }
+    val motion = LocalPlaylistMotion.current
     val sharp = remember(artwork, widthPx) { (artwork as? String)?.resize(widthPx, widthPx) ?: artwork }
     Column(Modifier.fillMaxWidth()) {
         Box(
@@ -503,16 +532,22 @@ private fun FlowHeader(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val y = scrollOffset().toFloat()
+                        val y = if (motion?.enabled == false) 0f else scrollOffset().toFloat()
+                        if (motion?.enabled == true) {
+                            val t = playlistProgress(y, 0f, size.height.coerceAtLeast(1f))
+                            scaleX = 1.035f - t * .035f
+                            scaleY = scaleX
+                        }
                         translationY = y * 0.45f
                         alpha = (1f - y / size.height).coerceIn(0f, 1f)
                     },
             ) {
                 if (!collage.isNullOrEmpty() && collage.size >= 4 && artwork == null) {
-                    CollageCover(collage.take(4), Modifier.fillMaxSize())
+                    CollageCover(collage.take(4), Modifier.fillMaxSize().albumFlightTarget(RectangleShape, exact = false))
                 } else {
                     Artwork(
-                        model = sharp ?: collage?.firstOrNull(),
+                        model = sharp ?: previewArtwork ?: collage?.firstOrNull(),
+                        fallbackModel = previewArtwork,
                         shape = RoundedCornerShape(0.dp),
                         hairline = false,
                         scaleCorners = false,
@@ -528,7 +563,8 @@ private fun FlowHeader(
                                 0f to Color.Black.copy(alpha = 0.5f),
                                 0.22f to Color.Transparent,
                                 0.5f to Color.Transparent,
-                                0.86f to pageColor.copy(alpha = 0.86f),
+                                0.72f to ink.edge.copy(alpha = .68f),
+                                0.86f to pageColor.copy(alpha = 0.90f),
                                 1f to pageColor,
                             )
                         )
@@ -543,6 +579,7 @@ private fun FlowHeader(
                 Text(
                     text = title,
                     color = ink.primary,
+                    modifier = Modifier.playlistReveal(.12f, 9, title = true),
                     fontSize = 34.sp,
                     lineHeight = 38.sp,
                     fontWeight = FontWeight.Bold,
@@ -561,7 +598,7 @@ private fun FlowHeader(
                         letterSpacing = (-0.3).sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
+                        modifier = Modifier.playlistReveal(.18f, 8)
                             .padding(vertical = 3.dp)
                             .then(
                                 if (onSubtitleClick != null) {
@@ -580,13 +617,13 @@ private fun FlowHeader(
                         lineHeight = 17.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
-                        modifier = Modifier.padding(vertical = 2.dp),
+                        modifier = Modifier.playlistReveal(.18f, 8).padding(vertical = 2.dp),
                     )
                 }
             }
         }
         Spacer(Modifier.height(14.dp))
-        CollectionActions(onPlay, onShuffle, onSmartShuffle, playEnabled)
+        CollectionActions(ink, onPlay, onShuffle, onSmartShuffle, playEnabled)
         extra?.invoke()
         if (!description.isNullOrBlank()) {
             val interaction = remember { MutableInteractionSource() }
@@ -608,37 +645,45 @@ private fun FlowHeader(
 }
 
 @Composable
-private fun CollectionActions(onPlay: () -> Unit, onShuffle: () -> Unit, onSmartShuffle: (() -> Unit)?, enabled: Boolean) {
+private fun CollectionActions(ink: CollectionInk, onPlay: () -> Unit, onShuffle: () -> Unit, onSmartShuffle: (() -> Unit)?, enabled: Boolean) {
     val scope = rememberCoroutineScope()
     val spin = remember { Animatable(0f) }
+    val touch = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val motion = LocalPlaylistMotion.current
+    fun tick() {
+        if (motion?.enabled == true) touch.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick)
+    }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = HeaderInset),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = HeaderInset).playlistReveal(.26f, 12),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CollectionButton(stringResource(R.string.liquid_play), Icons.Rounded.PlayArrow, onPlay, enabled, filled = true, Modifier.weight(1f))
+        CollectionButton(ink, stringResource(R.string.liquid_play), Icons.Rounded.PlayArrow, { onPlay(); tick() }, enabled, filled = true, Modifier.weight(1f))
         CollectionButton(
+            ink = ink,
             text = stringResource(R.string.liquid_shuffle),
             icon = Icons.Rounded.Shuffle,
             onClick = {
-                scope.launch {
+                if (motion?.enabled != false) scope.launch {
                     spin.snapTo(0f)
                     spin.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 260f))
                 }
                 onShuffle()
+                tick()
             },
             enabled = enabled,
             filled = false,
             modifier = Modifier.weight(1f),
             turn = { spin.value * 360f },
         )
-        if (onSmartShuffle != null) SmartShuffleButton(onClick = onSmartShuffle, enabled = enabled)
+        if (onSmartShuffle != null) SmartShuffleButton(ink, onClick = { onSmartShuffle(); tick() }, enabled = enabled)
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CollectionButton(
+    ink: CollectionInk,
     text: String,
     icon: ImageVector,
     onClick: () -> Unit,
@@ -649,13 +694,13 @@ private fun CollectionButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val press = rememberGlassPress(interaction)
-    val fg = if (filled) Color.Black else Color.White
+    val fg = if (filled) Color.Black else ink.primary
     Row(
         modifier = modifier
             .height(ActionHeight)
             .glassPressScale(press, -0.04f)
             .clip(CircleShape)
-            .background(if (filled) Color.White else ActionFill)
+            .background(if (filled) ink.action else ink.fill)
             .combinedClickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f },
@@ -669,7 +714,7 @@ private fun CollectionButton(
 }
 
 private val ActionHeight = 48.dp
-private val ActionFill = Color.White.copy(alpha = 0.16f)
+
 private val HeaderInset = PageMargin
 
 /**
@@ -678,10 +723,11 @@ private val HeaderInset = PageMargin
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SmartShuffleButton(onClick: () -> Unit, enabled: Boolean) {
+private fun SmartShuffleButton(ink: CollectionInk, onClick: () -> Unit, enabled: Boolean) {
     val context = LocalContext.current
     val interaction = remember { MutableInteractionSource() }
     val press = rememberGlassPress(interaction)
+    // Keep vector paths stable throughout the artwork fade.
     val glyph = remember { smartShuffleGlyph(Color.White) }
     val label = stringResource(R.string.liquid_smart_shuffle)
     val explanation = stringResource(R.string.liquid_smart_shuffle_subtitle)
@@ -690,7 +736,7 @@ private fun SmartShuffleButton(onClick: () -> Unit, enabled: Boolean) {
             .size(ActionHeight)
             .glassPressScale(press, -0.08f)
             .clip(CircleShape)
-            .background(ActionFill)
+            .background(ink.fill)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
@@ -720,24 +766,26 @@ internal fun CollectionPagePreview(
     artwork: String?,
     songs: List<MediaMetadata>,
 ) {
-    val tones = rememberArtworkTones(
+    val raw = rememberArtworkTones(
         artwork?.resize(544, 544),
         ArtworkTones(deep = Color(0xFF0E0F13), vivid = Color(0xFF282C36), accent = Color(0xFF3A3F4E), isMonochrome = true),
     )
-    val ink = DefaultCollectionInk
+    val palette = com.shiny.music.ui.liquid.rememberArtworkPalette(raw)
+    val tones = palette.tones
+    val ink = collectionInk(palette)
     val minimal = style == PlaylistStyle.Minimal
     Box(Modifier.fillMaxSize().background(tones.deep)) {
         if (style != PlaylistStyle.Flow) CollectionGlow(tones, tones.deep, minimal) { 0f }
         Column(Modifier.fillMaxSize().wrapContentHeight(Alignment.Top, unbounded = true)) {
             if (style == PlaylistStyle.Flow) {
                 FlowHeader(
-                    title = title, subtitle = subtitle, meta = meta, artwork = artwork, collage = null, placeholder = null,
+                    title = title, subtitle = subtitle, meta = meta, artwork = artwork, previewArtwork = null, collage = null, placeholder = null,
                     description = null, pageColor = tones.deep, onSubtitleClick = null, playEnabled = true,
                     onPlay = {}, onShuffle = {}, onSmartShuffle = {}, ink = ink, extra = null, scrollOffset = { 0 },
                 )
             } else {
                 CollectionHeader(
-                    title = title, subtitle = subtitle, meta = meta, artwork = artwork, collage = null, placeholder = null,
+                    title = title, subtitle = subtitle, meta = meta, artwork = artwork, previewArtwork = null, collage = null, placeholder = null,
                     description = null, onSubtitleClick = null, playEnabled = true, onPlay = {}, onShuffle = {},
                     onSmartShuffle = {}, topInset = 24.dp, ink = ink, extra = null, showCover = !minimal,
                 )
@@ -812,17 +860,17 @@ fun LiquidLoadingPage(onBack: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Liquid.colors.raised(Color(0xFF232327)))
+            .background(if (Liquid.colors.themed) Liquid.colors.background else Color(0xFF232327))
     ) {
         com.shiny.music.ui.liquid.ActivityIndicator(
-            color = Color.White.copy(alpha = 0.7f),
+            color = if (Liquid.colors.themed) Liquid.colors.secondaryLabel else Color.White.copy(alpha = 0.7f),
             modifier = Modifier.align(Alignment.Center),
         )
         com.shiny.music.ui.liquid.GlassIconButton(
             icon = androidx.compose.material.icons.Icons.Rounded.ChevronLeft,
             onClick = onBack,
             iconSize = 28.dp,
-            tint = Color.White,
+            tint = if (Liquid.colors.themed) Liquid.colors.label else Color.White,
             kind = com.shiny.music.ui.liquid.GlassKind.Clear,
             modifier = Modifier
                 .align(Alignment.TopStart)

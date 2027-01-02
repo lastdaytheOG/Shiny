@@ -93,6 +93,10 @@ internal class SwitchTries(private val limit: Int = 3) {
 
     fun spent(id: String) = song == id && used >= limit
 
+    fun reset() {
+        used = 0
+    }
+
     fun failed(id: String, cost: Int = 1): Boolean {
         if (song != id) used = 0
         song = id

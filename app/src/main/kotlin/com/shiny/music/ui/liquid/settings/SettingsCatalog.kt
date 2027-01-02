@@ -30,6 +30,8 @@ fun settingsCatalog(): List<SettingsEntry> = listOf(
     SettingsEntry("Never queue the same song twice", "Playback", "settings/player", "duplicate queue"),
     SettingsEntry("Line up similar music", "Playback", "settings/player", "autoplay similar radio"),
     SettingsEntry("Stop adding songs on Repeat All", "Playback", "settings/player", "repeat load more"),
+    SettingsEntry("Saved sessions", "Playback", "settings/player", "listening sessions queue tabs limit"),
+    SettingsEntry("Preview length", "Playback", "settings/player", "song preview seconds listen"),
     SettingsEntry("Skip tracks that fail", "Playback", "settings/player", "error skip"),
     SettingsEntry("Stop when Shiny is swiped away", "Playback", "settings/player", "task clear close recents"),
     SettingsEntry("Audio", "Audio", "settings/audio", "audio eq equaliser equalizer sound effects crossfade transition"),
@@ -57,8 +59,8 @@ fun settingsCatalog(): List<SettingsEntry> = listOf(
     // Customise
     SettingsEntry("Customise", "Customise", "settings/customize", "customize customise personalise cover rounding animation gestures swipe player bars"),
     SettingsEntry("Themes", "Customise", "settings/customize", "theme themes amoled black liquid glass minimal futuristic custom colours background accent"),
-    SettingsEntry("Home styles", "Customise", "settings/customize", "home styles minimal poster hop in showcase quick play shortcuts"),
-    SettingsEntry("Home screen", "Customise", "settings/customize", "home screen sections shelves rows show hide choose what appears because you like more like because you listen to new from your artists try something new history"),
+    SettingsEntry("Home styles", "Customise", "settings/customize", "home styles minimal hop in showcase quick play shortcuts"),
+    SettingsEntry("Home screen", "Customise", "settings/customize", "home screen sections shelves rows show hide choose what appears because you like more like because you listen to new from your artists rediscover your playlists drag reorder arrange try something new history"),
     SettingsEntry("Playlist styles", "Customise", "settings/customize", "playlist styles flow classic minimal header"),
     SettingsEntry("Player styles", "Customise", "settings/customize", "player styles shiny soft turntable poster timeline lyrics video bedside clock editor customize"),
     SettingsEntry("Song lists", "Customise", "settings/customize", "song lists songs recently added liked history downloaded stack carousel posters cards records spiral ribbon pills 3d pinch fan list rows"),
@@ -110,7 +112,7 @@ fun settingsCatalog(): List<SettingsEntry> = listOf(
     SettingsEntry("Artists you love", "Recommendations", "settings/recommendations/artists", "pick choose favourite onboarding"),
     SettingsEntry("How it's doing", "Recommendations", "settings/recommendations/quality", "metrics diagnostics skip rate"),
     SettingsEntry("Pinned shelf", "Library & Home", "settings/library", "home speed dial pinned"),
-    SettingsEntry("Charts", "Library & Home", "settings/library/charts", "home charts country region location top 100 global youtube"),
+    SettingsEntry("Charts", "Library & Home", "settings/library/charts", "home charts country region location top 100 global youtube trends"),
     SettingsEntry("Global chart too", "Library & Home", "settings/library/charts", "home charts global worldwide"),
     SettingsEntry("Top list length", "Library & Home", "settings/library", "my top songs count"),
     SettingsEntry("Grid size", "Library & Home", "settings/library", "grid tiles large small"),
@@ -205,9 +207,18 @@ fun settingsCatalog(): List<SettingsEntry> = listOf(
 fun List<SettingsEntry>.search(query: String): List<SettingsEntry> {
     val q = query.trim().lowercase()
     if (q.isEmpty()) return emptyList()
-    return filter {
-        it.title.lowercase().contains(q) ||
-            it.page.lowercase().contains(q) ||
-            it.keywords.contains(q)
-    }
+    val terms = q.split(Regex("\\s+"))
+    return mapNotNull { entry ->
+        val title = entry.title.lowercase()
+        val words = "$title " + entry.page.lowercase() + " " + entry.keywords.lowercase()
+        if (!terms.all { it in words }) return@mapNotNull null
+        val rank = when {
+            title == q -> 0
+            title.startsWith(q) -> 1
+            q in title -> 2
+            terms.all { it in title } -> 3
+            else -> 4
+        }
+        entry to rank
+    }.sortedBy { it.second }.map { it.first }
 }

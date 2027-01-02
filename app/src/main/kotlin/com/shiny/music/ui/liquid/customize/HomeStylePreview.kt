@@ -58,7 +58,7 @@ internal fun HomeStylePreview(style: HomeStyle, tracks: List<MediaMetadata>, her
     val sections = HomeLayoutPrefs.topOrder(order, style).filter { it.shownWith(changed, style) }
     val track = tracks.first()
     val colors = Liquid.colors
-    val hero = style == HomeStyle.Hero || style == HomeStyle.Poster
+    val hero = style == HomeStyle.Hero
     BoxWithConstraints(Modifier.fillMaxSize().pageGround(colors.background)) {
         val heroHeight = maxHeight * heroFraction
         Column(Modifier.fillMaxSize().wrapContentHeight(align = Alignment.Top, unbounded = true)) {
@@ -71,16 +71,17 @@ internal fun HomeStylePreview(style: HomeStyle, tracks: List<MediaMetadata>, her
                             val card = remember(track, label) {
                                 HeroCard(
                                     key = track.id, label = label, labelCover = null, labelName = null, roundCover = false,
-                                    title = listOf(homeTitle(track.title), homeByline(track.artistLine())).filter { it.isNotBlank() }.joinToString(" \u00b7 "),
+                                    title = homeTitle(track.title),
+                                    byline = homeByline(track.artistLine()),
                                     art = track.thumbnailUrl?.resize(800, 800), mediaId = track.id, play = {},
                                 )
                             }
                             Box(Modifier.fillMaxWidth().height(heroHeight).then(if (colors.scene != null) Modifier else Modifier.hideSeam(colors.background))) {
-                                HeroArtSlide(card, playing = false, immersive = style == HomeStyle.Hero, motionAllowed = false, onPlay = {})
+                                HeroArtSlide(card, playing = false, motionAllowed = false, onPlay = {})
                             }
                         } else {
-                            CompactTop(track.thumbnailUrl) {
-                                HomeSectionTitle(style.title)
+                            CompactTop(track.thumbnailUrl, minimal = style == HomeStyle.HopIn) {
+                                HomeSectionTitle(style.title, topHeading = true)
                                 if (style == HomeStyle.ListenNow) PreviewTrackGrid(tracks)
                                 else PreviewShortcuts(order.filter { it.shownWith(changed, style) }, tracks)
                             }
@@ -99,7 +100,8 @@ internal fun HomeStylePreview(style: HomeStyle, tracks: List<MediaMetadata>, her
                                         artwork = song.thumbnailUrl?.resize(360, 360), onClick = {},
                                         width = when (part) {
                                             HomePart.LikedSongs, HomePart.RecentlyAdded, HomePart.OnDevice, HomePart.Downloads -> LibraryCoverSize
-                                            HomePart.Playlists -> PlaylistCoverSize
+                                            HomePart.RecentlyPlayed, HomePart.DontForget -> RecentlyPlayedCoverSize
+                                            HomePart.Playlists, HomePart.NewFromArtists -> PlaylistCoverSize
                                             HomePart.Picks -> 184.dp
                                             else -> HomeCardSize
                                         },
@@ -113,11 +115,11 @@ internal fun HomeStylePreview(style: HomeStyle, tracks: List<MediaMetadata>, her
             }
         }
         Row(
-            Modifier.fillMaxWidth().padding(top = statusBarHeight() + 14.dp, start = HomeInset - 8.dp, end = 30.dp),
+            Modifier.fillMaxWidth().padding(top = statusBarHeight() + 14.dp, start = (if (style == HomeStyle.Hero) HomeHeroInset else HomeInset) - 8.dp, end = if (style == HomeStyle.Hero) 30.dp else HomeInset),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(painterResource(R.drawable.ic_launcher_nobg), null, tint = if (hero) Color.White else colors.label,
+            Icon(painterResource(R.drawable.ic_launcher_nobg), null, tint = if (style == HomeStyle.Hero) Color.White else colors.label,
                 modifier = Modifier.size(34.dp))
             AccountAvatar(null) {}
         }

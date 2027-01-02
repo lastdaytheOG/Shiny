@@ -73,7 +73,7 @@ internal sealed interface ExtensionPreview {
 internal fun normalizeExtensionUrl(raw: String, allowInsecureLocal: Boolean = false): HttpUrl? {
     val trimmed = raw.replace(Regex("[\\r\\n]+"), "").trim()
     if (trimmed.isEmpty()) return null
-    val parsed = trimmed.toHttpUrlOrNull() ?: return null
+    val parsed = extensionLocation(trimmed) ?: return null
     if (parsed.username.isNotBlank() || parsed.password.isNotBlank() || parsed.fragment != null) return null
     val schemeAllowed = parsed.isHttps || (allowInsecureLocal && parsed.scheme == "http" && parsed.isPrivateLocalHost())
     if (!schemeAllowed) return null
@@ -117,7 +117,8 @@ internal fun parseJsModulePack(
         val isModule = obj.string("type").equals("MODULE", true) ||
             download.substringBefore('?').substringBefore('#').endsWith(".js", true)
         if (!isModule) return@mapNotNull null
-        val resolved = manifestUrl.resolve(download) ?: return@mapNotNull null
+        val resolved = manifestUrl.resolve(download)?.let { normalizeExtensionUrl(it.toString(), allowInsecureLocal) }
+            ?: return@mapNotNull null
         val noCreds = resolved.username.isEmpty() && resolved.password.isEmpty()
         val allowed = noCreds && (resolved.isHttps || (allowInsecureLocal && resolved.scheme == "http" && resolved.isPrivateLocalHost()))
         if (!allowed) return@mapNotNull null
@@ -138,6 +139,7 @@ internal fun parseJsModulePack(
             when (it.lowercase()) {
                 "hi-res", "hires", "hi res" -> "Hi-Res"
                 "lossless" -> "Lossless"
+                "isrc" -> "isrc"
                 else -> null
             }
         }.distinct()
@@ -176,7 +178,8 @@ internal suspend fun inspectExtensionUrl(
             else "Enter a valid HTTPS manifest.json or .js module URL.",
         )
     val last = parsed.pathSegments.lastOrNull().orEmpty()
-    val headers = if (bearerToken.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer ${bearerToken.trim()}")
+    if (parsed.githubFile() && bearerToken.isNotBlank()) throw IOException("Use a public GitHub link without a token.")
+    val headers = if (bearerToken.isBlank() || parsed.githubFile()) emptyMap() else mapOf("Authorization" to "Bearer ${bearerToken.trim()}")
     if (last.endsWith(".js", ignoreCase = true)) {
         val code = FlacHttp.rawText(
             url = parsed,
@@ -185,7 +188,7 @@ internal suspend fun inspectExtensionUrl(
             allowInsecureLocal = allowInsecureLocal,
             proxy = proxy,
         )
-        if (!code.contains("searchTracks") && !code.contains("search")) {
+        if (code.trimStart().startsWith("<") || !code.contains("search", ignoreCase = true)) {
             throw IOException("JS module does not export searchTracks or search.")
         }
         val inferredName = last.removeSuffix(".js").replace(Regex("[-_]+"), " ")
@@ -207,7 +210,10 @@ internal suspend fun inspectExtensionUrl(
 
     val manifestUrl = normalizeAddonManifestUrl(parsed.toString(), allowInsecureLocal)
         ?: throw IOException("Enter a valid HTTPS manifest.json or .js module URL.")
-    val json = FlacHttp.json(
+    val json = if (manifestUrl.githubFile()) {
+        val text = FlacHttp.rawText(manifestUrl, maxBytes = 1024L * 1024L, proxy = proxy)
+        Json.parseToJsonElement(text.removePrefix("\uFEFF"))
+    } else FlacHttp.json(
         url = manifestUrl,
         headers = headers,
         origin = manifestUrl,
@@ -216,8 +222,14 @@ internal suspend fun inspectExtensionUrl(
     ) { manifestUrl.accepts(it, allowInsecureLocal) }
     val obj = json as? JsonObject ?: throw IOException("Manifest must be a JSON object.")
     parseJsModulePack(obj, manifestUrl, allowInsecureLocal)?.let { return it }
+    val endpoint = if (manifestUrl.githubFile()) {
+        val base = obj.string("baseUrl").ifBlank { obj.string("base_url") }.ifBlank { obj.string("endpoint") }
+        val api = normalizeAddonManifestUrl(base)
+        if (api == null || api.githubFile()) throw IOException("This file needs a hosted add-on API or a JavaScript module pack.")
+        api
+    } else manifestUrl
     return ExtensionPreview.HttpAddon(
-        manifestUrl = manifestUrl.toString(),
+        manifestUrl = endpoint.toString(),
         manifest = parseAddonManifest(obj, manifestUrl.host),
     )
 }
@@ -230,9 +242,9 @@ internal suspend fun downloadAndSaveJsModule(
     allowInsecureLocal: Boolean = false,
     proxy: SourceProxySpec? = null,
 ): String {
-    val url = entry.downloadUrl.toHttpUrlOrNull()
+    val url = normalizeExtensionUrl(entry.downloadUrl, allowInsecureLocal)
         ?: throw IOException("Invalid module script URL.")
-    val headers = if (bearerToken.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer ${bearerToken.trim()}")
+    val headers = if (bearerToken.isBlank() || url.githubFile()) emptyMap() else mapOf("Authorization" to "Bearer ${bearerToken.trim()}")
     val script = FlacHttp.rawText(
         url = url,
         maxBytes = 512L * 1024L,
@@ -240,7 +252,8 @@ internal suspend fun downloadAndSaveJsModule(
         allowInsecureLocal = allowInsecureLocal,
         proxy = proxy,
     )
-    if (script.isBlank()) throw IOException("Downloaded module script is empty.")
+    if (script.isBlank() || script.trimStart().startsWith("<") || !script.contains("search", ignoreCase = true))
+        throw IOException("Expected a Shiny-compatible JavaScript music module.")
     modulesDir.mkdirs()
     val target = jsModuleFile(modulesDir, sourceId)
     val tmp = File(modulesDir, "${target.name}.tmp")
@@ -426,6 +439,7 @@ internal object JsModuleSandbox {
     private const val MAX_REQUESTS_PER_CALL = 12
     private const val MAX_LANES = 3
     private val slots = Semaphore(MAX_LANES)
+    private val engineCount = Any()
     private val idleLanes = ConcurrentLinkedQueue<Lane>()
     private val hungScripts = ConcurrentHashMap.newKeySet<String>()
     private val runs = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -552,7 +566,7 @@ internal object JsModuleSandbox {
         val scriptId = sha256Hex(script)
         val completed = runDetached(scriptId, clampedMs) { jsDispatcher ->
             withContext(jsDispatcher) {
-                val qjs = QuickJs.create(jsDispatcher)
+                val qjs = synchronized(engineCount) { QuickJs.create(jsDispatcher) }
                 try {
                     qjs.memoryLimit = MAX_MEMORY_BYTES
                     qjs.maxStackSize = MAX_STACK_BYTES
@@ -625,7 +639,7 @@ internal object JsModuleSandbox {
                     true
                 } finally {
                     withContext(NonCancellable + jsDispatcher) {
-                        runCatching { qjs.close() }
+                        runCatching { synchronized(engineCount) { qjs.close() } }
                     }
                 }
             }
@@ -650,14 +664,8 @@ private fun JsonElement.extractModuleStreamUrl(): String? = when (this) {
     else -> null
 }
 
-private fun JsonElement.extractModuleRows(): JsonArray = when (this) {
-    is JsonArray -> this
-    is JsonObject -> (get("tracks") as? JsonArray)
-        ?: (get("results") as? JsonArray)
-        ?: (get("items") as? JsonArray)
-        ?: JsonArray(emptyList())
-    else -> JsonArray(emptyList())
-}
+private fun JsonElement.extractModuleRows(): JsonArray =
+    try { extractAddonRows(this) } catch (_: IOException) { JsonArray(emptyList()) }
 
 private fun JsonObject.moduleFormatHint(): String =
     string("format")
@@ -673,39 +681,13 @@ private fun String.moduleIsPossibleLossless(acceptAlac: Boolean): Boolean {
     return acceptAlac && (contains("alac") || endsWith("m4a") || contains("audio/mp4"))
 }
 
-private fun JsonObject.moduleDurationSeconds(): Int? {
-    val ms = string("durationMs").toDoubleOrNull() ?: string("duration_ms").toDoubleOrNull()
-    if (ms != null && ms > 0) return (ms / 1000.0).toInt()
-    val raw = string("duration").toDoubleOrNull() ?: string("length").toDoubleOrNull() ?: return null
-    if (raw <= 0) return null
-    return (if (raw > 10_000.0) raw / 1000.0 else raw).toInt()
-}
-
-private fun JsonObject.moduleRecording(seconds: Int): Recording {
-    val rawTrack = string("track")
-    val title = string("title")
-        .ifBlank { string("name") }
-        .ifBlank { rawTrack.substringBefore(" — ", rawTrack) }
-    val artistField = string("artist")
-        .ifBlank {
-            (get("artists") as? JsonArray)?.mapNotNull {
-                (it as? JsonPrimitive)?.contentOrNull ?: (it as? JsonObject)?.string("name")
-            }?.joinToString(";").orEmpty()
-        }
-        .ifBlank { rawTrack.substringAfter(" — ", "") }
-    val album = (get("album") as? JsonPrimitive)?.contentOrNull
-        ?: (get("album") as? JsonObject)?.string("title")
-        ?: ""
-    val isrc = string("isrc")
-    return Recording.of(title, artistField, seconds, album, isrc)
-}
-
 internal class JsModuleSource(
     private val config: ProviderSettings,
     private val modulesDir: File,
     private val cacheDir: File? = null,
     private val outputSupportsLossless: () -> Boolean = { true },
     private val acceptAlac: () -> Boolean = { true },
+    private val desk: MatchDesk? = null,
 ) : FlacProvider {
     override val name = config.name
     override val skipReason: String?
@@ -746,7 +728,9 @@ internal class JsModuleSource(
         val effectiveCeiling = config.qualityCeilingOverride()?.let { override ->
             QualityCeiling(minOf(ceiling.maxBits, override.maxBits), minOf(ceiling.maxRate, override.maxRate))
         } ?: ceiling
-        verified.read(target)?.let { saved ->
+        val choice = desk?.choice(song.id)?.takeIf { it.source == config.id }
+        val skip = desk?.excluded(song.id, config.id).orEmpty()
+        verified.read(target)?.takeIf { choice == null && it !in skip }?.let { saved ->
             try {
                 return open(script, saved, song.duration, effectiveCeiling, allowAlac)
             } catch (e: CancellationException) {
@@ -757,28 +741,52 @@ internal class JsModuleSource(
             }
             if (!allowed()) return null
         }
-        var candidates = emptyList<String>()
-        for (phrase in searchPhrases(song)) {
-            if (!allowed()) return null
-            candidates = search(script, phrase, target, allowAlac)
-            if (candidates.isNotEmpty()) break
-        }
-        var lastError: Exception? = null
-        for (id in candidates) {
-            if (!allowed()) return null
-            try {
-                return open(script, id, song.duration, effectiveCeiling, allowAlac).also { verified.write(target, id) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
+        val queries = choice?.let { listOf(it.query) } ?: (listOfNotNull(
+            target.isrc?.takeIf { config.addonCapabilities.any { cap -> cap.equals("isrc", true) } }
+        ) + (desk?.phrases(song, config.id) ?: expandedPhrases(song)))
+        return verifyBatches(queries.chunked(1), allowed, { batch ->
+            rows(script, batch.first(), target, allowAlac).filter { hit ->
+                hit.id.isNotBlank() && hit.eligible && !hit.format.aacLabel() && hit.score != null && hit.id !in skip &&
+                    (choice == null || hit.id == choice.id)
+            }.sortedBy { it.score }.also { hits ->
+                if (uncertain(hits.map { IdentityEvidence(it.recording, checkNotNull(it.score)) })) throw AmbiguousRecording()
             }
+        }, { it.id }) { group ->
+            var error: Exception? = null
+            for (hit in group) {
+                val id = hit.id
+                if (!allowed()) throw CancellationException("Lookup stopped")
+                try {
+                    val result = open(script, id, song.duration, effectiveCeiling, allowAlac)
+                    if (choice == null) verified.write(target, id)
+                    else desk?.recordSpelling(song, config.id, hit.recording)
+                    return@verifyBatches result.copy(evidence = IdentityEvidence(hit.recording, checkNotNull(hit.score)))
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (failure: Exception) { error = failure }
+            }
+            throw checkNotNull(error)
         }
-        lastError?.let { throw it }
-        return null
     }
 
-    private suspend fun search(script: String, phrase: String, target: Recording, allowAlac: Boolean): List<String> {
+    override suspend fun selectedAac(target: Recording, pick: MatchChoice): PreparedFlac? {
+        if (!usable || pick.source != config.id || !pick.aac) return null
+        val script = readVerifiedScript()
+        val hit = rows(script, pick.query, target, false).singleOrNull {
+            it.id == pick.id && it.format.aacLabel() && it.selectable
+        } ?: return null
+        val result = JsModuleSandbox.invokeStream(
+            script = script, trackId = pick.id, quality = "HIGH", settings = config.addonSettings,
+            allowInsecureLocal = config.allowInsecureLocal, proxy = config.proxySpec(),
+            timeoutMs = maxOf(config.seconds * 1000L, 16_000L),
+        )
+        val url = result.extractModuleStreamUrl()?.toHttpUrlOrNull() ?: return null
+        return verifiedAddonAac(url, target, hit.recording, name, config.proxySpec())
+    }
+
+    override val hasCatalogue = true
+    override suspend fun browse(query: String, target: Recording) = rows(readVerifiedScript(), query, target, acceptAlac())
+
+    private suspend fun rows(script: String, phrase: String, target: Recording, allowAlac: Boolean): List<CatalogueRow> {
         val result = JsModuleSandbox.invokeSearch(
             script = script,
             query = phrase,
@@ -788,20 +796,13 @@ internal class JsModuleSource(
             proxy = config.proxySpec(),
             timeoutMs = maxOf(config.seconds * 1000L, 16_000L),
         )
-        return result.extractModuleRows().asSequence().take(60).mapNotNull { el ->
+        return result.extractModuleRows().take(60).mapNotNull { el ->
             val row = el as? JsonObject ?: return@mapNotNull null
-            if (!row.moduleFormatHint().moduleIsPossibleLossless(allowAlac)) return@mapNotNull null
-            val id = row.string("id").trim()
-            if (id.isBlank()) return@mapNotNull null
-            val seconds = row.moduleDurationSeconds()
-            val score = if (seconds != null) {
-                target.score(row.moduleRecording(seconds)) ?: return@mapNotNull null
-            } else {
-                if (!target.matchesTitleArtist(row.moduleRecording(0))) return@mapNotNull null
-                50
-            }
-            id to score
-        }.sortedBy { it.second }.map { it.first }.distinct().take(3).toList()
+            val rec = row.addonRecording(row.extractDurationSeconds() ?: 0)
+            val format = row.moduleFormatHint()
+            CatalogueRow(row.providerTrackId(), rec, format,
+                target.catalogueRank(rec), format.moduleIsPossibleLossless(allowAlac) || format.aacLabel())
+        }
     }
 
     private suspend fun open(
@@ -929,7 +930,7 @@ internal suspend fun probeJsModule(
         val prepared = try {
             FlacHttp.prepareAddonStream(
                 url = streamUrl,
-                duration = sample.moduleDurationSeconds() ?: 0,
+                duration = sample.extractDurationSeconds() ?: 0,
                 provider = config.name,
                 origin = streamUrl,
                 headers = emptyMap(),

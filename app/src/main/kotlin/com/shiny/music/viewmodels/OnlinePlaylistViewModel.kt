@@ -3,6 +3,7 @@
 package com.shiny.music.viewmodels
 
 import android.content.Context
+import com.shiny.music.home.homeOnlineFlow
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -67,7 +68,12 @@ class OnlinePlaylistViewModel @Inject constructor(
     private var proactiveLoadJob: Job? = null
 
     init {
-        fetchInitialPlaylistData()
+        viewModelScope.launch {
+            context.homeOnlineFlow().collect { online ->
+                if (online && playlist.value == null) fetchInitialPlaylistData()
+                if (!online) proactiveLoadJob?.cancel()
+            }
+        }
     }
 
     fun fetchInitialPlaylistData() {

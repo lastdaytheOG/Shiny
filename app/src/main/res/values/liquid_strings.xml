@@ -277,7 +277,7 @@
     <string name="home_rotation">Your Rotation</string>
     <string name="home_around_morning">Your Mornings</string>
     <string name="home_around_afternoon">Your Afternoons</string>
-    <string name="home_around_evening">Your Evenings</string>
+    <string name="home_around_evening">For tonight</string>
     <string name="home_around_night">Your Late Nights</string>
     <!-- Keep listening: the wording steps up only as the evidence does (AffinityTier). -->
     <string name="home_continue_artist">More from %1$s</string>
@@ -289,7 +289,7 @@
         <item quantity="one">You have played them once</item>
         <item quantity="other">You have played them %d times</item>
     </plurals>
-    <string name="home_rediscover">Long Time No Hear</string>
+    <string name="home_rediscover">It\'s been a while</string>
 
     <!-- Sharing a playlist that isn't on YouTube Music as a link -->
     <string name="share_making_link">Making a link…</string>

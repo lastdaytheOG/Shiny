@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -48,6 +49,7 @@ class LocalSearchViewModel
 constructor(
     @ApplicationContext context: Context,
     database: MusicDatabase,
+    availability: com.shiny.music.ui.liquid.OfflineAvailabilityRepository,
 ) : ViewModel() {
     val query = MutableStateFlow("")
     val filter = MutableStateFlow(LocalFilter.ALL)
@@ -101,9 +103,21 @@ constructor(
                     LocalFilter.PLAYLIST -> database.searchPlaylists(query, size).map { LocalSearchResult(query, filter, group(it)) }
                 }
             }
-        }.stateIn(
+        }.combine(availability.state) { result, offline ->
+            if (offline == null || result.query.isBlank()) result else {
+                val terms = result.query.trim().split(Regex("\\s+"))
+                val matches = offline.songs.asSequence().filter { song ->
+                    val haystack = song.title + " " + song.artists.joinToString { it.name } + " " + song.song.albumName.orEmpty()
+                    terms.all { haystack.contains(it, ignoreCase = true) }
+                }.take(WIDE_SIZE).toList()
+                val lists = result.map[LocalFilter.PLAYLIST].orEmpty().filter { it.id in offline.playlists }
+                val matched = matches.mapTo(hashSetOf()) { it.id }
+                result.copy(map = group(matches + lists),
+                    lyrics = result.lyrics.filter { it.id in offline.ids && it.id !in matched })
+            }
+        }.flowOn(kotlinx.coroutines.Dispatchers.Default).stateIn(
             viewModelScope,
-            SharingStarted.Lazily,
+            SharingStarted.WhileSubscribed(5000),
             LocalSearchResult("", filter.value, emptyMap()),
         )
 

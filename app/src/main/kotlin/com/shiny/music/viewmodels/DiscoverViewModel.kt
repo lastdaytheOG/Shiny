@@ -117,6 +117,7 @@ class DiscoverViewModel @Inject constructor(
     val isRefreshing = MutableStateFlow(false)
 
     val scroll = ListScroll()
+    internal val chartSelection = MutableStateFlow(com.shiny.music.ui.liquid.discover.DiscoverChartSelection.Songs)
 
     private val _busy = MutableStateFlow<String?>(null)
     val busy: StateFlow<String?> = _busy.asStateFlow()

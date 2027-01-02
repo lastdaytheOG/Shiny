@@ -74,6 +74,8 @@ import com.shiny.music.ui.component.backdrop.backdrops.layerBackdrop
 import com.shiny.music.ui.liquid.Liquid
 import com.shiny.music.ui.liquid.LiquidTypography
 import com.shiny.music.ui.liquid.LocalLiquidBackdrop
+import com.shiny.music.ui.liquid.opticalGlassEnabled
+import com.shiny.music.ui.liquid.liquidGlass
 import com.shiny.music.ui.liquid.NavBarHeight
 import com.shiny.music.ui.liquid.PageMargin
 import com.shiny.music.ui.liquid.ScrollEdgeEffect
@@ -135,6 +137,7 @@ fun LibraryScaffold(
     compactSearch: Boolean = false,
     collapsed: Boolean = false,
     clearOnBack: Boolean = true,
+    avatarExtra: Dp = 0.dp,
     below: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
@@ -149,7 +152,7 @@ fun LibraryScaffold(
     val headerHeight = status + topBar + titleBlock + FieldHeight + 28.dp + belowHeight
     val collapsedHeight = headerHeight - titleBlock
     val travelPx = with(density) { titleBlock.toPx() }
-    val avatarReservePx = with(density) { (AvatarSize + 12.dp).toPx() }
+    val avatarReservePx = with(density) { (AvatarSize + avatarExtra + 12.dp).toPx() }
     val avatarDropPx = with(density) { (FieldHeight / 2 - titleBlock / 2).toPx() }
     val collapse = rememberHeaderCollapse(state)
     val searchHeight by androidx.compose.animation.core.animateDpAsState(
@@ -178,6 +181,7 @@ fun LibraryScaffold(
             .fillMaxSize()
             .pageGround(background),
     ) {
+        LibraryHeaderGlow(headerHeight, progress)
         CompositionLocalProvider(LocalLiquidBackdrop provides null) {
             LazyColumn(
                 state = state,
@@ -225,7 +229,7 @@ fun LibraryScaffold(
                 .padding(top = status + topBar)
                 .height(titleBlock)
                 .fillMaxWidth()
-                .padding(start = PageMargin, end = PageMargin + if (avatar != null) AvatarSize + 8.dp else 0.dp)
+                .padding(start = PageMargin, end = PageMargin + if (avatar != null) AvatarSize + avatarExtra + 8.dp else 0.dp)
                 .graphicsLayer {
                     val p = progress()
                     alpha = (1f - p * 1.6f).coerceIn(0f, 1f)
@@ -285,6 +289,7 @@ fun LibraryScaffold(
         ) {
             LibrarySearchField(
                 modifier = fieldModifier.height(searchHeight),
+                fieldBackdrop = backdrop,
                 value = query,
                 onValueChange = onQueryChange,
                 placeholder = placeholder,
@@ -355,6 +360,7 @@ fun LibrarySearchField(
     trailing: (@Composable () -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
     focusRequester: FocusRequester? = null,
+    fieldBackdrop: com.shiny.music.ui.component.backdrop.Backdrop? = null,
     onFocusChange: (Boolean) -> Unit = {},
 ) {
     val colors = Liquid.colors
@@ -364,8 +370,8 @@ fun LibrarySearchField(
         modifier
             .fillMaxWidth()
             .height(FieldHeight)
-            .clip(CircleShape)
-            .background(palette.field)
+            .then(if (opticalGlassEnabled()) Modifier.liquidGlass(CircleShape, backdrop = fieldBackdrop, shadow = false)
+                else Modifier.clip(CircleShape).background(palette.field))
             .padding(start = if (leading != null) 12.dp else 20.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

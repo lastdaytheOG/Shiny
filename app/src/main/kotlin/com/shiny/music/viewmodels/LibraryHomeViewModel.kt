@@ -116,19 +116,15 @@ class LibraryHomeViewModel @Inject constructor(
         .map { (it[HideExplicitKey] ?: false) to (it[HideVideoSongsKey] ?: false) }
         .distinctUntilChanged()
 
-    val counts: StateFlow<LibraryCounts> = hideFlags
-        .flatMapLatest { (explicit, videos) -> database.libraryCounts(explicit, videos) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryCounts())
-
-    private val playlists = database.playlists(PlaylistSortType.CREATE_DATE, true)
+    val playlists = database.playlists(PlaylistSortType.CREATE_DATE, true)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val dao = database.libraryDao
 
-    private val libraryAlbums = database.albums(AlbumSortType.CREATE_DATE, true)
+    val libraryAlbums = database.albums(AlbumSortType.CREATE_DATE, true)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val libraryArtists = database.artists(ArtistSortType.NAME, false)
+    val libraryArtists = database.artists(ArtistSortType.NAME, false)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
 
@@ -149,15 +145,22 @@ class LibraryHomeViewModel @Inject constructor(
     }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryCovers())
 
-    val songCount: StateFlow<Int> = hideFlags
-        .flatMapLatest { (explicit, videos) -> dao.everySongCount(explicit, videos) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    private val deviceOptions = context.dataStore.data.map {
+        it[com.shiny.music.constants.LocalSongsHiddenIdsKey].orEmpty() to
+            (it[com.shiny.music.constants.CombineDownloadsWithDeviceKey] ?: false)
+    }.distinctUntilChanged()
 
-    val albumCount: StateFlow<Int> = libraryAlbums.map { it.size }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    data class Overview(val counts: LibraryCounts, val total: Int, val device: Int)
 
-    val artistCount: StateFlow<Int> = libraryArtists.map { it.size }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    // Keep the empty-library actions hidden until all three counts are available.
+    val overview: StateFlow<Overview?> = hideFlags
+        .flatMapLatest { (explicit, videos) ->
+            combine(database.libraryCounts(explicit, videos), dao.everySongCount(explicit, videos),
+                deviceOptions.flatMapLatest { (hidden, merged) ->
+                    database.deviceIdsForLibrary(merged, explicit, videos).map { ids -> ids.count { it !in hidden } }
+                }, ::Overview)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private fun recentlyAdded(limit: Int) = hideFlags
         .flatMapLatest { (explicit, videos) -> dao.recentlyAddedSongs(explicit, videos, limit) }
@@ -165,9 +168,6 @@ class LibraryHomeViewModel @Inject constructor(
 
     val recentPreview = recentlyAdded(limit = 10)
     val recentSongs = recentlyAdded(limit = -1)
-
-    val deviceCount: StateFlow<Int> = dao.deviceCount()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     val pins: StateFlow<List<LibraryPin>> = combine(database.speedDialDao.getAll(), playlists) { saved, lists ->
         val pinnedPlaylists = lists.filter { it.playlist.isPinned }.map { LibraryPin.PinnedPlaylist(it) }
@@ -183,14 +183,20 @@ class LibraryHomeViewModel @Inject constructor(
         listOf(ImportedService("Spotify", spotify), ImportedService("YouTube Music", youtube))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val localSongs: StateFlow<List<Song>?> = combine(
-        database.downloadedSongs(SongSortType.CREATE_DATE, true),
-        database.localSongs(),
-        hideFlags,
-    ) { downloaded, device, (explicit, videos) ->
-        (downloaded + device).distinctBy { it.id }.filterExplicit(explicit).filterVideoSongs(videos)
-    }.flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2_000), null)
+    // Device scans and explicit downloads are separate user collections.
+    private fun offline(source: Flow<List<Song>>): StateFlow<List<Song>?> =
+        combine(source, hideFlags) { songs, (explicit, videos) ->
+            songs.distinctBy { it.id }.filterExplicit(explicit).filterVideoSongs(videos)
+        }.flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2_000), null)
+
+    val localSongs = offline(deviceOptions.flatMapLatest { (hidden, merged) ->
+        val extra = if (merged) database.downloadedSongs(SongSortType.CREATE_DATE, true) else flowOf(emptyList())
+        combine(database.localSongs(), extra) { local, downloaded ->
+            (local + downloaded).filterNot { it.id in hidden }
+        }
+    })
+    val downloads = offline(database.downloadedSongs(SongSortType.CREATE_DATE, true))
 
     // the player cache has no change events, so this looks again every few seconds, but only while the cached tab is open
     val cachedSongs: StateFlow<List<Song>?> = flow {

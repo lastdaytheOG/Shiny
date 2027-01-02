@@ -16,7 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -29,8 +29,6 @@ import androidx.compose.ui.zIndex
 import androidx.navigation.NavController
 import com.shiny.music.viewmodels.HomeViewModel
 import com.shiny.music.ui.liquid.LocalPageIsCurrent
-import com.shiny.music.ui.liquid.appearance.LocalShinyAppearance
-import com.shiny.music.ui.liquid.appearance.PageTransitions
 import com.shiny.music.ui.liquid.screens.LiquidHomeScreen
 import com.shiny.music.ui.liquid.library.LibraryHomeScreen
 import com.shiny.music.ui.liquid.screens.LiquidNewScreen
@@ -144,14 +142,13 @@ fun LiquidTopLevelPager(
     homeViewModel: HomeViewModel,
     selectedIndex: Int,
     swipeState: LiquidTabSwipeState,
+    stateHolder: SaveableStateHolder,
     onPageCommitted: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val instantTransitions = LocalShinyAppearance.current.transitions == PageTransitions.Instant ||
-        !com.shiny.music.ui.liquid.customize.CustomizeLook.animations
-    val stateHolder = rememberSaveableStateHolder()
+    val instantTransitions = !com.shiny.music.ui.liquid.artworkMotion()
     val pageRoutes = remember {
         listOf(Screens.Home.route, Screens.Explore.route, Screens.Library.route)
     }

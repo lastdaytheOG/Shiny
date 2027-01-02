@@ -13,6 +13,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import com.shiny.music.ui.liquid.opticalPanel
+import com.shiny.music.ui.liquid.opticalGlassEnabled
+import com.shiny.music.ui.liquid.opticalResponse
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -129,6 +132,7 @@ internal fun settingsCell(): Color = if (Liquid.colors.isDark) Liquid.colors.cel
 
 @Composable
 internal fun settingsCardRim(): Brush? {
+    if (com.shiny.music.ui.liquid.opticalGlassEnabled()) return com.shiny.music.ui.liquid.Rim
     val colors = Liquid.colors
     val rim = colors.panelRim
     if (rim.alpha == 0f) return null
@@ -162,9 +166,11 @@ internal fun SettingsSearchPill(onClick: () -> Unit, modifier: Modifier = Modifi
             .fillMaxWidth()
             .height(48.dp)
             .pressScale(interaction, 0.985f)
-            .clip(CircleShape)
-            .background(settingsCard())
-            .then(if (rim != null) Modifier.border(0.5.dp, rim, CircleShape) else Modifier)
+            .then(
+                if (opticalGlassEnabled()) Modifier.opticalResponse(CircleShape, false).opticalPanel(CircleShape, settingsCell())
+                else Modifier.clip(CircleShape).background(settingsCard())
+                    .then(if (rim != null) Modifier.border(0.5.dp, rim, CircleShape) else Modifier)
+            )
             .combinedClickable(interactionSource = interaction, indication = rememberRowHighlight(), onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -243,9 +249,11 @@ fun SettingsSection(
             Modifier
                 .padding(horizontal = SettingsCardMargin)
                 .fillMaxWidth()
-                .clip(cardShape)
-                .background(settingsCell())
-                .then(if (rim != null) Modifier.border(if (Liquid.colors.themed) 1.dp else 0.5.dp, rim, cardShape) else Modifier)
+                .then(
+                    if (opticalGlassEnabled()) Modifier.opticalPanel(cardShape, settingsCell())
+                    else Modifier.clip(cardShape).background(settingsCell())
+                        .then(if (rim != null) Modifier.border(if (Liquid.colors.themed) 1.dp else 0.5.dp, rim, cardShape) else Modifier)
+                )
                 .padding(vertical = 2.dp),
             content = content,
         )
@@ -837,8 +845,8 @@ fun <T> SettingsSegmentedRow(
                 val count = options.size.coerceAtLeast(1)
                 val gap = 3.dp
                 val segmentW = ((maxWidth - gap * (count - 1)) / count).coerceAtLeast(0.dp)
-                val pillFill = if (colors.isDark) Color.White else colors.accent
-                val pillText = if (colors.isDark) Color(0xFF0A0A0C) else colors.onAccent
+                val pillFill = if (colors.selection != null) colors.accent else if (colors.isDark) Color.White else colors.accent
+                val pillText = if (colors.selection != null) colors.onAccent else if (colors.isDark) Color(0xFF0A0A0C) else colors.onAccent
                 if (selectedIndex >= 0) {
                     val indicatorX by animateDpAsState(
                         targetValue = (segmentW + gap) * selectedIndex,
@@ -921,8 +929,8 @@ fun SettingsSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modi
     )
     val trackOff = if (colors.isDark) colors.raised(Color(0xFF2C2C2E)) else Color(0xFFE5E5EA)
     val trackOn = colors.accent
-    val rimOff = if (colors.isDark) Color(0xFF48484A) else Color(0xFFD1D1D6)
-    val thumbOff = if (colors.isDark) Color(0xFFAEAEB2) else Color.White
+    val rimOff = if (colors.themed) colors.gray3 else if (colors.isDark) Color(0xFF48484A) else Color(0xFFD1D1D6)
+    val thumbOff = if (colors.themed) colors.secondaryLabel else if (colors.isDark) Color(0xFFAEAEB2) else Color.White
     val interaction = remember { MutableInteractionSource() }
     androidx.compose.foundation.Canvas(
         modifier

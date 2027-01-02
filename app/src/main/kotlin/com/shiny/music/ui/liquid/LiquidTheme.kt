@@ -82,13 +82,15 @@ data class LiquidColors(
     val panelRim: Color,
     /** Hairline between rows inside a panel: quieter than [separator], which sits on a ground. */
     val panelSeparator: Color,
+    /** Soft selection for navigation and segmented controls. */
+    val selection: Color? = null,
     val themed: Boolean = false,
     val scene: com.shiny.music.ui.liquid.customize.ThemeScene? = null,
     val cell: Color = secondaryGroupedBackground,
     val airy: Boolean = false,
     val corners: Float = 1f,
 ) {
-    fun raised(neutral: Color): Color = if (themed) tertiaryBackground else neutral
+    fun raised(neutral: Color): Color = if (themed || selection != null) tertiaryBackground else neutral
 }
 
 /** Shiny Rose — the single interactive tint. iOS systemPink family, not Apple Music red. */

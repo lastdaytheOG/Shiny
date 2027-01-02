@@ -113,6 +113,7 @@ import com.shiny.music.playback.lossless.SourceType
 import com.shiny.music.playback.lossless.appProxyActive
 import com.shiny.music.playback.lossless.defaultAddonSettingValues
 import com.shiny.music.playback.lossless.directoryAlbum
+import com.shiny.music.playback.lossless.githubFile
 import com.shiny.music.playback.lossless.downloadAndSaveJsModule
 import com.shiny.music.playback.lossless.fetchAddonManifest
 import com.shiny.music.playback.lossless.inspectExtensionUrl
@@ -1411,6 +1412,13 @@ private fun AddAddonSheetContent(
                     var updated = existingSources
                     val addedIds = mutableListOf<String>()
                     for (entry in chosen) {
+                        val origin = com.shiny.music.playback.lossless.extensionLocation(pack.manifestUrl)
+                        val remote = com.shiny.music.playback.lossless.extensionLocation(entry.downloadUrl)
+                        val moduleToken = tokenInput.trim().takeIf {
+                            origin != null && remote != null && origin.host == remote.host &&
+                                origin.port == remote.port && origin.scheme == remote.scheme &&
+                                !origin.githubFile()
+                        }.orEmpty()
                         val existing = updated.firstOrNull {
                             it.type == SourceType.JsModule && it.jsModuleUrl == entry.downloadUrl
                         }
@@ -1419,7 +1427,7 @@ private fun AddAddonSheetContent(
                             entry = entry,
                             sourceId = sourceId,
                             modulesDir = modulesDir,
-                            bearerToken = tokenInput.trim(),
+                            bearerToken = moduleToken,
                             allowInsecureLocal = allowLocalHttp,
                             proxy = existing?.proxySpec(),
                         )
@@ -1427,7 +1435,7 @@ private fun AddAddonSheetContent(
                             type = SourceType.JsModule,
                             name = entry.name,
                             endpoint = pack.manifestUrl,
-                            secret = tokenInput.trim(),
+                            secret = moduleToken,
                             enabled = true,
                             priority = existing?.priority ?: 1,
                             seconds = existing?.seconds ?: 18,
@@ -1501,6 +1509,7 @@ private fun AddAddonSheetContent(
                 error = null
             },
             label = { Text(stringResource(R.string.lossless_manifest_or_js_url)) },
+            supportingText = { Text("Supports public GitHub file links, raw URLs and module packs") },
             placeholder = { Text("https://example.com/manifest.json") },
             singleLine = true,
             maxLines = 1,

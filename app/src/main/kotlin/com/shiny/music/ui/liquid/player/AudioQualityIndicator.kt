@@ -101,6 +101,9 @@ internal fun QualityDetails(
         Text(stringResource(R.string.lossless_signal_path), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         HorizontalDivider()
         QualityValue(stringResource(R.string.lossless_source), quality.provider)
+        if (service.matchDesk.providers.any { it.hasCatalogue } || service.saavnDiscoveryEnabled) {
+            key(quality.id) { RecordingFinder(quality.id) }
+        }
         if (quality.lossless) {
             QualityValue(stringResource(R.string.lossless_verified), if (quality.online) stringResource(R.string.lossless_header_range_duration) else stringResource(R.string.lossless_header_duration))
         }
